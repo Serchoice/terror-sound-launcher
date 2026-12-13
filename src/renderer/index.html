@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src 'self' blob:">
+  <title>Terror Sound Launcher — Sergio Moral</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">TERROR<span>SOUND</span>LAUNCHER</div>
+        <div class="signature" title="Propietario del programa">by <b>Sergio Moral</b></div>
+      </div>
+      <div class="project-name" id="projectName">Sin título</div>
+      <nav class="actions">
+        <button id="btnNew" title="Nuevo proyecto">Nuevo</button>
+        <button id="btnOpen" title="Abrir proyecto (Ctrl+O)">Abrir</button>
+        <button id="btnSave" title="Guardar (Ctrl+S)">Guardar</button>
+        <button id="btnOutputs" title="Salidas de audio y altavoces">Salidas</button>
+        <button id="btnEdit" class="toggle" title="Modo edición (Ctrl+E)">Editar</button>
+        <button id="btnAbout" title="Acerca de">?</button>
+      </nav>
+    </header>
+
+    <main class="workspace">
+      <section class="board">
+        <div class="tabs" id="tabs"></div>
+        <div class="grid-wrap" id="gridWrap">
+          <div class="grid" id="grid"></div>
+          <div class="drop-hint" id="dropHint">Suelta aquí tus sonidos</div>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="transport">
+          <button id="btnStopAll" class="danger big" title="Parar todo (Esc)">PARAR TODO <small>Esc</small></button>
+          <button id="btnFadeAll" class="warn big" title="Fundir todo (F)">FUNDIR TODO <small>F</small></button>
+        </div>
+        <div class="mode-row">
+          <label>Al pulsar</label>
+          <div class="seg" id="launchMode">
+            <button data-mode="normal" class="on" title="Cada botón hace su acción">Normal</button>
+            <button data-mode="fade" title="Todos entran con fundido">Fade in</button>
+            <button data-mode="cross" title="Funde lo que suena y entra el nuevo">Crossfade</button>
+          </div>
+        </div>
+        <div class="master">
+          <label>Volumen general <span id="masterVal">100%</span></label>
+          <input type="range" id="masterVol" min="0" max="100" value="100">
+          <div class="meters" id="meters"></div>
+        </div>
+        <h3>Sonando</h3>
+        <div class="players" id="players"><div class="empty">Nada sonando</div></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status">Listo</span>
+      <span class="copy">© Sergio Moral · Terror Sound Launcher <span id="ver"></span></span>
+    </footer>
+  </div>
+
+  <dialog id="dlgItem" class="modal"></dialog>
+  <dialog id="dlgOutputs" class="modal wide"></dialog>
+  <dialog id="dlgCategory" class="modal"></dialog>
+  <dialog id="dlgAbout" class="modal"></dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
