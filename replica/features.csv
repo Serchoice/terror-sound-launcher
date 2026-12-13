@@ -1,0 +1,46 @@
+feature,area,priority,original,clone,notes
+Rejilla de botones por categorías,interfaz,must,yes,yes,v0.1
+Modo edición y arrastrar archivos,interfaz,must,yes,yes,v0.1
+Importar carpeta como categoría,interfaz,must,yes,yes,v0.1
+Color y tecla por botón,interfaz,must,yes,yes,v0.1
+Acciones clic izquierdo/derecho,directo,must,yes,yes,v0.1
+Parar todo / Fundir todo,directo,must,yes,yes,v0.1
+Modos Normal/Fade/Crossfade,directo,must,yes,yes,v0.1
+Panel de reproductores con volumen,directo,must,yes,yes,v0.1
+Volumen/bucle/fundidos/inicio-fin por sonido,audio,must,yes,yes,v0.1
+Varias salidas lógicas,audio,must,yes,yes,v0.1
+WAV 5.1/7.1 como entrada,audio,must,no,yes,v0.1 (SS2 no lo tiene)
+Envío a canal/altavoz concreto,audio,must,yes,yes,v0.1
+Tono de prueba por altavoz,audio,should,no,yes,v0.1
+Ventana ajustada al monitor,interfaz,must,partial,yes,v0.1
+Proyecto con rutas relativas y -prev,proyecto,must,yes,yes,v0.1
+Mando web móvil Android+iOS,remoto,must,partial,no,SS2 sin app iOS
+Instrucciones/cues con GO,secuencias,must,yes,no,
+Retraso aleatorio min/max y bucles,secuencias,must,yes,no,
+Elemento Random,secuencias,must,yes,no,
+Playlist,secuencias,should,yes,no,
+Simultáneo (varios con un botón),secuencias,must,yes,no,
+Preescucha (salida preview),audio,should,yes,no,
+Un dispositivo físico por varias salidas,audio,could,yes,no,
+Ducking,audio,should,yes,no,
+Efectos EQ/reverb/eco/tono,audio,could,yes,no,
+Forma de onda y marcadores,audio,should,yes,no,
+Niveles de volumen y Next volume,directo,could,yes,no,
+Crossfader,directo,could,yes,no,
+Favoritos y enlaces (Alt+arrastrar),interfaz,should,yes,no,
+Tags y búsqueda,interfaz,could,yes,no,
+Tamaño de rejilla configurable,interfaz,must,yes,yes,v0.1
+Botón solo,directo,could,no,no,petición SS2 sin resolver
+MIDI entrada,control,should,yes,no,
+Stream Deck,control,could,yes,no,via API propia
+OSC/QLC+ luces,control,could,yes,no,
+Vídeo e imágenes a pantallas,visual,could,yes,no,
+Grabación micrófono/salida,audio,could,yes,no,
+Freesound,contenido,skip,yes,no,catálogo de terceros
+Twitch/OBS,integraciones,skip,yes,no,no aplica a pasajes
+Matriz de mezcla por salida (presets),audio,should,yes,no,SS2 S07
+Surround panner (mover sonido entre altavoces),audio,should,yes,no,ideal para sustos en movimiento
+Código QR para conectar el móvil,remoto,must,yes,no,
+Cadena de efectos por salida,audio,could,yes,no,
+Notas y listas de verificación del show,interfaz,could,yes,no,
+Timers y reloj,directo,could,yes,no,
