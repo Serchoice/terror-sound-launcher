@@ -60,6 +60,14 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.7
+
+- Cada proyecto en su carpeta: «Nuevo» pide nombre y lugar (Escritorio por defecto) y crea `proyecto _ nombre` con el `.tsl` dentro. Guardar copia ahí todo lo que esté fuera (por defecto, siempre), sin repetir lo ya copiado.
+- Abrir `.tsl` con doble clic aunque el programa ya esté abierto (una sola instancia); aviso si el archivo está dañado.
+- Forma de onda en «Sonando» más alta, con el minuto al pasar el ratón; las pistas de un mismo botón saltan juntas.
+- Mando móvil: «Sonando» siempre visible, imágenes de los botones (ruta `/img/<id>` con clave), ping cada segundo con reconexión si la conexión se queda colgada (iPhone), recarga automática si la página es de otra versión, errores del móvil avisados en el PC, tocar la barrita = saltar.
+- Prueba: `TSL_TEST=1 xvfb-run electron --no-sandbox tests/smoke-v7.js <muestras>`.
+
 ## Novedades v0.6
 
 - **Toggle de secuencias arreglado**: el segundo toque apaga la secuencia entera aunque ya haya hecho todos sus pasos (sonidos, secuencias que lanzó y luces). Las luces fijas (colores, intensidades, ambientes) vuelven a como estaban al apagarlas, también en los botones de luz.

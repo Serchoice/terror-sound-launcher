@@ -367,7 +367,12 @@ body.editing .grid .slot:hover { border-color: rgba(255,153,0,.5); }
 .player.mlocked { border-left-color: var(--orange); }
 .player button:disabled { opacity: .35; }
 /* «Sonando» con forma de onda y cursor */
-.player .wave { position: relative; height: 30px; margin: 5px 0 3px; background: #000; border-radius: 4px; overflow: hidden; cursor: pointer; touch-action: none; }
+.player .wave { position: relative; height: 44px; margin: 5px 0 3px; background: #000; border-radius: 4px; overflow: hidden; cursor: col-resize; touch-action: none; user-select: none; }
+.player .wave:hover { outline: 1px solid var(--orange); }
+.player .wave .tip { position: absolute; top: 2px; transform: translateX(-50%); background: rgba(0,0,0,.85); color: var(--orange); font-size: 10px; padding: 1px 4px; border-radius: 3px; pointer-events: none; display: none; white-space: nowrap; }
+.player .wave:hover .tip { display: block; }
+.player .wave .hov { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--orange); pointer-events: none; display: none; }
+.player .wave:hover .hov { display: block; }
 .player .wave canvas { width: 100%; height: 100%; display: block; }
 .player .wave .seg { position: absolute; top: 0; bottom: 0; background: rgba(191,25,13,.18); pointer-events: none; }
 .player .wave .head { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 4px #fff; pointer-events: none; }

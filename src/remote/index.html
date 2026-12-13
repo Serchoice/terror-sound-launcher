@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#bf190d">
+<meta name="tsl-v" content="__V__">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,7 +13,7 @@
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
 <title>TSL Mando — Sergio Moral</title>
-<link rel="stylesheet" href="remote.css">
+<link rel="stylesheet" href="remote.css?v=__V__">
 </head>
 <body>
 <header>
@@ -30,7 +31,7 @@
 </div>
 <nav id="tabs"></nav>
 <main id="grid"></main>
-<section id="players"></section>
+<section id="playing"><div class="ph"><b>🔊 Sonando</b><span id="stale" class="stale"></span></div><div id="players"><div class="empty">Nada sonando</div></div></section>
 <footer>
   <button id="stop" class="danger">PARAR<br><small>todo</small></button>
   <button id="fade" class="warn">FUNDIR<br><small>todo</small></button>
@@ -68,6 +69,6 @@
   <div class="row"><button id="eTest" class="mini grow">▶ Probar</button><button id="eSave" class="mini grow danger">Guardar</button></div>
   <p class="hint">Los cambios se guardan en el proyecto del PC (recuerda pulsar Guardar allí). Archivos, luces y secuencias se editan en el PC.</p>
 </div>
-<script src="remote.js"></script>
+<script src="remote.js?v=__V__"></script>
 </body>
 </html>

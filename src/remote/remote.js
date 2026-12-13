@@ -9,16 +9,29 @@
   let editing = false, liveId = null, editIt = null; const peaks = new Map();
   let ws, state = null, status = { players: [], waiting: [], playing: [] }, cat = Number(localStorage.getItem('tslCat') || 0), retry = 0;
 
+  // Errores de esta página: se avisan al PC para poder corregirlos.
+  const PAGE_V = document.querySelector('meta[name=tsl-v]')?.content || '';
+  const report = (t) => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'log', text: t })); } catch {} };
+  window.addEventListener('error', (e) => report(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+  window.addEventListener('unhandledrejection', (e) => report(String(e.reason)));
+  let lastMsg = 0, lastStatus = 0;
   function connect() {
     if (!key) { $('#login').classList.remove('hidden'); return; }
+    if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch {} }
     ws = new WebSocket(`ws://${location.host}/ws`);
+    lastMsg = Date.now();
     ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', key }));
     ws.onmessage = (e) => {
+      lastMsg = Date.now();
       const m = JSON.parse(e.data);
-      if (m.type === 'hello') { retry = 0; $('#conn').className = 'dot on'; $('#login').classList.add('hidden'); }
+      if (m.type === 'hello') {
+        // Si el icono del móvil tenía guardada una versión antigua de esta página, se recarga sola (una vez).
+        if (m.version && PAGE_V && m.version !== PAGE_V && sessionStorage.getItem('tslReload') !== m.version) { sessionStorage.setItem('tslReload', m.version); location.reload(); return; }
+        retry = 0; $('#conn').className = 'dot on'; $('#login').classList.add('hidden');
+      }
       if (m.type === 'denied') { localStorage.removeItem('tslKey'); key = ''; $('#loginMsg').textContent = 'Clave incorrecta.'; $('#login').classList.remove('hidden'); }
       if (m.type === 'state') { state = m.state; renderTabs(); renderGrid(); $('#master').value = state.master; $('#mv').textContent = state.master + '%'; }
-      if (m.type === 'status') { status = m.status; renderStatus(); renderLive(); }
+      if (m.type === 'status') { lastStatus = Date.now(); status = m.status; try { renderStatus(); renderLive(); } catch (err) { report('renderStatus: ' + err.message); } }
       if (m.type === 'peaks') { peaks.set(m.key, m.peaks); renderLive(true); }
     };
     ws.onclose = () => {
@@ -26,6 +39,16 @@
       if (key) setTimeout(connect, Math.min(5000, 500 * ++retry)); // reconexión automática
     };
   }
+  // Cada segundo: pide el estado (el PC contesta al momento). Si en 4 s no llega nada, la conexión
+  // se ha quedado «zombi» (pasa en iPhone al bloquear la pantalla o cambiar de app): se rehace.
+  setInterval(() => {
+    if (!key) return;
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping' }));
+    if (ws && ws.readyState <= 1 && Date.now() - lastMsg > 4000) { $('#conn').className = 'dot bad'; connect(); }
+    const age = lastStatus ? (Date.now() - lastStatus) / 1000 : null;
+    const st = $('#stale'); st.textContent = age == null ? 'esperando al PC…' : age > 2.5 ? `sin datos hace ${Math.round(age)} s` : '';
+    st.classList.toggle('bad', age == null || age > 2.5);
+  }, 1000);
   const send = (cmd) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'cmd', ...cmd })); if (navigator.vibrate) navigator.vibrate(15); };
 
   function renderTabs() {
@@ -44,7 +67,11 @@
     for (const it of state.categories[cat]?.items || []) {
       const d = document.createElement('div'); d.className = 'pad'; d.dataset.id = it.id;
       d.style.setProperty('--pc', it.color);
-      d.innerHTML = `${it.tag ? `<span class="tag">${esc(it.tag)}</span>` : ''}${it.icon ? `<span class="ico">${esc(it.icon)}</span>` : ''}${esc(it.name)}<div class="bar"></div>`;
+      const src = it.img ? `/img/${encodeURIComponent(it.id)}?k=${encodeURIComponent(key)}&v=${it.img}` : '';
+      const mode = src ? it.iconMode || 'bg' : '';
+      if (mode === 'bg') { d.classList.add('hasbg'); d.style.backgroundImage = `url("${src}")`; }
+      const ico = src && mode !== 'bg' ? `<img class="pimg" src="${src}" alt="">` : it.icon ? `<span class="ico">${esc(it.icon)}</span>` : '';
+      d.innerHTML = `${it.tag ? `<span class="tag">${esc(it.tag)}</span>` : ''}<span class="lbl ${mode}">${mode === 'bottom' ? '' : ico}<span class="nm">${esc(it.name)}</span>${mode === 'bottom' ? ico : ''}</span><div class="bar"></div>`;
       let t, long = false;
       d.addEventListener('pointerdown', (e) => { e.preventDefault(); d.classList.add('pressed'); long = false; if (editing) return; t = setTimeout(() => { long = true; send({ cmd: 'trigger', id: it.id, button: 'right' }); }, 550); });
       const up = () => { d.classList.remove('pressed'); clearTimeout(t); };
@@ -69,10 +96,16 @@
     const sig = status.players.map(p => p.pid + (p.locked ? 'L' : '')).join(',');
     if (pl.dataset.sig !== sig) {
       pl.dataset.sig = sig;
-      pl.innerHTML = status.players.map(p => `<div class="pl ${p.pid === liveId ? 'sel' : ''}" data-pid="${p.pid}" style="border-color:${esc(p.color)}"><span class="t">${p.locked ? '🔒 ' : ''}${p.monitor ? '🎧 ' : ''}${esc(p.name)}</span><span class="mw"><i></i></span><span class="time"></span>${p.locked ? '' : `<button data-f="${p.pid}">Fade</button><button data-s="${p.pid}">■</button>`}</div>`).join('');
+      pl.innerHTML = status.players.length ? '' : '<div class="empty">Nada sonando</div>';
+      pl.innerHTML += status.players.map(p => `<div class="pl ${p.pid === liveId ? 'sel' : ''}" data-pid="${p.pid}" style="border-color:${esc(p.color)}"><span class="t">${p.locked ? '🔒 ' : ''}${p.monitor ? '🎧 ' : ''}${esc(p.name)}</span><span class="mw"><i></i></span><span class="time"></span>${p.locked ? '' : `<button data-f="${p.pid}">Fade</button><button data-s="${p.pid}">■</button>`}</div>`).join('');
       pl.querySelectorAll('[data-f]').forEach(b => b.onclick = (e) => { e.stopPropagation(); send({ cmd: 'fadePlayer', pid: Number(b.dataset.f) }); });
       pl.querySelectorAll('[data-s]').forEach(b => b.onclick = (e) => { e.stopPropagation(); send({ cmd: 'stopPlayer', pid: Number(b.dataset.s) }); });
       pl.querySelectorAll('.pl').forEach(r => r.onclick = () => openLive(Number(r.dataset.pid)));
+      // Tocar la barrita de progreso = saltar a ese punto (sin abrir el panel).
+      pl.querySelectorAll('.pl .mw').forEach(m => m.onclick = (e) => {
+        e.stopPropagation(); const p = status.players.find(x => x.pid === Number(m.closest('.pl').dataset.pid)); if (!p || p.locked) return;
+        const r = m.getBoundingClientRect(); send({ cmd: 'seek', pid: p.pid, pos: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * p.duration });
+      });
     }
     for (const p of status.players) {
       const r = pl.querySelector(`.pl[data-pid="${p.pid}"]`); if (!r) continue;

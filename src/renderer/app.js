@@ -97,10 +97,10 @@ async function save(saveAs = false) {
   dirty(); status('Proyecto guardado: ' + p);
   // Guardar = copiar a la carpeta del proyecto todo lo que use (sonidos, imágenes de botones, fondo)
   // y enlazar el proyecto a esas copias. Se puede desactivar en ⚙ Configuración.
-  if (state.project.settings.copyOnSave === false) return;
+  if (state.project.settings.copyOnSave === false || state.project.settings.localCopy === 'off') return;
   const files = projectFiles();
   if (!files.length) return;
-  const r = await window.tsl.syncProjectFiles({ projectFile: p, name: state.project.name || basename(p), files: files.map(f => ({ path: f.path, kind: f.kind })) });
+  const r = await window.tsl.syncProjectFiles({ projectFile: p, mode: state.project.settings.localCopy, files: files.map(f => ({ path: f.path, kind: f.kind })) });
   if (!r || r.error) { status('Proyecto guardado, pero no se pudieron copiar los archivos: ' + (r?.error || '')); return; }
   let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
   if (changed) {
@@ -109,6 +109,13 @@ async function save(saveAs = false) {
   }
   status(`✔ Proyecto guardado: ${p}${r.copied ? ` · ${r.copied} archivo(s) copiados a ${r.dir}` : ' · todos los archivos ya estaban en su carpeta'}${r.missing?.length ? ` · ⚠ ${r.missing.length} no encontrados` : ''}`);
 }
+// Antes de abrir otro proyecto: guardar el actual, cancelar o abrir sin guardar.
+async function askSaveChanges(msg = '¿Guardar el proyecto actual antes de abrir el otro?', yes = 'Guardar y abrir', no = 'Abrir sin guardar') {
+  const r = await window.tsl.confirm({ message: msg, detail: `Proyecto abierto: ${state.project?.name || 'Sin título'}`, buttons: [yes, 'Cancelar', no] });
+  if (r === 1) return false;
+  if (r === 0) await save();
+  return true;
+}
 // Copia dentro del proyecto los efectos de luz de tu biblioteca que usa, para que viajen con él.
 function snapshotLibraryEffects() {
   const used = new Set(); const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'effect' && typeof v === 'string' && v.startsWith('lib:')) used.add(v.slice(4)); else scan(v); } };
@@ -116,9 +123,16 @@ function snapshotLibraryEffects() {
   state.project.libCopies = [...used].map(id => state.library.find(e => e.id === id) || state.project.libCopies?.find(e => e.id === id)).filter(Boolean).map(e => structuredClone(e));
 }
 async function load(path) {
-  const r = await window.tsl.openProject(path);
+  let r;
+  try { r = await window.tsl.openProject(path); } catch (e) { r = { error: e.message, filePath: path }; }
   if (!r) return false;
+  if (r.error) {
+    status('No se pudo abrir el proyecto: ' + r.error);
+    await window.tsl.confirm({ message: 'No se pudo abrir el proyecto', detail: `${r.filePath || ''}\n\n${r.error}`, buttons: ['Entendido'] });
+    return false;
+  }
   state.filePath = r.filePath; state.project = normalize(r.data); state.activeCat = 0;
+  localStorage.removeItem('tsl.draft');
   localStorage.setItem('tsl.lastProject', r.filePath);
   await afterProjectChange();
   status('Proyecto abierto: ' + r.filePath);
@@ -131,6 +145,9 @@ function normalize(p) {
   for (const o of p.outputs) o.role ||= 'main';
   if (!p.categories?.length) p.categories = base.categories;
   p.hueEffects ||= [];
+  // v0.7: por defecto se copia SIEMPRE todo a la carpeta del proyecto (antes solo lo de discos externos).
+  if (!p.settings.localCopy || (p.settings.localCopy === 'external' && !p.settings.localCopyV7)) p.settings.localCopy = 'always';
+  p.settings.localCopyV7 = true;
   for (const c of p.categories) {
     c.id ||= uid(); c.items ||= [];
     for (const it of c.items) {
@@ -465,7 +482,7 @@ function renderPlayers() {
     d.innerHTML = `<div class="row"><span class="t">${locked ? '<span title="Bloqueado mientras monitorizas">🔒</span> ' : ''}${p.preview ? '🎧 ' : ''}${esc(p.item.name)}</span><span class="time"></span>
       <button data-a="solo" title="Solo: silencia los demás mientras está activo">S</button>
       <button data-a="fade" title="Fundir y parar" ${locked ? 'disabled' : ''}>Fade</button><button data-a="stop" class="danger" title="Parar" ${locked ? 'disabled' : ''}>■</button></div>
-      <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto"><canvas></canvas><i class="seg"></i><i class="head"></i></div>
+      <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto"><canvas></canvas><i class="seg"></i><i class="hov"></i><i class="head"></i><span class="tip"></span></div>
       <div class="row ctl"><span title="Volumen">🔊</span><input type="range" data-a="vol" min="0" max="150" value="${Math.round(p.volPct ?? p.item.volume ?? 100)}" title="Volumen de este reproductor"><span title="Velocidad y tono">⏩</span><input type="range" data-a="rate" min="50" max="200" value="${Math.round(p.rate * 100)}" title="Velocidad y tono (doble clic = normal)" class="rate"></div>`;
     d.querySelector('[data-a=solo]').onclick = () => engine.solo(p.id);
     d.querySelector('[data-a=fade]').onclick = () => engine.stopPlayer(p.id, Number(p.item.fadeOut) || state.project.settings.defaultFade);
@@ -492,12 +509,20 @@ function waveFrac(p, pos) { return Math.max(0, Math.min(1, (p.offset + pos) / fi
 async function drawWave(box, p) {
   const total = fileDuration(p);
   const seg = box.querySelector('.seg'); seg.style.left = (p.offset / total * 100) + '%'; seg.style.width = (p.duration / total * 100) + '%';
-  const seekAt = (e) => {
-    const r = box.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total;
-    engine.seek(p.id, t - p.offset);
+  // Al pasar el ratón se ve a qué minuto saltarías; clic o arrastrar = saltar. Los hermanos de un mismo
+  // botón (pistas de un grupo «a la vez», p. ej. un 5.1 desglosado) saltan juntos para no desincronizarse.
+  const hover = (e) => {
+    const r = box.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    box.querySelector('.hov').style.left = (f * 100) + '%'; const tip = box.querySelector('.tip'); tip.style.left = Math.max(4, Math.min(96, f * 100)) + '%'; tip.textContent = fmt(f * total);
   };
-  box.onpointerdown = (e) => { if (p.stopping) return; box.setPointerCapture(e.pointerId); seekAt(e); box.onpointermove = (ev) => { if (ev.buttons) seekAt(ev); }; };
-  box.onpointerup = () => { box.onpointermove = null; };
+  const seekAll = (e) => {
+    const r = box.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total;
+    for (const q of engine.players.values()) if (q === p || (p.parent && q.parent === p.parent && q.item.file && engine.info.get(q.item.file)?.duration === engine.info.get(p.item.file)?.duration)) engine.seek(q.id, t - q.offset);
+  };
+  box.onpointerdown = (e) => { if (e.button !== 0 || p.stopping) return; e.preventDefault(); box.setPointerCapture(e.pointerId); box.dataset.drag = '1'; seekAll(e); };
+  box.onpointermove = (e) => { hover(e); if (box.dataset.drag) seekAll(e); };
+  box.onpointerup = box.onpointercancel = () => { delete box.dataset.drag; };
+  box.onlostpointercapture = () => { delete box.dataset.drag; };
   const peaks = await engine.peaks(p.item.file, 200);
   const cv = box.querySelector('canvas'); if (!peaks || !cv.isConnected) return;
   const w = cv.width = cv.clientWidth * devicePixelRatio || 400, h = cv.height = cv.clientHeight * devicePixelRatio || 40;
@@ -1529,8 +1554,8 @@ async function configDialog() {
         <label>Fundido por defecto (s)</label><input type="number" id="cFade" min="0" step="0.1" value="${s.defaultFade}">
         <label>Columnas · alto de botón</label><div class="inline"><input type="number" id="cCols" min="1" max="16" value="${s.cols}" style="width:70px"> columnas · <input type="number" id="cRowH" min="40" max="240" value="${s.rowHeight}" style="width:80px"> px</div>
         <label>Copia local</label><select id="cLocal">
-          <option value="external" ${(s.localCopy || 'external') === 'external' ? 'selected' : ''}>Automática si hay sonidos en discos externos o USB (recomendado)</option>
-          <option value="always" ${s.localCopy === 'always' ? 'selected' : ''}>Siempre: copiar todo a la carpeta del escritorio</option>
+          <option value="always" ${(s.localCopy || 'always') === 'always' ? 'selected' : ''}>Siempre: copiar todo a la carpeta del proyecto (recomendado)</option>
+          <option value="external" ${s.localCopy === 'external' ? 'selected' : ''}>Solo lo que esté en discos externos o USB</option>
           <option value="off" ${s.localCopy === 'off' ? 'selected' : ''}>No copiar</option></select>
         <label></label><div class="hint">Copia los sonidos, iconos y fondos a «Escritorio › proyecto _ ${esc(state.project.name || 'nombre')}» y el proyecto pasa a usar esa copia: así los sonidos suenan al instante aunque estén en un disco lento.</div>
         <label>Al guardar</label><label class="inline"><input type="checkbox" id="cCopySave" ${s.copyOnSave !== false ? 'checked' : ''}> Copiar a la carpeta del proyecto todos sus sonidos, imágenes y fondos (y los efectos de luz que usa)</label>
@@ -1578,7 +1603,7 @@ async function configDialog() {
     };
     dlg.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => {
       if (await window.tsl.confirm({ message: 'Crear un proyecto nuevo desde esta plantilla?', detail: 'Guarda antes el actual si tiene cambios.' }) !== 0) return;
-      dlg.close(); await startNew(templates[Number(b.dataset.use)].project);
+      dlg.close(); await createNewProject(templates[Number(b.dataset.use)].project);
     });
     dlg.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => { const t = templates[Number(b.dataset.exp)]; window.tsl.exportJson({ title: 'Plantilla de proyecto', name: t.name + '.tsltpl', ext: 'tsltpl', data: { format: 'tsl-template', ...t } }); });
     dlg.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { templates.splice(Number(b.dataset.rm), 1); await saveT(); draw(); });
@@ -1643,25 +1668,55 @@ async function packProject() {
   await window.tsl.confirm({ message: 'Proyecto compilado', detail: `Carpeta: ${r.dir}\n\nCópiala entera al otro PC (USB, nube…) y abre «${saved?.split(/[\\/]/).pop()}» con el botón Abrir.${r.missing.length ? `\n\nNo se encontraron ${r.missing.length} archivo(s): ${r.missing.slice(0, 5).join(', ')}` : ''}`, buttons: ['Entendido'] });
 }
 let localCopyBusy = false;
+// Copia a la carpeta del proyecto lo que esté fuera de ella (según ⚙ «Copia local»).
 async function ensureLocalCopy() {
-  const s = state.project.settings; const mode = s.localCopy || 'external';
-  if (mode === 'off' || localCopyBusy) return;
+  const s = state.project.settings; const mode = s.localCopy || 'always';
+  if (mode === 'off' || localCopyBusy || !state.filePath || s.copyOnSave === false) return;
   const files = projectFiles();
   if (!files.length) return;
-  const r0 = await window.tsl.localCopyPlan({ name: state.project.name || 'Proyecto', files: files.map(f => f.path), mode });
-  if (!r0?.needed) return;
-  localCopyBusy = true; status(`Copiando ${r0.count} archivo(s) a ${r0.dir} para que suenen sin esperas…`);
+  localCopyBusy = true;
   try {
-    const r = await window.tsl.packProject({ name: state.project.name || 'Proyecto', files: files.map(f => ({ path: f.path, kind: f.kind })), dir: r0.dir, onlyPaths: r0.paths });
-    if (!r || r.error) { status('Copia local: ' + (r?.error || 'cancelada')); return; }
+    const r = await window.tsl.syncProjectFiles({ projectFile: state.filePath, mode, files: files.map(f => ({ path: f.path, kind: f.kind })) });
+    if (!r || r.error) { if (r?.error) status('Copia local: ' + r.error); return; }
     let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
     if (changed) {
-      const saved = await window.tsl.saveProject({ filePath: r.projectFile, data: state.project, saveAs: false });
-      if (saved) { state.filePath = saved; localStorage.setItem('tsl.lastProject', saved); }
+      await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs: false });
       await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
-      status(`✔ Copia local lista: ${changed} archivo(s) en ${r.dir}. El proyecto se guarda ahora ahí.`);
+      status(`✔ ${r.copied} archivo(s) copiados a la carpeta del proyecto: ${r.dir}`);
     }
   } finally { localCopyBusy = false; }
+}
+// Proyecto nuevo: pide nombre y lugar, y crea ya su carpeta «proyecto _ nombre» con el .tsl dentro.
+function newProjectDialog() {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog'); dlg.className = 'modal';
+    let base = null;
+    dlg.innerHTML = `<div class="dlg"><header>Proyecto <em>nuevo</em></header><div class="body"><div class="form">
+      <label>Nombre</label><input type="text" id="npName" value="Mi espectáculo" maxlength="80">
+      <label>Dónde</label><select id="npWhere"><option value="desk">Escritorio</option><option value="pick">Elegir otra ubicación…</option></select>
+      <p class="hint full">Se crea la carpeta <b id="npFolder"></b> con el proyecto dentro. Cada vez que guardes, los sonidos e imágenes que uses se copian ahí (los que ya estén no se repiten).</p>
+      </div></div><footer><button type="button" id="npCancel">Cancelar</button><button type="button" id="npOk" class="danger">Crear</button></footer></div>`;
+    document.body.appendChild(dlg);
+    const name = dlg.querySelector('#npName'); const where = dlg.querySelector('#npWhere');
+    const upd = () => { dlg.querySelector('#npFolder').textContent = `${base || 'Escritorio'}${base ? '/' : ' › '}proyecto _ ${name.value.trim() || 'Sin título'}`; };
+    name.oninput = upd; upd();
+    where.onchange = async () => { if (where.value === 'pick') { const d = await window.tsl.chooseDir('Dónde crear la carpeta del proyecto'); if (d) { base = d; where.options[1].textContent = d; } else { where.value = base ? 'pick' : 'desk'; } } else base = null; upd(); };
+    const done = (v) => { dlg.close(); dlg.remove(); resolve(v); };
+    dlg.querySelector('#npCancel').onclick = () => done(null);
+    dlg.querySelector('#npOk').onclick = () => done({ name: name.value.trim() || 'Sin título', base: where.value === 'pick' ? base : null });
+    dlg.oncancel = (e) => { e.preventDefault(); done(null); };
+    dlg.showModal(); name.select();
+  });
+}
+async function createNewProject(from = null) {
+  const r = await newProjectDialog(); if (!r) return false;
+  const c = await window.tsl.createProject(r);
+  if (!c || c.error) { status('No se pudo crear la carpeta del proyecto: ' + (c?.error || '')); return false; }
+  if (c.exists && await window.tsl.confirm({ message: 'Ya existe un proyecto con ese nombre ahí', detail: c.filePath + '\n\n¿Sustituirlo por el nuevo?', buttons: ['Sustituir', 'Cancelar'] }) !== 0) return false;
+  await startNew(from);
+  state.project.name = r.name; state.filePath = c.filePath;
+  await save();
+  return true;
 }
 async function relinkDialog() {
   if (!state.missing.size) return;
@@ -1834,11 +1889,15 @@ const remoteCfg = () => {
 };
 function publishState() {
   if (!state.project) return;
+  // Imágenes de los botones: el PC las sirve al móvil por /img/<id> (solo estas, y con la clave).
+  const imgs = {}; for (const c of state.project.categories) for (const it of c.items) if (it.icon?.startsWith('img:')) imgs[it.id] = it.icon.slice(4);
+  window.tsl.remoteImages(imgs);
+  const hash = (t) => { let h = 0; for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
   window.tsl.remoteState({
     master: state.project.settings.masterVolume,
     categories: state.project.categories.filter(c => !c.hidden).map(c => ({
       name: c.name, color: c.color,
-      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : (it.key || ''),
+      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', img: imgs[it.id] ? hash(imgs[it.id]) : '', iconMode: it.iconMode || 'bg', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : (it.key || ''),
         volume: it.volume, loop: !!it.loop, fadeIn: it.fadeIn, fadeOut: it.fadeOut, left: it.left, right: it.right })),
     })),
     actions: ACTIONS,
@@ -1861,6 +1920,7 @@ function handleRemote(msg) {
   switch (msg.cmd) {
     case 'trigger': { const it = findItem(msg.id); if (it) trigger(it, msg.button === 'right' ? it.right : it.left); break; }
     case 'stopAll': stopEverything(0); break;
+    case 'log': console.warn('[móvil]', msg.text); status('📱 Aviso del móvil: ' + msg.text); break;
     case 'fadeAll': stopEverything(fade); break;
     case 'go': sequencer.go(); break;
     case 'lightsNormal': lights.stopAll(true); break;
@@ -1899,7 +1959,7 @@ function handleRemote(msg) {
 async function startRemote(cfg) {
   const r = await window.tsl.remoteStart({ port: cfg.port, key: cfg.key });
   if (r.error) { status('Mando móvil: ' + r.error); return r; }
-  publishState(); $('#btnRemote').classList.add('on'); status('Mando móvil activo en ' + r.addresses[0]);
+  state.remoteOn = true; publishState(); publishStatus(computePlaying()); $('#btnRemote').classList.add('on'); status('Mando móvil activo en ' + r.addresses[0]);
   return r;
 }
 async function remoteDialog() {
@@ -1930,7 +1990,7 @@ async function remoteDialog() {
     dlg.querySelector('[data-a=newkey]').onclick = () => { $('#rKey', dlg).value = String(Math.floor(100000 + Math.random() * 900000)); save(); };
     dlg.querySelector('[data-a=start]')?.addEventListener('click', async () => { save(); if (cfg.key.length < 4) { status('La clave debe tener al menos 4 caracteres.'); return; } await startRemote(cfg); draw(); });
     dlg.querySelector('[data-a=refresh]')?.addEventListener('click', () => draw());
-    dlg.querySelector('[data-a=stop]')?.addEventListener('click', async () => { await window.tsl.remoteStop(); $('#btnRemote').classList.remove('on'); draw(); });
+    dlg.querySelector('[data-a=stop]')?.addEventListener('click', async () => { await window.tsl.remoteStop(); state.remoteOn = false; $('#btnRemote').classList.remove('on'); draw(); });
   };
   await draw();
   dlg.onclose = () => {};
@@ -1994,8 +2054,8 @@ function toggleEdit() {
 async function init() {
   $('#ver').textContent = 'v' + (await window.tsl.appInfo()).version;
   $('#btnNew').onclick = async () => {
-    if (await window.tsl.confirm({ message: '¿Crear un proyecto nuevo?', detail: 'Guarda antes el actual si tiene cambios. Para empezar desde una plantilla, usa ⚙ Configuración › Plantillas.' }) !== 0) return;
-    await startNew();
+    if (!(await askSaveChanges('¿Guardar el proyecto actual antes de crear uno nuevo?', 'Guardar y crear', 'Crear sin guardar'))) return;
+    await createNewProject();
   };
   $('#btnOpen').onclick = () => load();
   $('#btnSave').onclick = (e) => save(e.shiftKey);
@@ -2028,16 +2088,22 @@ async function init() {
 
   // Recupera el último proyecto o el borrador (por si la app se cerró de golpe).
   let ok = false;
-  const draft = JSON.parse(localStorage.getItem('tsl.draft') || 'null');
-  if (draft?.project) { state.project = normalize(draft.project); state.filePath = draft.filePath; ok = true; }
+  // Doble clic en un .tsl: se abre ese proyecto (antes se abría el último borrador y parecía no hacer nada).
+  const asked = await window.tsl.pendingOpen();
+  if (asked) ok = await load(asked);
+  const draft = ok ? null : JSON.parse(localStorage.getItem('tsl.draft') || 'null');
+  if (ok) { /* ya abierto */ }
+  else if (draft?.project) { try { state.project = normalize(draft.project); state.filePath = draft.filePath; ok = true; } catch { ok = false; } }
   else if (state.filePath) { try { ok = await load(state.filePath); } catch { ok = false; } }
+  window.tsl.onOpenFile(async (f) => { if (await askSaveChanges()) await load(f); });
   if (!ok) state.project = newProject();
   await afterProjectChange();
   const rc = remoteCfg(); if (rc.autostart) startRemote(rc);
   requestAnimationFrame(tick);
   // El mando móvil se actualiza aparte del dibujo de la ventana: así funciona aunque el PC
   // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
-  setInterval(() => { if (state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
-  window.__tsl = { engine, state, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog }; // para pruebas automáticas
+  // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
+  setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
+  window.__tsl = { engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog }; // para pruebas automáticas
 }
 init();

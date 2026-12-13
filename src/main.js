@@ -18,10 +18,23 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'tslmedia', privileges: { stream
 const remote = new RemoteServer({
   onCommand: (msg) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', msg); },
   onClients: (n) => { if (win && !win.isDestroyed()) win.webContents.send('remote-clients', n); },
+  version: app.getVersion(),
 });
 let sleepBlock = null;
 
 let win;
+// Proyecto pasado al abrir (doble clic en un .tsl en el Explorador).
+const tslArg = (argv) => argv.slice(1).find(a => /\.tsl$/i.test(a) && fs.existsSync(a)) || null;
+let pendingOpen = tslArg(process.argv);
+// Una sola copia del programa: si ya está abierto, el doble clic en un .tsl lo abre en esa ventana.
+if (!process.env.TSL_TEST && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', (_e, argv) => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  const f = tslArg(argv); if (f) win.webContents.send('open-file', f);
+});
+ipcMain.handle('pending-open', () => { const f = pendingOpen; pendingOpen = null; return f; });
 const statePath = () => path.join(app.getPath('userData'), 'window-state.json');
 
 function loadWindowState() {
@@ -225,15 +238,47 @@ ipcMain.handle('pick-shortcut', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// Cada proyecto vive en su propia carpeta: «proyecto _ Nombre» con el .tsl, «sonidos» e «imagenes» dentro.
+const projFolderName = (name) => `proyecto _ ${safeName(name)}`;
+function isGenericDir(d) {
+  const abs = path.resolve(d).toLowerCase();
+  const generic = ['desktop', 'documents', 'downloads', 'home', 'music', 'videos'].map(k => { try { return path.resolve(app.getPath(k)).toLowerCase(); } catch { return ''; } });
+  return generic.includes(abs) || path.resolve(d) === path.parse(path.resolve(d)).root;
+}
+// Ruta del .tsl dentro de su carpeta propia (la crea si hace falta).
+function projectTarget(chosen) {
+  const dir = path.dirname(chosen); const base = path.basename(chosen).replace(/\.tsl$/i, '');
+  const folder = path.basename(dir).toLowerCase();
+  const own = folder === projFolderName(base).toLowerCase() || folder === safeName(base).toLowerCase() || (!isGenericDir(dir) && fs.existsSync(path.join(dir, 'sonidos')));
+  const pdir = own ? dir : path.join(dir, projFolderName(base));
+  fs.mkdirSync(pdir, { recursive: true });
+  return path.join(pdir, safeName(base) + '.tsl');
+}
+ipcMain.handle('create-project', async (_e, { name, base }) => {
+  try {
+    const root = base || app.getPath('desktop');
+    const target = path.join(root, projFolderName(name), safeName(name) + '.tsl');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    return { filePath: target, exists: fs.existsSync(target) };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('choose-dir', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, { title: title || 'Elige una carpeta', defaultPath: app.getPath('desktop'), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
 ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
   let target = filePath;
   if (!target || saveAs) {
+    const nm = safeName(data?.name && data.name !== 'Sin título' ? data.name : 'Mi espectáculo');
     const r = await dialog.showSaveDialog(win, {
-      title: 'Guardar proyecto', defaultPath: target || 'Mi espectáculo.tsl',
+      title: 'Guardar proyecto (se crea su carpeta con todos los archivos)', defaultPath: path.join(app.getPath('desktop'), nm + '.tsl'),
       filters: [{ name: 'Proyecto Terror Sound Launcher', extensions: ['tsl'] }],
     });
     if (r.canceled) return null;
-    target = r.filePath;
+    target = projectTarget(r.filePath);
+  } else if (isGenericDir(path.dirname(target))) {
+    // Proyecto antiguo guardado suelto (Escritorio, Documentos…): pasa a su propia carpeta.
+    target = projectTarget(target);
   }
   // Copia de seguridad del guardado anterior (como «-prev» de Sound Show).
   if (fs.existsSync(target)) {
@@ -264,7 +309,11 @@ ipcMain.handle('open-project', async (_e, givenPath) => {
     if (r.canceled) return null;
     target = r.filePaths[0];
   }
-  const data = JSON.parse(fs.readFileSync(target, 'utf8'));
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(target, 'utf8').replace(/^\uFEFF/, ''));
+    if (!data || typeof data !== 'object' || !Array.isArray(data.categories)) throw new Error('no es un proyecto de Terror Sound Launcher');
+  } catch (e) { return { error: e instanceof SyntaxError ? 'el archivo está dañado o incompleto (no se pudo leer)' : e.message, filePath: target }; }
   const dir = path.dirname(target);
   for (const cat of data.categories || []) for (const it of cat.items || []) {
     if (it.file && !path.isAbsolute(it.file)) it.file = path.resolve(dir, it.file);
@@ -332,20 +381,19 @@ async function copyFilesInto(dir, files, only = null) {
   }
   return { map, copied, missing };
 }
-// Al pulsar Guardar: copia a la carpeta del proyecto todo lo que esté fuera de ella (sonidos, iconos, fondos).
-// Si el proyecto está guardado suelto en el Escritorio, Documentos, Descargas o la raíz de un disco,
-// los archivos van a una subcarpeta «<nombre> - archivos» para no llenar esa carpeta.
-ipcMain.handle('sync-project-files', async (_e, { projectFile, name, files }) => {
+// Al pulsar Guardar: copia a la carpeta del proyecto todo lo que esté fuera de ella (sonidos, iconos, fondos),
+// esté donde esté (otra carpeta del Escritorio, un disco externo, un USB…). Lo ya copiado no se repite.
+ipcMain.handle('sync-project-files', async (_e, { projectFile, files, mode }) => {
   try {
-    const pdir = path.dirname(projectFile);
-    const generic = ['desktop', 'documents', 'downloads', 'home', 'music', 'videos'].map(k => { try { return path.resolve(app.getPath(k)).toLowerCase(); } catch { return ''; } });
-    const abs = path.resolve(pdir); const isGeneric = generic.includes(abs.toLowerCase()) || abs === path.parse(abs).root;
-    const dir = isGeneric ? path.join(pdir, `${safeName(name)} - archivos`) : pdir;
-    const inside = (f) => { const rel = path.relative(pdir, path.resolve(f)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
-    const outside = files.filter(f => f.path && fs.existsSync(f.path) && !inside(f.path)).map(f => f.path);
-    if (!outside.length) return { dir, map: files.map(() => null), copied: 0, missing: files.filter(f => f.path && !fs.existsSync(f.path)).map(f => path.basename(f.path)) };
+    const dir = path.dirname(projectFile);
+    const inside = (f) => { const rel = path.relative(dir, path.resolve(f)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
+    if (isGenericDir(dir)) return { dir, map: files.map(() => null), copied: 0, missing: [], loose: true };
+    const home = driveOf(app.getPath('desktop'));
+    const outside = files.filter(f => f.path && fs.existsSync(f.path) && !inside(f.path) && (mode !== 'external' || driveOf(f.path) !== home)).map(f => f.path);
+    const missing = files.filter(f => f.path && !fs.existsSync(f.path)).map(f => path.basename(f.path));
+    if (!outside.length) return { dir, map: files.map(() => null), copied: 0, missing };
     const r = await copyFilesInto(dir, files, new Set(outside));
-    return { dir, ...r };
+    return { dir, ...r, missing };
   } catch (e) { return { error: e.message }; }
 });
 // Busca archivos por nombre dentro de una carpeta (y sus subcarpetas).
@@ -374,6 +422,7 @@ ipcMain.handle('remote-info', async (_e, host) => (remote.running ? remote.info(
 ipcMain.on('remote-state', (_e, st) => remote.setState(st));
 ipcMain.on('remote-status', (_e, st) => remote.setStatus(st));
 ipcMain.on('remote-send', (_e, msg) => remote.broadcast(msg));
+ipcMain.on('remote-images', (_e, map) => remote.setImages(map));
 
 // Evita que el PC apague la pantalla o se suspenda durante el espectáculo.
 ipcMain.handle('keep-awake', (_e, on) => {

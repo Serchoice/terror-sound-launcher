@@ -39,7 +39,9 @@ function safeEqual(a, b) {
 }
 
 class RemoteServer {
-  constructor({ onCommand, onClients }) {
+  constructor({ onCommand, onClients, version }) {
+    this.version = version || '';
+    this.images = new Map(); // id del botón → ruta de su imagen (solo se sirven estas)
     this.onCommand = onCommand;
     this.onClients = onClients || (() => {});
     this.server = null; this.wss = null;
@@ -85,9 +87,26 @@ class RemoteServer {
   }
   clientCount() { return this.wss ? [...this.wss.clients].filter(c => c.authed).length : 0; }
 
+  setImages(map) { this.images = new Map(Object.entries(map || {})); }
   serve(req, res) {
-    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const u = new URL(req.url, 'http://x');
+    let p = decodeURIComponent(u.pathname);
+    // Imágenes de los botones: solo con la clave y solo las del proyecto abierto.
+    if (p.startsWith('/img/')) {
+      const f = this.images.get(p.slice(5));
+      if (!safeEqual(u.searchParams.get('k') || '', this.key) || !f || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+      const ext = path.extname(f).toLowerCase();
+      const type = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml' }[ext] || 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+      return fs.createReadStream(f).pipe(res);
+    }
     if (p === '/' || p === '') p = '/index.html';
+    if (p === '/index.html') {
+      // La página lleva la versión del programa: si el móvil tenía una antigua guardada, se recarga sola.
+      const html = fs.readFileSync(path.join(STATIC, 'index.html'), 'utf8').replace(/__V__/g, this.version);
+      res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(html);
+    }
     const file = path.normalize(path.join(STATIC, p));
     if (!file.startsWith(STATIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('No encontrado'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
@@ -105,7 +124,7 @@ class RemoteServer {
         if (Date.now() < f.until) return ws.close(4003, 'espera');
         if (msg.type === 'auth' && safeEqual(msg.key, this.key)) {
           ws.authed = true; clearTimeout(timer); this.failures.delete(ip);
-          ws.send(JSON.stringify({ type: 'hello', app: 'Terror Sound Launcher', owner: 'Sergio Moral' }));
+          ws.send(JSON.stringify({ type: 'hello', app: 'Terror Sound Launcher', owner: 'Sergio Moral', version: this.version }));
           if (this.state) ws.send(JSON.stringify({ type: 'state', state: this.state }));
           if (this.status) ws.send(JSON.stringify({ type: 'status', status: this.status }));
           this.onClients(this.clientCount());
@@ -116,6 +135,10 @@ class RemoteServer {
         }
         return;
       }
+      // ping del móvil cada segundo: se contesta con el estado actual (si el navegador del iPhone
+      // se perdió algún mensaje, en un segundo vuelve a estar al día).
+      if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'status', status: this.status || { players: [], waiting: [], playing: [] }, t: Date.now() })); return; }
+      if (msg.type === 'log') { this.onCommand({ cmd: 'log', text: String(msg.text || '').slice(0, 300) }); return; }
       if (msg.type === 'cmd') this.onCommand(msg);
     });
     ws.on('close', () => { clearTimeout(timer); this.onClients(this.clientCount()); });
