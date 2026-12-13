@@ -211,8 +211,9 @@ ipcMain.handle('open-external-app', async (_e, what, custom) => {
   if (what === 'mmsys') { require('child_process').spawn('control', ['mmsys.cpl'], { detached: true, windowsHide: false }).unref(); return true; }
   if (what === 'creative') {
     // Acceso directo elegido por el usuario o la app de Creative de la Microsoft Store.
-    if (custom && fs.existsSync(custom)) { const err = await shell.openPath(custom); return !err; }
-    try { await shell.openExternal('creative-app:'); return true; } catch { return false; }
+    const def = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Creative', 'Creative App', 'Creative.App.exe');
+    for (const p of [custom, def]) if (p && fs.existsSync(p)) { const err = await shell.openPath(p); if (!err) return true; }
+    return false;
   }
   return false;
 });
