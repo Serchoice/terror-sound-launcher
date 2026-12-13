@@ -18,10 +18,23 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'tslmedia', privileges: { stream
 const remote = new RemoteServer({
   onCommand: (msg) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', msg); },
   onClients: (n) => { if (win && !win.isDestroyed()) win.webContents.send('remote-clients', n); },
+  version: app.getVersion(),
 });
 let sleepBlock = null;
 
 let win;
+// Proyecto pasado al abrir (doble clic en un .tsl en el Explorador).
+const tslArg = (argv) => argv.slice(1).find(a => /\.tsl$/i.test(a) && fs.existsSync(a)) || null;
+let pendingOpen = tslArg(process.argv);
+// Una sola copia del programa: si ya está abierto, el doble clic en un .tsl lo abre en esa ventana.
+if (!process.env.TSL_TEST && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', (_e, argv) => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  const f = tslArg(argv); if (f) win.webContents.send('open-file', f);
+});
+ipcMain.handle('pending-open', () => { const f = pendingOpen; pendingOpen = null; return f; });
 const statePath = () => path.join(app.getPath('userData'), 'window-state.json');
 
 function loadWindowState() {
@@ -85,9 +98,9 @@ function createWindow() {
 app.whenReady().then(() => {
   // Permite ver los nombres de las tarjetas de sonido y elegir salida por botón.
   session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-    ['media', 'speaker-selection', 'audioCapture'].includes(permission) || permission === 'media');
+    ['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex'].includes(permission));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
-    cb(['media', 'speaker-selection', 'audioCapture'].includes(permission)));
+    cb(['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex'].includes(permission)));
   protocol.handle('tslmedia', (req) => {
     const u = new URL(req.url);
     const file = u.searchParams.get('p') || '';
@@ -225,15 +238,47 @@ ipcMain.handle('pick-shortcut', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// Cada proyecto vive en su propia carpeta: «proyecto _ Nombre» con el .tsl, «sonidos» e «imagenes» dentro.
+const projFolderName = (name) => `proyecto _ ${safeName(name)}`;
+function isGenericDir(d) {
+  const abs = path.resolve(d).toLowerCase();
+  const generic = ['desktop', 'documents', 'downloads', 'home', 'music', 'videos'].map(k => { try { return path.resolve(app.getPath(k)).toLowerCase(); } catch { return ''; } });
+  return generic.includes(abs) || path.resolve(d) === path.parse(path.resolve(d)).root;
+}
+// Ruta del .tsl dentro de su carpeta propia (la crea si hace falta).
+function projectTarget(chosen) {
+  const dir = path.dirname(chosen); const base = path.basename(chosen).replace(/\.tsl$/i, '');
+  const folder = path.basename(dir).toLowerCase();
+  const own = folder === projFolderName(base).toLowerCase() || folder === safeName(base).toLowerCase() || (!isGenericDir(dir) && fs.existsSync(path.join(dir, 'sonidos')));
+  const pdir = own ? dir : path.join(dir, projFolderName(base));
+  fs.mkdirSync(pdir, { recursive: true });
+  return path.join(pdir, safeName(base) + '.tsl');
+}
+ipcMain.handle('create-project', async (_e, { name, base }) => {
+  try {
+    const root = base || app.getPath('desktop');
+    const target = path.join(root, projFolderName(name), safeName(name) + '.tsl');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    return { filePath: target, exists: fs.existsSync(target) };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('choose-dir', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, { title: title || 'Elige una carpeta', defaultPath: app.getPath('desktop'), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
 ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
   let target = filePath;
   if (!target || saveAs) {
+    const nm = safeName(data?.name && data.name !== 'Sin título' ? data.name : 'Mi espectáculo');
     const r = await dialog.showSaveDialog(win, {
-      title: 'Guardar proyecto', defaultPath: target || 'Mi espectáculo.tsl',
+      title: 'Guardar proyecto (se crea su carpeta con todos los archivos)', defaultPath: path.join(app.getPath('desktop'), nm + '.tsl'),
       filters: [{ name: 'Proyecto Terror Sound Launcher', extensions: ['tsl'] }],
     });
     if (r.canceled) return null;
-    target = r.filePath;
+    target = projectTarget(r.filePath);
+  } else if (isGenericDir(path.dirname(target))) {
+    // Proyecto antiguo guardado suelto (Escritorio, Documentos…): pasa a su propia carpeta.
+    target = projectTarget(target);
   }
   // Copia de seguridad del guardado anterior (como «-prev» de Sound Show).
   if (fs.existsSync(target)) {
@@ -264,7 +309,11 @@ ipcMain.handle('open-project', async (_e, givenPath) => {
     if (r.canceled) return null;
     target = r.filePaths[0];
   }
-  const data = JSON.parse(fs.readFileSync(target, 'utf8'));
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(target, 'utf8').replace(/^\uFEFF/, ''));
+    if (!data || typeof data !== 'object' || !Array.isArray(data.categories)) throw new Error('no es un proyecto de Terror Sound Launcher');
+  } catch (e) { return { error: e instanceof SyntaxError ? 'el archivo está dañado o incompleto (no se pudo leer)' : e.message, filePath: target }; }
   const dir = path.dirname(target);
   for (const cat of data.categories || []) for (const it of cat.items || []) {
     if (it.file && !path.isAbsolute(it.file)) it.file = path.resolve(dir, it.file);
@@ -332,20 +381,19 @@ async function copyFilesInto(dir, files, only = null) {
   }
   return { map, copied, missing };
 }
-// Al pulsar Guardar: copia a la carpeta del proyecto todo lo que esté fuera de ella (sonidos, iconos, fondos).
-// Si el proyecto está guardado suelto en el Escritorio, Documentos, Descargas o la raíz de un disco,
-// los archivos van a una subcarpeta «<nombre> - archivos» para no llenar esa carpeta.
-ipcMain.handle('sync-project-files', async (_e, { projectFile, name, files }) => {
+// Al pulsar Guardar: copia a la carpeta del proyecto todo lo que esté fuera de ella (sonidos, iconos, fondos),
+// esté donde esté (otra carpeta del Escritorio, un disco externo, un USB…). Lo ya copiado no se repite.
+ipcMain.handle('sync-project-files', async (_e, { projectFile, files, mode }) => {
   try {
-    const pdir = path.dirname(projectFile);
-    const generic = ['desktop', 'documents', 'downloads', 'home', 'music', 'videos'].map(k => { try { return path.resolve(app.getPath(k)).toLowerCase(); } catch { return ''; } });
-    const abs = path.resolve(pdir); const isGeneric = generic.includes(abs.toLowerCase()) || abs === path.parse(abs).root;
-    const dir = isGeneric ? path.join(pdir, `${safeName(name)} - archivos`) : pdir;
-    const inside = (f) => { const rel = path.relative(pdir, path.resolve(f)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
-    const outside = files.filter(f => f.path && fs.existsSync(f.path) && !inside(f.path)).map(f => f.path);
-    if (!outside.length) return { dir, map: files.map(() => null), copied: 0, missing: files.filter(f => f.path && !fs.existsSync(f.path)).map(f => path.basename(f.path)) };
+    const dir = path.dirname(projectFile);
+    const inside = (f) => { const rel = path.relative(dir, path.resolve(f)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
+    if (isGenericDir(dir)) return { dir, map: files.map(() => null), copied: 0, missing: [], loose: true };
+    const home = driveOf(app.getPath('desktop'));
+    const outside = files.filter(f => f.path && fs.existsSync(f.path) && !inside(f.path) && (mode !== 'external' || driveOf(f.path) !== home)).map(f => f.path);
+    const missing = files.filter(f => f.path && !fs.existsSync(f.path)).map(f => path.basename(f.path));
+    if (!outside.length) return { dir, map: files.map(() => null), copied: 0, missing };
     const r = await copyFilesInto(dir, files, new Set(outside));
-    return { dir, ...r };
+    return { dir, ...r, missing };
   } catch (e) { return { error: e.message }; }
 });
 // Busca archivos por nombre dentro de una carpeta (y sus subcarpetas).
@@ -361,6 +409,71 @@ ipcMain.handle('find-files', async (_e, names) => {
 
 ipcMain.handle('app-info', () => ({ version: app.getVersion() }));
 
+// ---------- Integraciones (v0.8): OSC, HTTP, QLC+, programas, voz, pantalla de vídeo ----------
+const integ = require('./integrations');
+const toUI = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
+const osc = new integ.Osc((m) => toUI('osc-in', m));
+const qlc = new integ.Qlc((info) => toUI('qlc-info', info));
+ipcMain.handle('osc-send', (_e, o) => osc.send(o.host, o.port, o.address, o.args));
+ipcMain.handle('osc-listen', (_e, port) => osc.listen(port));
+ipcMain.handle('http-request', (_e, o) => integ.httpRequest(o));
+ipcMain.handle('qlc-connect', (_e, host) => qlc.connect(host));
+ipcMain.handle('qlc-close', () => { qlc.close(); return qlc.info(); });
+ipcMain.handle('qlc-info', () => qlc.info());
+ipcMain.handle('qlc-run', (_e, o) => qlc.run(o));
+ipcMain.handle('run-program', (_e, o) => integ.runProgram(o, shell));
+ipcMain.handle('tts-voices', () => integ.ttsVoices());
+ipcMain.handle('tts-file', (_e, o) => integ.ttsFile(o, path.join(app.getPath('userData'), 'voz')));
+ipcMain.handle('pick-file', async (_e, { title, filters }) => {
+  const r = await dialog.showOpenDialog(win, { title: title || 'Elegir archivo', properties: ['openFile'], filters: filters || [] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('pick-media', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Vídeo o imagen', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Vídeo e imágenes', extensions: ['mp4', 'webm', 'mkv', 'mov', 'm4v', 'ogv', ...IMG_EXT] }, { name: 'Todos', extensions: ['*'] }] });
+  return r.canceled ? [] : r.filePaths;
+});
+// Grabaciones: se guardan en la carpeta del proyecto (o en Documentos si aún no se ha guardado).
+ipcMain.handle('save-recording', async (_e, { projectFile, name, data }) => {
+  try {
+    const base = projectFile ? path.dirname(projectFile) : path.join(app.getPath('documents'), 'Terror Sound Launcher');
+    const dir = path.join(base, 'grabaciones'); fs.mkdirSync(dir, { recursive: true });
+    let f = path.join(dir, safeName(name || 'grabación') + '.webm'); let k = 2;
+    while (fs.existsSync(f)) f = path.join(dir, `${safeName(name || 'grabación')} (${k++}).webm`);
+    fs.writeFileSync(f, Buffer.from(data));
+    return { path: f };
+  } catch (e) { return { error: e.message }; }
+});
+// Pantalla de vídeo e imágenes: una ventana sin bordes a pantalla completa en el monitor o proyector elegido.
+let screenWin = null; let screenDisplay = -1;
+const displays = () => screen.getAllDisplays().map((d, i) => ({ index: i, id: d.id, label: `Pantalla ${i + 1}${d.id === screen.getPrimaryDisplay().id ? ' (principal)' : ''} · ${d.size.width}×${d.size.height}`, primary: d.id === screen.getPrimaryDisplay().id }));
+function openScreen(index) {
+  const all = screen.getAllDisplays();
+  const d = all[index] || all.find(x => x.id !== screen.getPrimaryDisplay().id) || all[0];
+  if (screenWin && !screenWin.isDestroyed() && screenDisplay === all.indexOf(d)) return Promise.resolve(screenWin);
+  if (screenWin && !screenWin.isDestroyed()) screenWin.destroy();
+  screenDisplay = all.indexOf(d);
+  // En la misma pantalla que el programa: ventana (no tapa los botones); en otra: pantalla completa.
+  const same = win && screen.getDisplayMatching(win.getBounds()).id === d.id;
+  const b = same ? { x: d.workArea.x + Math.round(d.workArea.width * 0.55), y: d.workArea.y + 20, width: Math.round(d.workArea.width * 0.42), height: Math.round(d.workArea.width * 0.42 * 9 / 16) } : d.bounds;
+  screenWin = new BrowserWindow({ ...b, frame: same, fullscreen: !same, backgroundColor: '#000000', title: 'Pantalla — Terror Sound Launcher', autoHideMenuBar: true, show: false, skipTaskbar: !same,
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'screen-preload.js'), contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false } });
+  screenWin.on('closed', () => { screenWin = null; screenDisplay = -1; toUI('screen-state', []); });
+  return screenWin.loadFile(path.join(__dirname, 'screen', 'index.html')).then(() => { screenWin.showInactive(); if (win) win.focus(); return screenWin; });
+}
+ipcMain.handle('screen-displays', () => displays());
+ipcMain.handle('screen-cmd', async (_e, c) => {
+  try {
+    if (c.op === 'close') { if (screenWin && !screenWin.isDestroyed()) screenWin.destroy(); return { ok: true }; }
+    if (c.op === 'black' || c.op === 'stop' || c.op === 'pause') { if (screenWin && !screenWin.isDestroyed()) screenWin.webContents.send('screen-cmd', c); return { ok: true }; }
+    const w = await openScreen(Number(c.display ?? -1));
+    w.webContents.send('screen-cmd', c); return { ok: true };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.on('screen-ended', (_e, id) => toUI('screen-ended', id));
+ipcMain.on('screen-state', (_e, ids) => toUI('screen-state', ids));
+
 // ---------- Mando móvil ----------
 ipcMain.handle('remote-start', async (_e, opts) => {
   try { return await remote.start(opts); }
@@ -374,6 +487,7 @@ ipcMain.handle('remote-info', async (_e, host) => (remote.running ? remote.info(
 ipcMain.on('remote-state', (_e, st) => remote.setState(st));
 ipcMain.on('remote-status', (_e, st) => remote.setStatus(st));
 ipcMain.on('remote-send', (_e, msg) => remote.broadcast(msg));
+ipcMain.on('remote-images', (_e, map) => remote.setImages(map));
 
 // Evita que el PC apague la pantalla o se suspenda durante el espectáculo.
 ipcMain.handle('keep-awake', (_e, on) => {

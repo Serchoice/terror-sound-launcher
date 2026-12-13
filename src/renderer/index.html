@@ -25,6 +25,7 @@
         <button id="btnLook" title="Fondo de pantalla, iconos y aspecto">🖼 Aspecto</button>
         <button id="btnRemote" title="Mando desde el móvil (Android e iPhone)">📱 Mando</button>
         <button id="btnConfig" title="Configuración del proyecto, predeterminados, plantillas y compilar para otro PC">⚙</button>
+        <button id="btnSearch" title="Buscar y lanzar cualquier botón (Ctrl+F)">🔍</button>
         <button id="btnManual" title="Manual del programa (F1)">📖 Manual</button>
       </nav>
     </header>
@@ -32,6 +33,7 @@
     <main class="workspace">
       <section class="board">
         <div class="tabs" id="tabs"></div>
+        <div class="favbar" id="favBar" hidden></div>
         <div class="editbar" id="editBar" hidden></div>
         <div class="grid-wrap" id="gridWrap">
           <div class="grid" id="grid"></div>
@@ -60,8 +62,9 @@
           <input type="range" id="masterVol" min="0" max="100" value="100">
           <div class="meters" id="meters"></div>
         </div>
-        <h3>Sonando</h3>
+        <div class="sidetabs"><button id="tabPlaying" class="on">🔊 Sonando</button><button id="tabMore" title="Vídeo, QLC+, OSC/MIDI, temporizadores, notas, grabar, historial…">➕ Más</button></div>
         <div class="players" id="players"><div class="empty">Nada sonando</div></div>
+        <div class="more-panel" id="morePanel" hidden></div>
       </aside>
     </main>
 

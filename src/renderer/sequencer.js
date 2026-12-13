@@ -17,6 +17,9 @@ export const STEP_ACTIONS = {
   lightStop: 'Luces: parar efectos y restaurar',
   master: 'Volumen general a…',
   tab: 'Ir a la categoría…',
+  pause: 'Pausa / continuar',
+  next: 'Siguiente pista (lista)',
+  black: 'Pantalla en negro',
   wait: 'Solo esperar',
 };
 // Acciones de un evento de la línea de tiempo del show.
@@ -30,8 +33,10 @@ export const SHOW_ACTIONS = {
   master: 'Volumen general a…',
   fadeAll: 'Fundir todo',
   stopAll: 'Parar todo',
+  pause: 'Pausa / continuar',
+  black: 'Pantalla en negro',
 };
-export const needsTarget = (a) => ['play', 'playFade', 'stop', 'fade'].includes(a);
+export const needsTarget = (a) => ['play', 'playFade', 'stop', 'fade', 'pause', 'next'].includes(a);
 
 const rand = (a, b) => { a = Math.max(0, Number(a) || 0); b = Math.max(a, Number(b) || 0); return a + Math.random() * (b - a); };
 
@@ -161,7 +166,7 @@ export class Sequencer {
       switch (st.action) {
         case 'play': return target ? await this.playItem(target, { parent: owner }) : [];
         case 'playFade': return target ? await this.playItem(target, { parent: owner, fadeIn: Number(st.fade) || 2 }) : [];
-        case 'master': case 'tab': this.extra(owner, st); break;
+        case 'master': case 'tab': case 'black': case 'pause': case 'next': this.extra(owner, st); break;
         case 'stop': if (target) this.stopItem(target.id, 0); break;
         case 'fade': if (target) this.stopItem(target.id, Number(st.fade) || 2); break;
         case 'fadeAll': this.stopAll(Number(st.fade) || 2, owner); break;

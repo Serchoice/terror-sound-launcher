@@ -4,6 +4,8 @@ import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } 
 import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget } from './sequencer.js';
 import { Lights } from './lights.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
+import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
+import { fxActive } from './audio.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,6 +23,8 @@ const ACTIONS = {
   crossfade: 'Crossfade (funde lo que suena)',
   stop: 'Parar',
   fadeout: 'Fundir hasta parar',
+  pause: 'Pausa / continuar',
+  next: 'Siguiente pista (listas)',
 };
 const GROUP_MODES = {
   all: 'Simultáneo (todos a la vez)',
@@ -28,10 +32,12 @@ const GROUP_MODES = {
   shuffle: 'Barajado (uno distinto cada vez hasta agotar la lista)',
   sequential: 'En orden (el siguiente cada vez)',
 };
-const TYPE_LABEL = { sound: 'Sonido', group: 'Grupo', sequence: 'Secuencia', light: 'Luz', show: 'Show' };
+const TYPE_LABEL = { sound: 'Sonido', group: 'Grupo', sequence: 'Secuencia', light: 'Luz', show: 'Show', ...Object.fromEntries(Object.entries(EXTRA_TYPES).map(([k, v]) => [k, v.label])) };
+const ALL_TYPES = ['sound', 'group', 'sequence', 'show', 'light', ...Object.keys(EXTRA_TYPES)];
 const ICONS = ['💀', '👻', '🎃', '🩸', '🔪', '⚰️', '🕯️', '🦇', '🕷️', '🧟', '🧛', '🐺', '👁️', '⛓️', '🚪', '🌩️', '⚡', '🔥', '🌑', '🐀', '🪓', '🧠', '😱', '👹', '🤡', '🧸', '📻', '🔔', '🚨', '🎵', '🔊', '💡', '🎬', '⏱️', '❤️', '🌀'];
 
 const engine = new AudioEngine();
+let extras = null; // funciones de la pestaña «Más» (extras.js), se crea más abajo
 let state = {
   filePath: localStorage.getItem('tsl.lastProject') || null,
   project: null,
@@ -70,7 +76,7 @@ function newGroup() { return { ...baseItem(), type: 'group', name: 'Grupo nuevo'
 function newSequence() { return { ...baseItem(), type: 'sequence', name: 'Secuencia nueva', color: '#1d4d2b', steps: [], repeat: 0, left: 'toggle', right: 'fadeout' }; }
 function newLight() { return { ...baseItem(), type: 'light', name: 'Relámpago', color: '#16324f', icon: '⚡', hue: { effect: 'flashShort', lights: ['all'], color: '#ff0000', speed: 1 }, left: 'toggle', right: 'stop' }; }
 function newShow() { return { ...baseItem(), type: 'show', name: 'Show', color: '#5c0d07', icon: '🎬', master: '', events: [], duration: 0, repeat: 0, left: 'toggle', right: 'fadeout' }; }
-const newOfType = (t, p) => t === 'group' ? newGroup() : t === 'sequence' ? newSequence() : t === 'light' ? newLight() : t === 'show' ? newShow() : newItem('', p);
+const newOfType = (t, p) => t === 'group' ? newGroup() : t === 'sequence' ? newSequence() : t === 'light' ? newLight() : t === 'show' ? newShow() : isExtraType(t) ? newExtra(t, baseItem(p)) : newItem('', p);
 
 const cat = () => state.project.categories[state.activeCat] || state.project.categories[0];
 const allItems = () => state.project.categories.flatMap(c => c.items);
@@ -84,6 +90,7 @@ function dirty() {
   draftTimer = setTimeout(() => localStorage.setItem('tsl.draft', JSON.stringify({ filePath: state.filePath, project: state.project })), 400);
   renderTitle();
   publishState();
+  if (state.editing) extras?.snapshot();
 }
 function renderTitle() {
   $('#projectName').textContent = (state.project.name || 'Sin título') + (state.filePath ? ` — ${state.filePath}` : '');
@@ -92,15 +99,15 @@ async function save(saveAs = false) {
   snapshotLibraryEffects();
   const p = await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs });
   if (!p) return;
-  state.filePath = p; localStorage.setItem('tsl.lastProject', p);
+  state.filePath = p; localStorage.setItem('tsl.lastProject', p); extras.addRecent(p);
   if (!state.project.name || state.project.name === 'Sin título') state.project.name = basename(p);
   dirty(); status('Proyecto guardado: ' + p);
   // Guardar = copiar a la carpeta del proyecto todo lo que use (sonidos, imágenes de botones, fondo)
   // y enlazar el proyecto a esas copias. Se puede desactivar en ⚙ Configuración.
-  if (state.project.settings.copyOnSave === false) return;
+  if (state.project.settings.copyOnSave === false || state.project.settings.localCopy === 'off') return;
   const files = projectFiles();
   if (!files.length) return;
-  const r = await window.tsl.syncProjectFiles({ projectFile: p, name: state.project.name || basename(p), files: files.map(f => ({ path: f.path, kind: f.kind })) });
+  const r = await window.tsl.syncProjectFiles({ projectFile: p, mode: state.project.settings.localCopy, files: files.map(f => ({ path: f.path, kind: f.kind })) });
   if (!r || r.error) { status('Proyecto guardado, pero no se pudieron copiar los archivos: ' + (r?.error || '')); return; }
   let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
   if (changed) {
@@ -109,6 +116,13 @@ async function save(saveAs = false) {
   }
   status(`✔ Proyecto guardado: ${p}${r.copied ? ` · ${r.copied} archivo(s) copiados a ${r.dir}` : ' · todos los archivos ya estaban en su carpeta'}${r.missing?.length ? ` · ⚠ ${r.missing.length} no encontrados` : ''}`);
 }
+// Antes de abrir otro proyecto: guardar el actual, cancelar o abrir sin guardar.
+async function askSaveChanges(msg = '¿Guardar el proyecto actual antes de abrir el otro?', yes = 'Guardar y abrir', no = 'Abrir sin guardar') {
+  const r = await window.tsl.confirm({ message: msg, detail: `Proyecto abierto: ${state.project?.name || 'Sin título'}`, buttons: [yes, 'Cancelar', no] });
+  if (r === 1) return false;
+  if (r === 0) await save();
+  return true;
+}
 // Copia dentro del proyecto los efectos de luz de tu biblioteca que usa, para que viajen con él.
 function snapshotLibraryEffects() {
   const used = new Set(); const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'effect' && typeof v === 'string' && v.startsWith('lib:')) used.add(v.slice(4)); else scan(v); } };
@@ -116,10 +130,17 @@ function snapshotLibraryEffects() {
   state.project.libCopies = [...used].map(id => state.library.find(e => e.id === id) || state.project.libCopies?.find(e => e.id === id)).filter(Boolean).map(e => structuredClone(e));
 }
 async function load(path) {
-  const r = await window.tsl.openProject(path);
+  let r;
+  try { r = await window.tsl.openProject(path); } catch (e) { r = { error: e.message, filePath: path }; }
   if (!r) return false;
+  if (r.error) {
+    status('No se pudo abrir el proyecto: ' + r.error);
+    await window.tsl.confirm({ message: 'No se pudo abrir el proyecto', detail: `${r.filePath || ''}\n\n${r.error}`, buttons: ['Entendido'] });
+    return false;
+  }
   state.filePath = r.filePath; state.project = normalize(r.data); state.activeCat = 0;
-  localStorage.setItem('tsl.lastProject', r.filePath);
+  localStorage.removeItem('tsl.draft');
+  localStorage.setItem('tsl.lastProject', r.filePath); extras.addRecent(r.filePath);
   await afterProjectChange();
   status('Proyecto abierto: ' + r.filePath);
   return true;
@@ -131,6 +152,9 @@ function normalize(p) {
   for (const o of p.outputs) o.role ||= 'main';
   if (!p.categories?.length) p.categories = base.categories;
   p.hueEffects ||= [];
+  // v0.7: por defecto se copia SIEMPRE todo a la carpeta del proyecto (antes solo lo de discos externos).
+  if (!p.settings.localCopy || (p.settings.localCopy === 'external' && !p.settings.localCopyV7)) p.settings.localCopy = 'always';
+  p.settings.localCopyV7 = true;
   for (const c of p.categories) {
     c.id ||= uid(); c.items ||= [];
     for (const it of c.items) {
@@ -153,6 +177,7 @@ async function afterProjectChange() {
   render(); dirty(); renderMeters();
   engine.preload(cat().items).then(renderGrid);
   autoAudioProfile();
+  extras.applySettings(); extras.resetHistory(); extras.renderPanel(); extras.renderFavs();
   if (state.missing.size) relinkDialog(); else ensureLocalCopy();
 }
 async function checkMissing() {
@@ -163,7 +188,7 @@ async function checkMissing() {
 }
 
 // ---------------- Render ----------------
-function render() { renderTabs(); renderGrid(); renderPlayers(); renderTitle(); renderGo(); publishState(); }
+function render() { renderTabs(); renderGrid(); renderPlayers(); renderTitle(); renderGo(); publishState(); extras?.renderFavs(); }
 
 function visibleCats() { return state.project.categories.map((c, i) => ({ c, i })).filter(x => state.editing || !x.c.hidden); }
 
@@ -204,7 +229,7 @@ function renderTabs() {
 let dragItemId = null, dragFromCat = null, hoverItemId = null, tabHoverT = 0;
 function isActive(it, depth = 0) {
   if (!it) return false;
-  if (engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id)) return true;
+  if (engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id) || extras.isActive(it)) return true;
   // Una secuencia sigue «encendida» mientras suene o luzca algo que lanzó.
   return depth < 4 && [...(sequencer.children.get(it.id) || [])].some(k => isActive(findItem(k), depth + 1));
 }
@@ -234,6 +259,12 @@ function renderGrid() {
     if (it.type === 'group') badges.push(`<span class="badge type" title="${esc(GROUP_MODES[it.mode])}">${it.mode === 'all' ? '⧉ SIMULT.' : it.mode === 'sequential' ? '→ ORDEN' : '🎲 AZAR'} ${it.children?.length || 0}</span>`);
     if (it.type === 'light') badges.push(`<span class="badge type" title="${esc(lights.label(it.hue?.effect))} · ${esc(lights.lightNames(it.hue?.lights))}">💡 LUZ</span>`);
     if (it.type === 'show') badges.push(`<span class="badge type" title="Línea de tiempo con ${it.events?.length || 0} eventos">🎬 SHOW ${it.events?.length || 0}</span>`);
+    if (isExtraType(it.type)) badges.push(`<span class="badge type" title="${esc(EXTRA_TYPES[it.type].label)}">${EXTRA_TYPES[it.type].icon} ${esc(it.type === 'net' ? (it.netMode || 'osc').toUpperCase() : it.type === 'qlc' ? 'QLC+' : it.type === 'video' ? (/\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(it.file || '') ? 'IMAGEN' : 'VÍDEO') : it.type === 'playlist' ? 'LISTA ' + (it.tracks?.length || 0) : it.type === 'tts' ? 'VOZ' : it.type === 'run' ? 'PROGRAMA' : 'ENLACE')}</span>`);
+    if (it.fav) badges.push('<span class="badge" title="Favorito">⭐</span>');
+    if (it.midi) badges.push(`<span class="badge" title="MIDI: ${esc(extras.midiName(it.midi))}">🎹</span>`);
+    if (it.type === 'sound' && fxActive(it.fx)) badges.push('<span class="badge" title="Con efectos de audio">🎛</span>');
+    if (it.type === 'sound' && Number(it.duck) > 0) badges.push(`<span class="badge" title="Baja a los demás un ${it.duck}% mientras suena">⇩${it.duck}%</span>`);
+    if (it.xf) badges.push(`<span class="badge" title="Crossfader">${it.xf}</span>`);
     if (it.type === 'sound' && it.hue?.effect) badges.push(`<span class="badge" title="Lanza también: ${esc(lights.label(it.hue.effect))}">💡</span>`);
     if (it.type === 'sequence') badges.push(it.pressMode === 'step'
       ? `<span class="badge type" title="Paso a paso: cada pulsación hace el siguiente paso">⏭ PASO ${sequencer.stepInfo(it)}</span>`
@@ -447,7 +478,7 @@ function renderPlayers() {
   const list = [...engine.players.values()];
   const runs = [...sequencer.runs.values()];
   if (!list.length && !runs.length) { el.innerHTML = '<div class="empty">Nada sonando</div>'; el.dataset.ids = ''; return; }
-  const ids = runs.map(r => 's' + r.seq.id).concat(list.map(p => p.id)).join(',') + '|' + engine.soloId;
+  const ids = runs.map(r => 's' + r.seq.id).concat(list.map(p => p.id + (p.pausedAt != null ? 'p' : ''))).join(',') + '|' + engine.soloId;
   if (el.dataset.ids === ids) return;
   el.dataset.ids = ids; el.innerHTML = '';
   for (const r of runs) {
@@ -463,11 +494,13 @@ function renderPlayers() {
     const d = document.createElement('div'); d.className = 'player' + (engine.soloId === p.id ? ' solo' : '') + (p.preview ? ' preview' : '') + (locked ? ' mlocked' : ''); d.dataset.pid = p.id;
     d.style.setProperty('--pc', p.item.color === '#000000' ? '#bf190d' : p.item.color);
     d.innerHTML = `<div class="row"><span class="t">${locked ? '<span title="Bloqueado mientras monitorizas">🔒</span> ' : ''}${p.preview ? '🎧 ' : ''}${esc(p.item.name)}</span><span class="time"></span>
-      <button data-a="solo" title="Solo: silencia los demás mientras está activo">S</button>
+      <button data-a="pause" title="Pausa / continuar (Espacio = todos)">${p.pausedAt != null ? '▶' : '❚❚'}</button><button data-a="solo" title="Solo: silencia los demás mientras está activo">S</button>
       <button data-a="fade" title="Fundir y parar" ${locked ? 'disabled' : ''}>Fade</button><button data-a="stop" class="danger" title="Parar" ${locked ? 'disabled' : ''}>■</button></div>
-      <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto"><canvas></canvas><i class="seg"></i><i class="head"></i></div>
+      <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto"><canvas></canvas><i class="seg"></i>${(p.item.markers || []).map(m => `<i class="mk" data-t="${m.t}" title="📍 ${esc(m.name)} (${fmt(m.t)}) · clic = saltar" style="left:${Math.max(0, Math.min(100, m.t / fileDuration(p) * 100))}%"></i>`).join('')}<i class="hov"></i><i class="head"></i><span class="tip"></span></div>
       <div class="row ctl"><span title="Volumen">🔊</span><input type="range" data-a="vol" min="0" max="150" value="${Math.round(p.volPct ?? p.item.volume ?? 100)}" title="Volumen de este reproductor"><span title="Velocidad y tono">⏩</span><input type="range" data-a="rate" min="50" max="200" value="${Math.round(p.rate * 100)}" title="Velocidad y tono (doble clic = normal)" class="rate"></div>`;
     d.querySelector('[data-a=solo]').onclick = () => engine.solo(p.id);
+    d.querySelector('[data-a=pause]').onclick = (e) => { engine.pause(p.id); e.target.textContent = p.pausedAt != null ? '▶' : '❚❚'; };
+    d.querySelectorAll('.wave .mk').forEach(m => m.onpointerdown = (e) => { e.stopPropagation(); engine.seek(p.id, Number(m.dataset.t) - p.offset); });
     d.querySelector('[data-a=fade]').onclick = () => engine.stopPlayer(p.id, Number(p.item.fadeOut) || state.project.settings.defaultFade);
     d.querySelector('[data-a=stop]').onclick = () => engine.stopPlayer(p.id, 0);
     d.querySelector('[data-a=vol]').oninput = (e) => engine.setPlayerVolume(p.id, e.target.value);
@@ -492,12 +525,20 @@ function waveFrac(p, pos) { return Math.max(0, Math.min(1, (p.offset + pos) / fi
 async function drawWave(box, p) {
   const total = fileDuration(p);
   const seg = box.querySelector('.seg'); seg.style.left = (p.offset / total * 100) + '%'; seg.style.width = (p.duration / total * 100) + '%';
-  const seekAt = (e) => {
-    const r = box.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total;
-    engine.seek(p.id, t - p.offset);
+  // Al pasar el ratón se ve a qué minuto saltarías; clic o arrastrar = saltar. Los hermanos de un mismo
+  // botón (pistas de un grupo «a la vez», p. ej. un 5.1 desglosado) saltan juntos para no desincronizarse.
+  const hover = (e) => {
+    const r = box.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    box.querySelector('.hov').style.left = (f * 100) + '%'; const tip = box.querySelector('.tip'); tip.style.left = Math.max(4, Math.min(96, f * 100)) + '%'; tip.textContent = fmt(f * total);
   };
-  box.onpointerdown = (e) => { if (p.stopping) return; box.setPointerCapture(e.pointerId); seekAt(e); box.onpointermove = (ev) => { if (ev.buttons) seekAt(ev); }; };
-  box.onpointerup = () => { box.onpointermove = null; };
+  const seekAll = (e) => {
+    const r = box.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total;
+    for (const q of engine.players.values()) if (q === p || (p.parent && q.parent === p.parent && q.item.file && engine.info.get(q.item.file)?.duration === engine.info.get(p.item.file)?.duration)) engine.seek(q.id, t - q.offset);
+  };
+  box.onpointerdown = (e) => { if (e.button !== 0 || p.stopping) return; e.preventDefault(); box.setPointerCapture(e.pointerId); box.dataset.drag = '1'; seekAll(e); };
+  box.onpointermove = (e) => { hover(e); if (box.dataset.drag) seekAll(e); };
+  box.onpointerup = box.onpointercancel = () => { delete box.dataset.drag; };
+  box.onlostpointercapture = () => { delete box.dataset.drag; };
   const peaks = await engine.peaks(p.item.file, 200);
   const cv = box.querySelector('canvas'); if (!peaks || !cv.isConnected) return;
   const w = cv.width = cv.clientWidth * devicePixelRatio || 400, h = cv.height = cv.clientHeight * devicePixelRatio || 40;
@@ -537,7 +578,7 @@ function computePlaying() {
     playingItems.set(r.seq.id, n ? r.idx / n : 0);
   }
   // Botones encendidos sin sonido (luces fijas, secuencias que ya lanzaron todo pero siguen sonando o luciendo).
-  for (const it of allItems()) if (!playingItems.has(it.id) && (lights.isRunning(it.id) || (it.type === 'sequence' && isActive(it)))) playingItems.set(it.id, 1);
+  for (const it of allItems()) if (!playingItems.has(it.id) && (lights.isRunning(it.id) || ((it.type === 'sequence' || isExtraType(it.type)) && isActive(it)))) playingItems.set(it.id, 1);
   return playingItems;
 }
 function tick() {
@@ -570,6 +611,7 @@ function tick() {
 
 // ---------------- Lanzar ----------------
 async function playItem(it, opts = {}) {
+  if (isExtraType(it.type)) return extras.play(it, opts);
   if (it.type === 'group') return sequencer.playGroup(it, opts);
   if (it.type === 'sequence') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
   if (it.type === 'show') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
@@ -577,6 +619,8 @@ async function playItem(it, opts = {}) {
   // Monitorizar: todo lo que se lance suena solo por la salida de preescucha (auriculares).
   if (state.monitor && engine.previewOutput() && !opts.outputId) opts = { ...opts, outputId: engine.previewOutput().cfg.id, monitor: true };
   if (!it.file || state.missing.has(it.id)) { status('No se encuentra el archivo: ' + it.file); return []; }
+  // «Volumen del próximo» (Más › Mezcla): solo para el siguiente sonido que se lance.
+  if (state.nextVolume != null && !opts.outputId && !opts.parent) { opts = { ...opts, volume: state.nextVolume }; state.nextVolume = null; extras.renderMix(); }
   // Sonido con luz: el efecto Hue arranca a la vez que el sonido.
   if (it.hue?.effect && !opts.outputId && !state.monitor) {
     const owner = opts.parent || it.id;
@@ -588,6 +632,7 @@ async function playItem(it, opts = {}) {
 }
 function stopItem(id, fade = 0) {
   const it = findItem(id);
+  if (isExtraType(it?.type)) return extras.stop(id, fade);
   if (it?.type === 'sequence' || it?.type === 'show') sequencer.stop(id, true, fade || state.project.settings.defaultFade);
   else if (it?.type === 'light') lights.stop(id);
   else if (it?.type === 'group') { engine.stopItem(id, fade); lights.stop(id); }
@@ -599,6 +644,7 @@ function stopEverything(fade = 0, exceptSeq = null) {
   for (const [id, run] of [...sequencer.runs]) if (id !== exceptSeq && !run.seq.locked && !ml(id)) sequencer.stop(id, false);
   if (state.monitor) { for (const p of [...engine.players.values()]) if (!p.stopping && !p.item.locked && !ml(p.item.id) && !(p.parent && ml(p.parent))) engine.stopPlayer(p.id, fade); }
   else engine.stopAll(fade);
+  if (!state.monitor) extras.stopAll(fade);
   // Parar todo a mano también para los efectos de luz (salvo los protegidos) y las deja como estaban.
   if (!exceptSeq) for (const owner of [...lights.owners.keys()]) if (!findItem(owner)?.locked && !ml(owner)) lights.stop(owner);
 }
@@ -606,8 +652,13 @@ function stopEverything(fade = 0, exceptSeq = null) {
 // Al activar Monitorizar, lo que ya sonaba (o lucía) para el público queda bloqueado hasta desactivarlo.
 const isMonitorLocked = (id) => !!(state.monitor && state.monitorLocked?.has(id));
 
-async function trigger(it, action) {
+async function trigger(it, action, how = null) {
   engine.resumeAll();
+  if (how) extras.log(it, how); else if (!['stop', 'fadeout'].includes(action)) extras.log(it);
+  // Enlace: hace lo mismo que si pulsaras el botón original.
+  if (it.type === 'link') { const t = findItem(it.target); if (t && t.type !== 'link') return trigger(t, action, how || 'Enlace'); status('El enlace no apunta a ningún botón'); return; }
+  if (action === 'pause') return extras.pause(it);
+  if (action === 'next') { if (it.type === 'playlist') return extras.next(it); action = 'restart'; }
   if (isMonitorLocked(it.id)) { status(`🔒 «${it.name}» está bloqueado mientras monitorizas: ya sonaba para el público. Desactiva Monitorizar para tocarlo.`); return; }
   const fade = Number(it.fadeOut) || state.project.settings.defaultFade;
   const fadeIn = Number(it.fadeIn) || state.project.settings.defaultFade;
@@ -685,11 +736,26 @@ const sequencer = new Sequencer({
   extra: (owner, st) => {
     if (st.action === 'master') fadeMaster(Number(st.value ?? 50), Number(st.fade) || 0);
     if (st.action === 'tab') { const i = state.project.categories.findIndex(c => c.id === st.tab); if (i >= 0) { state.activeCat = i; render(); } }
+    if (st.action === 'black') window.tsl.screenCmd({ op: 'black', fade: Number(st.fade) || 1 });
+    if (st.action === 'pause') { const t = findItem(st.target); if (t) extras.pause(t); }
+    if (st.action === 'next') { const t = findItem(st.target); if (t) extras.next(t); }
   },
   lightStop: (owner, restore, all) => all ? lights.stopAll(restore) : lights.stop(owner, restore),
   onChange: () => { renderPlayers(); renderGo(); for (const pad of document.querySelectorAll('.pad[data-id]')) pad.classList.toggle('waiting', sequencer.waiting().some(w => w.id === pad.dataset.id)); },
 });
 engine.onChange = () => renderPlayers();
+extras = createExtras({
+  state, engine, sequencer, lights, findItem, allItems, status, dirty, esc, fmt, uid, basename,
+  isActive: (it) => isActive(it), trigger: (it, a, how) => trigger(it, a, how), playItem: (it, o) => playItem(it, o), playSound: (it, o) => playItem(it, o),
+  stopItem: (id, f) => stopItem(id, f), stopEverything: (f) => stopEverything(f), go: () => sequencer.go(), setMaster: (v) => setMaster(v),
+  render: () => render(), renderGrid: () => renderGrid(), itemOptions: (a, b) => itemOptions(a, b), baseItem: () => baseItem(),
+  flash: (id) => { const pd = document.querySelector(`.pad[data-id="${id}"]`); if (pd) { pd.classList.add('flash'); setTimeout(() => pd.classList.remove('flash'), 300); } },
+  addItem: (x) => { cat().items.push(x); dirty(); render(); },
+  addSound: async (file, name) => { const it = newItem(file); it.name = name; cat().items.push(it); dirty(); await checkMissing(); render(); engine.preload([it]).then(renderGrid); },
+  setProject: (p) => { state.project = normalize(p); },
+  openRecent: async (f) => { if (await askSaveChanges()) await load(f); },
+  helpers: { commonFields: (it) => commonFields(it), commonFooter: () => commonFooter(), bindSwatches: (d, f) => bindSwatches(d, f), keyCapture: (d, k, f) => keyCapture(d, k, f), bindIcon: (d, it) => bindIcon(d, it), bindCommon: (d, it, c, n) => bindCommon(d, it, c, n) },
+});
 
 // ---------------- Añadir ----------------
 async function addFiles(files, pos = null) {
@@ -717,6 +783,8 @@ function addChooser(pos = null) {
     <button value="sequence"><b>▶▶ Secuencia (cues con GO)</b><span>Pasos uno tras otro o a la vez, con esperas aleatorias, GO, bucles, fundidos y luces: «cuervo cada 10–30 s», «susto → espera → golpe».</span></button>
     <button value="show"><b>🎬 Show (línea de tiempo)</b><span>Una pista y eventos en segundos exactos: el relámpago justo en el trueno, un grito a los 2:35, apagón al final…</span></button>
     <button value="light"><b>💡 Luz Philips Hue</b><span>Un botón de efecto de luz: relámpagos, fluorescente roto, latido rojo, tormenta, apagón…</span></button>
+    <h4>Más tipos</h4>
+    ${Object.entries(EXTRA_TYPES).map(([k, v]) => `<button value="${k}" class="more"><b>${v.icon} ${esc(v.label)}</b><span>${esc(v.desc)}</span></button>`).join('')}
   </div><footer><button value="cancel">Cancelar</button></footer></form>`;
   dlg.onclose = async () => {
     const v = dlg.returnValue;
@@ -725,6 +793,7 @@ function addChooser(pos = null) {
     if (v === 'sequence') { const s = put(newSequence()); dirty(); render(); editSequence(s, true); }
     if (v === 'show') { const s = put(newShow()); dirty(); render(); editShow(s, true); }
     if (v === 'light') { const s = put(newLight()); dirty(); render(); editLight(s, true); }
+    if (isExtraType(v)) { const s = put(newExtra(v, baseItem())); dirty(); render(); extras.editExtra(s, true); }
   };
   dlg.returnValue = ''; dlg.showModal();
 }
@@ -750,7 +819,7 @@ function setupDrop() {
 const actOpts = (sel) => Object.entries(ACTIONS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
 const swatches = (sel) => `<div class="swatches">${COLORS.map(c => `<i style="background:${c}" data-c="${c}" class="${c === sel ? 'on' : ''}"></i>`).join('')}</div>`;
 function bindSwatches(dlg, set) { dlg.querySelectorAll('.swatches i').forEach(s => s.onclick = () => { set(s.dataset.c); dlg.querySelectorAll('.swatches i').forEach(x => x.classList.toggle('on', x === s)); }); }
-function itemOptions(sel, { exclude, types = ['sound', 'group', 'sequence', 'show', 'light'], empty = '' } = {}) {
+function itemOptions(sel, { exclude, types = ALL_TYPES, empty = '' } = {}) {
   let html = empty ? `<option value="">${empty}</option>` : '';
   for (const c of state.project.categories) {
     const its = c.items.filter(x => x.id !== exclude && types.includes(x.type));
@@ -779,7 +848,9 @@ const commonFields = (it) => `
   <label>Clic izquierdo</label><select name="left">${actOpts(it.left)}</select>
   <label>Clic derecho</label><select name="right">${actOpts(it.right)}</select>
   <label>Tecla</label><div class="inline"><span class="keycap">${esc(it.key) || 'ninguna'}</span><button type="button" data-a="nokey">Quitar</button><span class="hint">Mayús + tecla = acción del clic derecho</span></div>
-  <label>Protegido</label><label class="inline"><input type="checkbox" name="locked" ${it.locked ? 'checked' : ''}> No le afectan «Parar todo», «Fundir todo» ni los crossfades (ambientes de fondo)</label>`;
+  <label>Protegido</label><label class="inline"><input type="checkbox" name="locked" ${it.locked ? 'checked' : ''}> No le afectan «Parar todo», «Fundir todo» ni los crossfades (ambientes de fondo)</label>
+  <label>Favorito y etiquetas</label><div class="inline"><label class="inline"><input type="checkbox" name="fav" ${it.fav ? 'checked' : ''}> ⭐ En la barra de favoritos</label><input type="text" name="tags" value="${esc(it.tags || '')}" placeholder="etiquetas: grito, pasillo…" style="flex:1"></div>
+  <label>MIDI</label><div class="inline"><span class="midicap" data-midi='${esc(JSON.stringify(it.midi || null))}'>${esc(extras.midiName(it.midi))}</span><button type="button" data-a="midilearn">🎹 Aprender</button><button type="button" data-a="midinone">Quitar</button><span class="hint">pulsa la tecla o pad del aparato MIDI</span></div>`;
 function commonFooter() {
   return `<footer><button type="button" class="danger left" data-a="del">Eliminar</button><button type="button" data-a="dup">Duplicar</button>
     <button type="button" data-a="test">▶ Probar</button><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer>`;
@@ -839,6 +910,9 @@ function bindHue(dlg) {
 }
 
 function bindCommon(dlg, it, collect, isNew) {
+  const mc = dlg.querySelector('.midicap');
+  dlg.querySelector('[data-a=midilearn]').onclick = () => { mc.textContent = 'Pulsa en el aparato MIDI…'; extras.midiLearn((m) => { mc.dataset.midi = JSON.stringify(m); mc.textContent = extras.midiName(m); }); };
+  dlg.querySelector('[data-a=midinone]').onclick = () => { mc.dataset.midi = 'null'; mc.textContent = '—'; };
   dlg.querySelector('[data-a=del]').onclick = async () => {
     const used = allItems().filter(x => (x.children || []).includes(it.id) || (x.steps || []).some(s => s.target === it.id));
     const detail = used.length ? `Lo usan: ${used.map(x => x.name).join(', ')}.` : 'El archivo de sonido no se borra del disco.';
@@ -851,11 +925,17 @@ function bindCommon(dlg, it, collect, isNew) {
     dlg.returnValue = 'dup'; dlg.close(); dirty(); render();
   };
   dlg.addEventListener('close', () => {
+    extras.midiCancel();
     if (dlg.returnValue === 'ok' && dlg.querySelector('[name=iconMode]')) it.iconMode = dlg.querySelector('[name=iconMode]').value;
+    if (dlg.returnValue === 'ok' && dlg.querySelector('[name=fav]')) {
+      it.fav = dlg.querySelector('[name=fav]').checked; it.tags = dlg.querySelector('[name=tags]').value.trim();
+      try { it.midi = JSON.parse(dlg.querySelector('.midicap').dataset.midi || 'null'); } catch { it.midi = null; }
+      dirty(); extras.renderFavs(); renderGrid();
+    }
     if (isNew && dlg.returnValue === 'cancel') { const items = cat().items; const i = items.indexOf(it); if (i >= 0) items.splice(i, 1); dirty(); render(); }
   }, { once: true });
 }
-function editAny(it) { if (it.type === 'group') editGroup(it); else if (it.type === 'sequence') editSequence(it); else if (it.type === 'show') editShow(it); else if (it.type === 'light') editLight(it); else editItem(it); }
+function editAny(it) { if (isExtraType(it.type)) return extras.editExtra(it); if (it.type === 'group') editGroup(it); else if (it.type === 'sequence') editSequence(it); else if (it.type === 'show') editShow(it); else if (it.type === 'light') editLight(it); else editItem(it); }
 
 // ---------------- Diálogo de sonido ----------------
 function editItem(it) {
@@ -879,7 +959,12 @@ function editItem(it) {
       <label>Bucle</label><label class="inline"><input type="checkbox" name="loop" ${it.loop ? 'checked' : ''}> Repetir en bucle</label>
       <label>Fade in (s)</label><input type="number" name="fadeIn" min="0" step="0.1" value="${it.fadeIn}">
       <label>Fade out (s)</label><div class="inline"><input type="number" name="fadeOut" min="0" step="0.1" value="${it.fadeOut}" style="width:90px"><label class="inline"><input type="checkbox" name="autoFadeOut" ${it.autoFadeOut ? 'checked' : ''}> fundir solo al final</label></div>
-      <label>Inicio / fin (s)</label><div class="inline"><input type="number" name="start" min="0" step="0.01" value="${it.start}" style="width:90px"> → <input type="number" name="end" min="0" step="0.01" value="${it.end}" style="width:90px"><span class="hint">0 = hasta el final</span></div>
+      <label>Inicio / fin (s)</label><div class="inline"><input type="number" name="start" min="0" step="0.01" value="${it.start}" style="width:90px"> → <input type="number" name="end" min="0" step="0.01" value="${it.end}" style="width:90px"><span class="hint">0 = hasta el final</span><button type="button" data-a="wedit">✂ Editor de forma de onda…</button></div>
+      <label>Marcadores</label><div class="hint" id="mkinfo">${(it.markers || []).length ? (it.markers || []).map(m => esc(m.name) + ' ' + fmt(m.t)).join(' · ') : 'ninguno (se ponen en el editor; salen en «Sonando» para saltar a ellos)'}</div>
+      <h4 class="full">🎛 Efectos y mezcla</h4>
+      <label>Efectos de audio</label><div class="inline"><span class="fxsum hint">${fxActive(it.fx) ? (it.fx.preset ? 'Preajuste: ' + esc(it.fx.preset) : 'Efectos personalizados') : 'Sin efectos'}</span><button type="button" data-a="fx">🎛 Efectos…</button></div>
+      <label>Ducking</label><div class="inline">mientras suena, los demás bajan un <input type="number" name="duck" min="0" max="95" step="5" value="${it.duck || 0}" style="width:64px"> % <span class="hint">(0 = no; ideal para voces y avisos)</span></div>
+      <label>Crossfader</label><select name="xf"><option value="" ${!it.xf ? 'selected' : ''}>No le afecta</option><option value="A" ${it.xf === 'A' ? 'selected' : ''}>Lado A</option><option value="B" ${it.xf === 'B' ? 'selected' : ''}>Lado B</option></select>
       <label>Velocidad</label><input type="number" name="speed" min="0.25" max="4" step="0.05" value="${it.speed || 1}">
       <label>Variación aleatoria</label><div class="inline">tono ± <input type="number" name="varyPitch" min="0" max="50" step="1" value="${it.varyPitch || 0}" style="width:64px"> % · volumen ± <input type="number" name="varyVol" min="0" max="12" step="0.5" value="${it.varyVol || 0}" style="width:64px"> dB</div>
       <label></label><div class="hint">Cada vez suena un poco distinto: ideal para gritos, golpes y pasos repetidos.</div>
@@ -889,6 +974,7 @@ function editItem(it) {
     ${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key, file = it.file, route = [...(it.route || [])];
+  let fx = it.fx || null; let markers = [...(it.markers || [])];
   bindSwatches(dlg, (c) => { color = c; });
   keyCapture(dlg, key, (k) => { key = k; });
   const getIcon = bindIcon(dlg, it);
@@ -926,7 +1012,10 @@ function editItem(it) {
     start: Number(f.start.value), end: Number(f.end.value), speed: Number(f.speed.value) || 1, left: f.left.value, right: f.right.value, key, locked: f.locked.checked,
     motion: f.motion.value, motionTime: Number(f.motionTime.value) || 6, varyPitch: Number(f.varyPitch.value) || 0, varyVol: Number(f.varyVol.value) || 0,
     icon: getIcon(), hue: getHue().effect ? getHue() : null,
+    fx, markers, duck: Number(f.duck.value) || 0, xf: f.xf.value,
   });
+  dlg.querySelector('[data-a=fx]').onclick = () => extras.fxDialog(fx, (v) => { fx = v; $('.fxsum', dlg).textContent = fxActive(fx) ? (fx.preset ? 'Preajuste: ' + fx.preset : 'Efectos personalizados') : 'Sin efectos'; }, () => ({ ...collect(), loop: false }));
+  dlg.querySelector('[data-a=wedit]').onclick = () => extras.waveEditor({ ...collect() }, (r) => { f.start.value = r.start; f.end.value = r.end; markers = r.markers; $('#mkinfo', dlg).textContent = markers.length ? markers.map(m => m.name + ' ' + fmt(m.t)).join(' · ') : 'ninguno'; });
   dlg.querySelector('[data-a=test]').onclick = () => {
     const tmp = collect(); tmp.id = 'preview'; engine.stopItem('preview');
     engine.play(tmp, { fadeIn: 0 }).catch(e => status(e.message));
@@ -953,7 +1042,7 @@ function editGroup(it, isNew = false) {
       <label>Modo</label><select name="mode">${Object.entries(GROUP_MODES).map(([k, v]) => `<option value="${k}" ${k === it.mode ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label>Retraso aleatorio (s)</label><div class="inline"><input type="number" name="delayMin" min="0" step="0.1" value="${it.delayMin || 0}" style="width:80px"> a <input type="number" name="delayMax" min="0" step="0.1" value="${it.delayMax || 0}" style="width:80px"><span class="hint">solo en «Simultáneo»: cada sonido entra con su propio retraso</span></div>
       <h4 class="full">Sonidos del grupo</h4>
-      <div class="full inline"><select id="addChild" style="flex:1">${itemOptions('', { exclude: it.id, types: ['sound', 'group'], empty: '— elige un sonido para añadirlo —' })}</select><select id="addCat" style="width:200px"><option value="">+ Toda una categoría…</option>${state.project.categories.map((c, i) => `<option value="${i}">${esc((c.hidden ? '🔒 ' : '') + c.name)}</option>`).join('')}</select></div>
+      <div class="full inline"><select id="addChild" style="flex:1">${itemOptions('', { exclude: it.id, types: ALL_TYPES.filter(t => t !== 'light' && t !== 'link'), empty: '— elige un sonido (o vídeo, voz, QLC+…) para añadirlo —' })}</select><select id="addCat" style="width:200px"><option value="">+ Toda una categoría…</option>${state.project.categories.map((c, i) => `<option value="${i}">${esc((c.hidden ? '🔒 ' : '') + c.name)}</option>`).join('')}</select></div>
       <div class="full list" id="kids"></div>
       <div class="full hint">Volumen: vacío = el del propio botón; escribe un número (0–150) para que en este grupo suene a otro volumen.</div>
       <h4 class="full">💡 Luces del grupo</h4>
@@ -1529,8 +1618,8 @@ async function configDialog() {
         <label>Fundido por defecto (s)</label><input type="number" id="cFade" min="0" step="0.1" value="${s.defaultFade}">
         <label>Columnas · alto de botón</label><div class="inline"><input type="number" id="cCols" min="1" max="16" value="${s.cols}" style="width:70px"> columnas · <input type="number" id="cRowH" min="40" max="240" value="${s.rowHeight}" style="width:80px"> px</div>
         <label>Copia local</label><select id="cLocal">
-          <option value="external" ${(s.localCopy || 'external') === 'external' ? 'selected' : ''}>Automática si hay sonidos en discos externos o USB (recomendado)</option>
-          <option value="always" ${s.localCopy === 'always' ? 'selected' : ''}>Siempre: copiar todo a la carpeta del escritorio</option>
+          <option value="always" ${(s.localCopy || 'always') === 'always' ? 'selected' : ''}>Siempre: copiar todo a la carpeta del proyecto (recomendado)</option>
+          <option value="external" ${s.localCopy === 'external' ? 'selected' : ''}>Solo lo que esté en discos externos o USB</option>
           <option value="off" ${s.localCopy === 'off' ? 'selected' : ''}>No copiar</option></select>
         <label></label><div class="hint">Copia los sonidos, iconos y fondos a «Escritorio › proyecto _ ${esc(state.project.name || 'nombre')}» y el proyecto pasa a usar esa copia: así los sonidos suenan al instante aunque estén en un disco lento.</div>
         <label>Al guardar</label><label class="inline"><input type="checkbox" id="cCopySave" ${s.copyOnSave !== false ? 'checked' : ''}> Copiar a la carpeta del proyecto todos sus sonidos, imágenes y fondos (y los efectos de luz que usa)</label>
@@ -1578,7 +1667,7 @@ async function configDialog() {
     };
     dlg.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => {
       if (await window.tsl.confirm({ message: 'Crear un proyecto nuevo desde esta plantilla?', detail: 'Guarda antes el actual si tiene cambios.' }) !== 0) return;
-      dlg.close(); await startNew(templates[Number(b.dataset.use)].project);
+      dlg.close(); await createNewProject(templates[Number(b.dataset.use)].project);
     });
     dlg.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => { const t = templates[Number(b.dataset.exp)]; window.tsl.exportJson({ title: 'Plantilla de proyecto', name: t.name + '.tsltpl', ext: 'tsltpl', data: { format: 'tsl-template', ...t } }); });
     dlg.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { templates.splice(Number(b.dataset.rm), 1); await saveT(); draw(); });
@@ -1643,25 +1732,55 @@ async function packProject() {
   await window.tsl.confirm({ message: 'Proyecto compilado', detail: `Carpeta: ${r.dir}\n\nCópiala entera al otro PC (USB, nube…) y abre «${saved?.split(/[\\/]/).pop()}» con el botón Abrir.${r.missing.length ? `\n\nNo se encontraron ${r.missing.length} archivo(s): ${r.missing.slice(0, 5).join(', ')}` : ''}`, buttons: ['Entendido'] });
 }
 let localCopyBusy = false;
+// Copia a la carpeta del proyecto lo que esté fuera de ella (según ⚙ «Copia local»).
 async function ensureLocalCopy() {
-  const s = state.project.settings; const mode = s.localCopy || 'external';
-  if (mode === 'off' || localCopyBusy) return;
+  const s = state.project.settings; const mode = s.localCopy || 'always';
+  if (mode === 'off' || localCopyBusy || !state.filePath || s.copyOnSave === false) return;
   const files = projectFiles();
   if (!files.length) return;
-  const r0 = await window.tsl.localCopyPlan({ name: state.project.name || 'Proyecto', files: files.map(f => f.path), mode });
-  if (!r0?.needed) return;
-  localCopyBusy = true; status(`Copiando ${r0.count} archivo(s) a ${r0.dir} para que suenen sin esperas…`);
+  localCopyBusy = true;
   try {
-    const r = await window.tsl.packProject({ name: state.project.name || 'Proyecto', files: files.map(f => ({ path: f.path, kind: f.kind })), dir: r0.dir, onlyPaths: r0.paths });
-    if (!r || r.error) { status('Copia local: ' + (r?.error || 'cancelada')); return; }
+    const r = await window.tsl.syncProjectFiles({ projectFile: state.filePath, mode, files: files.map(f => ({ path: f.path, kind: f.kind })) });
+    if (!r || r.error) { if (r?.error) status('Copia local: ' + r.error); return; }
     let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
     if (changed) {
-      const saved = await window.tsl.saveProject({ filePath: r.projectFile, data: state.project, saveAs: false });
-      if (saved) { state.filePath = saved; localStorage.setItem('tsl.lastProject', saved); }
+      await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs: false });
       await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
-      status(`✔ Copia local lista: ${changed} archivo(s) en ${r.dir}. El proyecto se guarda ahora ahí.`);
+      status(`✔ ${r.copied} archivo(s) copiados a la carpeta del proyecto: ${r.dir}`);
     }
   } finally { localCopyBusy = false; }
+}
+// Proyecto nuevo: pide nombre y lugar, y crea ya su carpeta «proyecto _ nombre» con el .tsl dentro.
+function newProjectDialog() {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog'); dlg.className = 'modal';
+    let base = null;
+    dlg.innerHTML = `<div class="dlg"><header>Proyecto <em>nuevo</em></header><div class="body"><div class="form">
+      <label>Nombre</label><input type="text" id="npName" value="Mi espectáculo" maxlength="80">
+      <label>Dónde</label><select id="npWhere"><option value="desk">Escritorio</option><option value="pick">Elegir otra ubicación…</option></select>
+      <p class="hint full">Se crea la carpeta <b id="npFolder"></b> con el proyecto dentro. Cada vez que guardes, los sonidos e imágenes que uses se copian ahí (los que ya estén no se repiten).</p>
+      </div></div><footer><button type="button" id="npCancel">Cancelar</button><button type="button" id="npOk" class="danger">Crear</button></footer></div>`;
+    document.body.appendChild(dlg);
+    const name = dlg.querySelector('#npName'); const where = dlg.querySelector('#npWhere');
+    const upd = () => { dlg.querySelector('#npFolder').textContent = `${base || 'Escritorio'}${base ? '/' : ' › '}proyecto _ ${name.value.trim() || 'Sin título'}`; };
+    name.oninput = upd; upd();
+    where.onchange = async () => { if (where.value === 'pick') { const d = await window.tsl.chooseDir('Dónde crear la carpeta del proyecto'); if (d) { base = d; where.options[1].textContent = d; } else { where.value = base ? 'pick' : 'desk'; } } else base = null; upd(); };
+    const done = (v) => { dlg.close(); dlg.remove(); resolve(v); };
+    dlg.querySelector('#npCancel').onclick = () => done(null);
+    dlg.querySelector('#npOk').onclick = () => done({ name: name.value.trim() || 'Sin título', base: where.value === 'pick' ? base : null });
+    dlg.oncancel = (e) => { e.preventDefault(); done(null); };
+    dlg.showModal(); name.select();
+  });
+}
+async function createNewProject(from = null) {
+  const r = await newProjectDialog(); if (!r) return false;
+  const c = await window.tsl.createProject(r);
+  if (!c || c.error) { status('No se pudo crear la carpeta del proyecto: ' + (c?.error || '')); return false; }
+  if (c.exists && await window.tsl.confirm({ message: 'Ya existe un proyecto con ese nombre ahí', detail: c.filePath + '\n\n¿Sustituirlo por el nuevo?', buttons: ['Sustituir', 'Cancelar'] }) !== 0) return false;
+  await startNew(from);
+  state.project.name = r.name; state.filePath = c.filePath;
+  await save();
+  return true;
 }
 async function relinkDialog() {
   if (!state.missing.size) return;
@@ -1789,6 +1908,7 @@ async function editOutputs() {
         <label>Dispositivo</label><select data-k="deviceId">${devOpts}</select>
         <label>Volumen (%)</label><input type="range" data-k="volume" min="0" max="150" value="${cfg.volume ?? 100}">
         <label>Canales</label><div><b style="color:var(--orange)">${layoutName(n)}</b> (${n} canales) ${o?.error ? `<span style="color:var(--red)">${esc(o.error)}</span>` : ''}</div>
+        ${extras.matrixFields(cfg)}
         <label>Probar altavoz</label><div class="tests">${channelNames(n).map((nm, i) => `<button type="button" data-test="${i}">🔊 ${nm}</button>`).join('')}<button type="button" data-a="circle">⟳ Vuelta completa</button></div>
       </div>${idx > 0 ? '<div style="text-align:right"><button type="button" class="danger" data-a="rm">Quitar salida</button></div>' : ''}`;
       card.querySelectorAll('[data-k]').forEach(inp => inp.onchange = inp.oninput = async (e) => {
@@ -1798,6 +1918,17 @@ async function editOutputs() {
         else if (k === 'volume') engine.output(cfg.id)?.updateVolume();
         dirty();
       });
+      card.querySelector('[data-f=matrix]').onchange = (e) => {
+        cfg.matrix = e.target.value; dirty();
+        if (cfg.matrix === 'custom') {
+          const cm = cfg.matrixCustom ||= Array.from({ length: n }, (_, c) => [c === 0 ? 1 : 0, c === 1 ? 1 : 0]);
+          const box2 = document.createElement('div'); box2.className = 'full matrix';
+          box2.innerHTML = `<table><tr><th>Altavoz</th><th>Izq.</th><th>Der.</th></tr>${channelNames(n).map((nm, c) => `<tr><td>${nm}</td><td><input type="number" min="0" max="1" step="0.1" data-mc="${c},0" value="${cm[c]?.[0] ?? 0}"></td><td><input type="number" min="0" max="1" step="0.1" data-mc="${c},1" value="${cm[c]?.[1] ?? 0}"></td></tr>`).join('')}</table>`;
+          e.target.after(box2);
+          box2.querySelectorAll('[data-mc]').forEach(inp => inp.oninput = () => { const [c, k] = inp.dataset.mc.split(',').map(Number); (cm[c] ||= [0, 0])[k] = Number(inp.value) || 0; dirty(); });
+        }
+      };
+      card.querySelectorAll('[data-eqo]').forEach(inp => inp.oninput = () => { cfg.eq ||= [0, 0, 0]; cfg.eq[Number(inp.dataset.eqo)] = Number(inp.value) || 0; engine.output(cfg.id)?.updateEq(); dirty(); });
       card.querySelectorAll('[data-test]').forEach(b => b.onclick = () => { engine.resumeAll(); engine.outputs.get(cfg.id)?.testChannel(Number(b.dataset.test)); });
       card.querySelector('[data-a=circle]').onclick = () => {
         engine.resumeAll(); const out = engine.outputs.get(cfg.id); if (!out) return;
@@ -1834,11 +1965,15 @@ const remoteCfg = () => {
 };
 function publishState() {
   if (!state.project) return;
+  // Imágenes de los botones: el PC las sirve al móvil por /img/<id> (solo estas, y con la clave).
+  const imgs = {}; for (const c of state.project.categories) for (const it of c.items) if (it.icon?.startsWith('img:')) imgs[it.id] = it.icon.slice(4);
+  window.tsl.remoteImages(imgs);
+  const hash = (t) => { let h = 0; for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
   window.tsl.remoteState({
     master: state.project.settings.masterVolume,
     categories: state.project.categories.filter(c => !c.hidden).map(c => ({
       name: c.name, color: c.color,
-      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : (it.key || ''),
+      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', img: imgs[it.id] ? hash(imgs[it.id]) : '', iconMode: it.iconMode || 'bg', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : isExtraType(it.type) ? EXTRA_TYPES[it.type].icon : (it.key || ''),
         volume: it.volume, loop: !!it.loop, fadeIn: it.fadeIn, fadeOut: it.fadeOut, left: it.left, right: it.right })),
     })),
     actions: ACTIONS,
@@ -1854,13 +1989,15 @@ function publishStatus(playingItems) {
         offset: p.offset, total: fileDuration(p), vol: p.volPct ?? 100, rate: p.rate, monitor: !!p.monitor, locked: !!(isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent))) };
     }),
     locked: state.monitor ? [...(state.monitorLocked || [])] : [],
+    time: extras.timersStatus(),
   });
 }
 function handleRemote(msg) {
   const fade = state.project.settings.defaultFade;
   switch (msg.cmd) {
-    case 'trigger': { const it = findItem(msg.id); if (it) trigger(it, msg.button === 'right' ? it.right : it.left); break; }
+    case 'trigger': { const it = findItem(msg.id); if (it) trigger(it, msg.button === 'right' ? it.right : it.left, 'Móvil'); break; }
     case 'stopAll': stopEverything(0); break;
+    case 'log': console.warn('[móvil]', msg.text); status('📱 Aviso del móvil: ' + msg.text); break;
     case 'fadeAll': stopEverything(fade); break;
     case 'go': sequencer.go(); break;
     case 'lightsNormal': lights.stopAll(true); break;
@@ -1873,6 +2010,7 @@ function handleRemote(msg) {
     case 'playerRate': engine.setPlayerRate(Number(msg.pid), Number(msg.value) || 1); renderPlayersValues(); break;
     case 'seek': engine.seek(Number(msg.pid), Number(msg.pos) || 0); break;
     case 'solo': engine.solo(Number(msg.pid)); break;
+    case 'pausePlayer': engine.pause(Number(msg.pid)); break;
     case 'peaks': { const p = engine.players.get(Number(msg.pid)); if (p) engine.peaks(p.item.file, 160).then(pk => pk && window.tsl.remoteSend({ type: 'peaks', key: p.item.file, peaks: pk.map(v => Math.round(v * 100) / 100) })); break; }
     case 'editItem': {
       // Edición desde el móvil: solo campos seguros (nada de rutas de archivos).
@@ -1899,7 +2037,7 @@ function handleRemote(msg) {
 async function startRemote(cfg) {
   const r = await window.tsl.remoteStart({ port: cfg.port, key: cfg.key });
   if (r.error) { status('Mando móvil: ' + r.error); return r; }
-  publishState(); $('#btnRemote').classList.add('on'); status('Mando móvil activo en ' + r.addresses[0]);
+  state.remoteOn = true; publishState(); publishStatus(computePlaying()); $('#btnRemote').classList.add('on'); status('Mando móvil activo en ' + r.addresses[0]);
   return r;
 }
 async function remoteDialog() {
@@ -1930,7 +2068,7 @@ async function remoteDialog() {
     dlg.querySelector('[data-a=newkey]').onclick = () => { $('#rKey', dlg).value = String(Math.floor(100000 + Math.random() * 900000)); save(); };
     dlg.querySelector('[data-a=start]')?.addEventListener('click', async () => { save(); if (cfg.key.length < 4) { status('La clave debe tener al menos 4 caracteres.'); return; } await startRemote(cfg); draw(); });
     dlg.querySelector('[data-a=refresh]')?.addEventListener('click', () => draw());
-    dlg.querySelector('[data-a=stop]')?.addEventListener('click', async () => { await window.tsl.remoteStop(); $('#btnRemote').classList.remove('on'); draw(); });
+    dlg.querySelector('[data-a=stop]')?.addEventListener('click', async () => { await window.tsl.remoteStop(); state.remoteOn = false; $('#btnRemote').classList.remove('on'); draw(); });
   };
   await draw();
   dlg.onclose = () => {};
@@ -1964,6 +2102,9 @@ function setupKeys() {
     if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); return save(e.shiftKey); }
     if (e.ctrlKey && e.code === 'KeyO') { e.preventDefault(); return load(); }
     if (e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); return toggleEdit(); }
+    if (e.ctrlKey && e.code === 'KeyF') { e.preventDefault(); return extras.search(); }
+    if (state.editing && e.ctrlKey && e.code === 'KeyZ') { e.preventDefault(); return e.shiftKey ? extras.redo() : extras.undo(); }
+    if (state.editing && e.ctrlKey && e.code === 'KeyY') { e.preventDefault(); return extras.redo(); }
     if (state.editing && e.ctrlKey && (e.code === 'KeyC' || e.code === 'KeyX')) { if (hoverItemId) { e.preventDefault(); copyItems([hoverItemId], e.code === 'KeyX'); } return; }
     if (state.editing && e.ctrlKey && e.code === 'KeyV') { e.preventDefault(); const sl = document.querySelector('.slot:hover'); return pasteItems(sl ? Number(sl.dataset.pos) : (hoverItemId && cat().layout === 'free' ? findItem(hoverItemId)?.pos : null)); }
     if (e.code === 'Escape') { e.preventDefault(); stopEverything(0); return; }
@@ -1976,12 +2117,14 @@ function setupKeys() {
     const k = normKey(e);
     const it = cat().items.find(x => x.key === k) || allItems().find(x => x.key === k);
     if (it) { e.preventDefault(); return trigger(it, e.shiftKey ? it.right : it.left); }
+    if (e.code === 'Space' && !e.ctrlKey) { e.preventDefault(); for (const p of [...engine.players.values()]) if (!p.stopping && !p.preview) engine.pause(p.id); return; }
     if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey) { stopEverything(state.project.settings.defaultFade); }
   });
 }
 
 function toggleEdit() {
   state.editing = !state.editing;
+  if (state.editing) extras.baseline();
   document.body.classList.toggle('editing', state.editing);
   $('#btnEdit').classList.toggle('on', state.editing);
   $('#btnEdit').textContent = state.editing ? 'Editando' : 'Editar';
@@ -1994,8 +2137,8 @@ function toggleEdit() {
 async function init() {
   $('#ver').textContent = 'v' + (await window.tsl.appInfo()).version;
   $('#btnNew').onclick = async () => {
-    if (await window.tsl.confirm({ message: '¿Crear un proyecto nuevo?', detail: 'Guarda antes el actual si tiene cambios. Para empezar desde una plantilla, usa ⚙ Configuración › Plantillas.' }) !== 0) return;
-    await startNew();
+    if (!(await askSaveChanges('¿Guardar el proyecto actual antes de crear uno nuevo?', 'Guardar y crear', 'Crear sin guardar'))) return;
+    await createNewProject();
   };
   $('#btnOpen').onclick = () => load();
   $('#btnSave').onclick = (e) => save(e.shiftKey);
@@ -2007,6 +2150,10 @@ async function init() {
   $('#btnConfig').onclick = configDialog;
   $('#btnMonitor').onclick = () => toggleMonitor();
   $('#btnManual').onclick = () => openManual();
+  $('#btnSearch').onclick = () => extras.search();
+  const sideTab = (more) => { $('#tabMore').classList.toggle('on', more); $('#tabPlaying').classList.toggle('on', !more); $('#players').hidden = more; $('#morePanel').hidden = !more; if (more) extras.renderPanel(); localStorage.setItem('tsl.sideTab', more ? 'more' : 'playing'); };
+  $('#tabPlaying').onclick = () => sideTab(false); $('#tabMore').onclick = () => sideTab(true);
+  if (localStorage.getItem('tsl.sideTab') === 'more') sideTab(true);
   $('#btnLights').onclick = () => { lights.stopAll(true); status('💡 Luces normales'); };
   $('#btnHuePanel').onclick = () => toggleHuePanel();
   state.library = (await window.tsl.storeGet('efectos')) || [];
@@ -2028,16 +2175,22 @@ async function init() {
 
   // Recupera el último proyecto o el borrador (por si la app se cerró de golpe).
   let ok = false;
-  const draft = JSON.parse(localStorage.getItem('tsl.draft') || 'null');
-  if (draft?.project) { state.project = normalize(draft.project); state.filePath = draft.filePath; ok = true; }
+  // Doble clic en un .tsl: se abre ese proyecto (antes se abría el último borrador y parecía no hacer nada).
+  const asked = await window.tsl.pendingOpen();
+  if (asked) ok = await load(asked);
+  const draft = ok ? null : JSON.parse(localStorage.getItem('tsl.draft') || 'null');
+  if (ok) { /* ya abierto */ }
+  else if (draft?.project) { try { state.project = normalize(draft.project); state.filePath = draft.filePath; ok = true; } catch { ok = false; } }
   else if (state.filePath) { try { ok = await load(state.filePath); } catch { ok = false; } }
+  window.tsl.onOpenFile(async (f) => { if (await askSaveChanges()) await load(f); });
   if (!ok) state.project = newProject();
   await afterProjectChange();
   const rc = remoteCfg(); if (rc.autostart) startRemote(rc);
   requestAnimationFrame(tick);
   // El mando móvil se actualiza aparte del dibujo de la ventana: así funciona aunque el PC
   // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
-  setInterval(() => { if (state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
-  window.__tsl = { engine, state, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog }; // para pruebas automáticas
+  // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
+  setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
+  window.__tsl = { extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog }; // para pruebas automáticas
 }
 init();

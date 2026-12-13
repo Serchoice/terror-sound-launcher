@@ -103,12 +103,18 @@ class Output {
     // la tarjeta solo tiene 2 canales. Con 8 canales se usa mapeo directo.
     this.master.channelInterpretation = [1, 2, 4, 6].includes(this.channels) ? 'speakers' : 'discrete';
     this.master.gain.value = percentToGain(this.cfg.volume ?? 100) * this.engine.masterGain;
-    this.master.connect(dest);
+    // Ecualizador de la salida (graves, medios, agudos) — para corregir altavoces o la sala.
+    this.eqNodes = [['lowshelf', 120], ['peaking', 1000], ['highshelf', 8000]].map(([t, f]) => { const n = ctx.createBiquadFilter(); n.type = t; n.frequency.value = f; n.channelCountMode = 'max'; n.channelInterpretation = 'discrete'; return n; });
+    this.master.connect(this.eqNodes[0]); this.eqNodes[0].connect(this.eqNodes[1]); this.eqNodes[1].connect(this.eqNodes[2]); this.eqNodes[2].connect(dest);
+    this.updateEq();
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 512;
     this.master.connect(this.analyser);
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   }
+  updateEq() { if (!this.eqNodes) return; const eq = this.cfg.eq || [0, 0, 0]; this.eqNodes.forEach((n, i) => { n.gain.value = Math.max(-15, Math.min(15, Number(eq[i]) || 0)); }); }
+  // Para grabar lo que sale por esta salida.
+  recordStream() { const d = this.ctx.createMediaStreamDestination(); this.master.connect(d); return { stream: d.stream, done: () => { try { this.master.disconnect(d); } catch {} } }; }
   updateVolume() {
     if (this.master) this.master.gain.setTargetAtTime(percentToGain(this.cfg.volume ?? 100) * this.engine.masterGain, this.ctx.currentTime, 0.02);
   }
@@ -201,6 +207,80 @@ function streamSource(ctx, url, item, start, end) {
   return src;
 }
 
+// ---------- Efectos de audio (v0.8) ----------
+// it.fx: eq (5 bandas en dB), hp/lp (Hz), reverb, eco, distorsión, compresor, trémolo, chorus y tono.
+export const FX_DEFAULT = { preset: '', eq: [0, 0, 0, 0, 0], hp: 0, lp: 0, reverb: 0, reverbSize: 2.5, echo: 0, echoTime: 0.35, echoFb: 40, dist: 0, comp: false, trem: 0, tremRate: 5, chorus: 0, pitch: 0 };
+export const EQ_BANDS = [{ f: 80, type: 'lowshelf', label: 'Graves 80' }, { f: 250, type: 'peaking', label: '250' }, { f: 1000, type: 'peaking', label: '1k' }, { f: 4000, type: 'peaking', label: '4k' }, { f: 10000, type: 'highshelf', label: 'Agudos 10k' }];
+export const FX_PRESETS = {
+  ultratumba: { label: '💀 Voz de ultratumba', pitch: -5, reverb: 45, reverbSize: 3.5, lp: 5000, eq: [5, 2, 0, -2, -4] },
+  demonio: { label: '👹 Demonio', pitch: -8, dist: 25, chorus: 40, eq: [6, 3, 0, 0, -3] },
+  fantasma: { label: '👻 Fantasma', pitch: 3, chorus: 55, reverb: 50, reverbSize: 4, hp: 300 },
+  radio: { label: '📻 Radio rota', hp: 500, lp: 3000, dist: 35, eq: [0, 0, 6, 2, 0] },
+  telefono: { label: '☎️ Teléfono', hp: 400, lp: 3400, comp: true, eq: [0, 0, 4, 0, 0] },
+  megafonia: { label: '📢 Megafonía de hospital', hp: 300, lp: 4500, dist: 12, echo: 22, echoTime: 0.12, echoFb: 25, reverb: 25 },
+  pared: { label: '🧱 Detrás de la pared', lp: 800, eq: [3, 0, -3, -6, -8] },
+  sotano: { label: '🕳 Sótano', reverb: 55, reverbSize: 2, lp: 6000, eq: [2, 0, 0, -1, -3] },
+  catedral: { label: '⛪ Catedral', reverb: 70, reverbSize: 6 },
+  cueva: { label: '🦇 Eco de cueva', echo: 45, echoTime: 0.45, echoFb: 50, reverb: 25 },
+  latido: { label: '❤️ Trémolo de latido', trem: 60, tremRate: 1.2 },
+  pesadilla: { label: '🌀 Pesadilla', pitch: -3, chorus: 60, trem: 30, tremRate: 3, reverb: 40 },
+};
+export const fxActive = (fx) => !!fx && (fx.eq?.some(v => Number(v)) || ['hp', 'lp', 'reverb', 'echo', 'dist', 'trem', 'chorus', 'pitch'].some(k => Number(fx[k])) || fx.comp);
+const irCache = new Map();
+function impulse(ctx, secs) {
+  const k = ctx.sampleRate + '|' + secs; if (irCache.has(k) && irCache.get(k).ctx === ctx) return irCache.get(k).buf;
+  const len = Math.floor(ctx.sampleRate * Math.max(0.3, secs)); const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+  irCache.set(k, { ctx, buf }); return buf;
+}
+function distCurve(amount) { const k = amount * 2; const n = 2048; const c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; c[i] = (1 + k) * x / (1 + k * Math.abs(x)); } return c; }
+// Devuelve { input, output, stop } con la cadena de efectos (conserva los canales: un 5.1 sigue siendo 5.1).
+export function buildFx(ctx, fx, channels = 2) {
+  const nodes = []; const timers = [];
+  const input = ctx.createGain(); input.channelCountMode = 'max';
+  let cur = input;
+  const chain = (n) => { cur.connect(n); cur = n; nodes.push(n); };
+  if (Number(fx.hp) > 0) { const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = Number(fx.hp); chain(f); }
+  if (Number(fx.lp) > 0) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = Number(fx.lp); chain(f); }
+  (fx.eq || []).forEach((g, i) => { if (!Number(g)) return; const b = EQ_BANDS[i]; const f = ctx.createBiquadFilter(); f.type = b.type; f.frequency.value = b.f; f.gain.value = Number(g); if (b.type === 'peaking') f.Q.value = 1; chain(f); });
+  if (Number(fx.dist) > 0) { const w = ctx.createWaveShaper(); w.curve = distCurve(Number(fx.dist)); w.oversample = '4x'; chain(w); const g = ctx.createGain(); g.gain.value = 1 / (1 + Number(fx.dist) / 60); g.channelCountMode = 'max'; chain(g); }
+  if (fx.comp && channels <= 2) { const c = ctx.createDynamicsCompressor(); c.threshold.value = -24; c.ratio.value = 6; c.attack.value = 0.005; c.release.value = 0.2; chain(c); const g = ctx.createGain(); g.gain.value = 1.6; chain(g); }
+  if (Number(fx.trem) > 0) {
+    const g = ctx.createGain(); g.channelCountMode = 'max'; const depth = Math.min(1, Number(fx.trem) / 100);
+    g.gain.value = 1 - depth / 2; const osc = ctx.createOscillator(); osc.frequency.value = Number(fx.tremRate) || 5; const amt = ctx.createGain(); amt.gain.value = depth / 2;
+    osc.connect(amt); amt.connect(g.gain); osc.start(); timers.push(() => { try { osc.stop(); } catch {} }); chain(g);
+  }
+  const output = ctx.createGain(); output.channelCountMode = 'max'; cur.connect(output);
+  const send = (wetPct, build) => { const wet = ctx.createGain(); wet.gain.value = Math.min(1, wetPct / 100); const n = build(); cur.connect(n.in); n.out.connect(wet); wet.connect(output); nodes.push(wet); };
+  if (Number(fx.reverb) > 0) send(Number(fx.reverb), () => { const cv = ctx.createConvolver(); cv.buffer = impulse(ctx, Number(fx.reverbSize) || 2.5); return { in: cv, out: cv }; });
+  if (Number(fx.echo) > 0) send(Number(fx.echo), () => { const d = ctx.createDelay(5); d.delayTime.value = Number(fx.echoTime) || 0.35; const fb = ctx.createGain(); fb.gain.value = Math.min(0.9, (Number(fx.echoFb) || 40) / 100); d.connect(fb); fb.connect(d); return { in: d, out: d }; });
+  if (Number(fx.chorus) > 0) send(Number(fx.chorus), () => {
+    const d = ctx.createDelay(0.1); d.delayTime.value = 0.025; const lfo = ctx.createOscillator(); lfo.frequency.value = 0.8; const a = ctx.createGain(); a.gain.value = 0.006;
+    lfo.connect(a); a.connect(d.delayTime); lfo.start(); timers.push(() => { try { lfo.stop(); } catch {} }); return { in: d, out: d };
+  });
+  return { input, output, stop: () => { timers.forEach(f => f()); try { input.disconnect(); output.disconnect(); nodes.forEach(n => n.disconnect()); } catch {} } };
+}
+// Matriz de mezcla por salida: a qué altavoces va la izquierda y la derecha de un sonido mono o estéreo.
+export const MATRIX_PRESETS = {
+  '': 'Normal (izquierda y derecha delanteros)',
+  monoAll: 'Surround mono: el sonido por todos los altavoces',
+  rear: 'Solo traseros',
+  frontRear: 'Delanteros y traseros a la vez',
+  center: 'Solo central',
+  custom: 'Personalizada…',
+};
+export function matrixFor(preset, n, custom) {
+  const m = Array.from({ length: n }, () => [0, 0]);
+  const lfe = n >= 6 ? 3 : -1; const rear = n >= 6 ? [4, 5] : n === 4 ? [2, 3] : [0, 1];
+  if (preset === 'monoAll') for (let c = 0; c < n; c++) { if (c !== lfe) m[c] = [0.5, 0.5]; }
+  else if (preset === 'rear') { m[rear[0]] = [1, 0]; m[rear[1]] = [0, 1]; }
+  else if (preset === 'frontRear') { m[0] = [1, 0]; m[1] = [0, 1]; m[rear[0]] = [1, 0]; m[rear[1]] = [0, 1]; }
+  else if (preset === 'center') { if (n >= 3) m[2] = [0.5, 0.5]; else { m[0] = [0.5, 0.5]; m[1] = [0.5, 0.5]; } }
+  else if (preset === 'custom' && Array.isArray(custom)) for (let c = 0; c < n; c++) m[c] = [Number(custom[c]?.[0]) || 0, Number(custom[c]?.[1]) || 0];
+  else { m[0] = [1, 0]; if (n > 1) m[1] = [0, 1]; }
+  return m;
+}
+
 export class AudioEngine {
   constructor() {
     this.outputs = new Map(); // id -> Output
@@ -211,6 +291,7 @@ export class AudioEngine {
     this.prepared = new Map(); // ruta original -> { path, duration, channels, stream } (AC-3/VOB convertidos, archivos largos)
     this.masterGain = 1;
     this.nextId = 1;
+    this.crossfader = 50; // 0 = solo A, 100 = solo B
     this.onChange = () => {};
   }
 
@@ -225,7 +306,7 @@ export class AudioEngine {
       if (needsOpen) {
         await o.open();
         for (const k of [...this.decoded.keys()]) if (k.startsWith(cfg.id + '|')) this.decoded.delete(k);
-      } else o.updateVolume();
+      } else { o.updateVolume(); o.updateEq(); }
     }
   }
   output(id) { return this.outputs.get(id) || this.outputs.values().next().value; }
@@ -305,21 +386,27 @@ export class AudioEngine {
     // Variación aleatoria (gritos y golpes que no suenan siempre igual).
     const vp = Math.max(0, Number(item.varyPitch) || 0) / 100;
     const vv = Math.max(0, Number(item.varyVol) || 0);
-    const rate = (Number(item.speed) > 0 ? Number(item.speed) : 1) * (1 + (Math.random() * 2 - 1) * vp);
+    const fx = item.fx && fxActive(item.fx) ? item.fx : null;
+    const rate = (Number(item.speed) > 0 ? Number(item.speed) : 1) * (1 + (Math.random() * 2 - 1) * vp) * (fx && Number(fx.pitch) ? Math.pow(2, Number(fx.pitch) / 12) : 1);
     src.playbackRate.value = rate;
     if (item.loop && buf) { src.loop = true; src.loopStart = start; src.loopEnd = end; }
 
     const gain = ctx.createGain();
     // La ganancia conserva todos los canales del archivo (5.1 -> 6 canales).
     gain.channelCountMode = 'max';
-    const target = percentToGain(item.volume ?? 100) * Math.pow(10, ((Math.random() * 2 - 1) * vv) / 20);
+    const volPct = opts.volume != null ? Number(opts.volume) : (item.volume ?? 100);
+    const target = percentToGain(volPct) * Math.pow(10, ((Math.random() * 2 - 1) * vv) / 20);
     const fadeIn = Math.max(0, Number(opts.fadeIn ?? 0));
     const now = ctx.currentTime;
     if (fadeIn > 0) { gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(target, now + fadeIn); }
     else gain.gain.setValueAtTime(target, now);
     src.connect(gain);
+    // Efectos y «mezcla» (ducking + crossfader A/B) después del volumen del botón.
+    let pre = gain; let fxChain = null;
+    if (fx) { fxChain = buildFx(ctx, fx, fileChannels); gain.connect(fxChain.input); pre = fxChain.output; }
+    const mix = ctx.createGain(); mix.channelCountMode = 'max'; mix.gain.value = this.mixFactor(item, null); pre.connect(mix); pre = mix;
 
-    let tail = gain;
+    let tail = pre;
     let motion = null;
     const route = Array.isArray(item.route) ? item.route.filter(i => i < out.channels) : [];
     const mkey = item.motion && MOTIONS[item.motion] && item.motion !== 'none' ? item.motion : null;
@@ -329,7 +416,7 @@ export class AudioEngine {
       const merger = ctx.createChannelMerger(out.channels);
       const gains = [];
       for (let c = 0; c < out.channels; c++) { const g = ctx.createGain(); g.gain.value = 0; mono.connect(g); g.connect(merger, 0, c); gains.push(g); }
-      gain.connect(mono); tail = merger;
+      pre.connect(mono); tail = merger;
       const dur = Math.max(0.5, Number(item.motionTime) || 6);
       let errTarget = Math.random() * 360 - 180, errFrom = errTarget, errT0 = 0;
       const angleAt = (t) => {
@@ -349,12 +436,22 @@ export class AudioEngine {
       // Enruta el sonido (mezclado a mono) a los canales/altavoces elegidos.
       const mono = ctx.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit'; mono.channelInterpretation = 'speakers';
       const merger = ctx.createChannelMerger(out.channels);
-      gain.connect(mono);
+      pre.connect(mono);
       for (const ch of route) mono.connect(merger, 0, ch);
+      tail = merger;
+    } else if (fileChannels <= 2 && out.cfg.matrix && out.channels > 2) {
+      // Matriz de mezcla de la salida (surround mono, traseros…).
+      const st = ctx.createGain(); st.channelCount = 2; st.channelCountMode = 'explicit'; st.channelInterpretation = 'speakers';
+      const split = ctx.createChannelSplitter(2); const merger = ctx.createChannelMerger(out.channels);
+      pre.connect(st); st.connect(split);
+      matrixFor(out.cfg.matrix, out.channels, out.cfg.matrixCustom).forEach(([l, r], c) => {
+        if (l) { const g = ctx.createGain(); g.gain.value = l; split.connect(g, 0); g.connect(merger, 0, c); }
+        if (r) { const g = ctx.createGain(); g.gain.value = r; split.connect(g, 1); g.connect(merger, 0, c); }
+      });
       tail = merger;
     } else if (fileChannels === 2 && Number(item.pan)) {
       const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, Number(item.pan) / 100));
-      gain.connect(p); tail = p;
+      pre.connect(p); tail = p;
     }
     tail.connect(out.master);
 
@@ -363,22 +460,25 @@ export class AudioEngine {
       id, item, out, src, gain, target, startCtx: now, offset: start, end, duration: end - start,
       rate: src.playbackRate.value, stopping: false, parent: opts.parent || null, preview: !!opts.outputId, monitor: !!opts.monitor,
       position() {
-        if (src.element) return Math.max(0, src.element.currentTime - start);
+        if (this.pausedAt != null) return this.pausedAt;
+        if (this.src.element) return Math.max(0, this.src.element.currentTime - start);
         const el = (ctx.currentTime - this.startCtx) * this.rate;
         if (item.loop) return this.duration > 0 ? (el % this.duration) : 0;
         return Math.min(el, this.duration);
       },
     };
-    player.buf = buf; player.volPct = Number(item.volume ?? 100);
+    player.buf = buf; player.volPct = Number(volPct); player.mix = mix; player.fx = fxChain;
     src.onended = player.onEnd = () => {
       if (motion) clearInterval(motion);
+      if (player.pausedAt != null && !player.stopping) return; // pausa: el sonido sigue «vivo»
       try { opts.onEnd?.(); } catch {}
-      try { tail.disconnect(); gain.disconnect(); } catch {}
+      try { tail.disconnect(); gain.disconnect(); mix.disconnect(); } catch {}
+      fxChain?.stop();
       if (this.soloId === id) {
         this.soloId = null;
         for (const q of this.players.values()) if (!q.stopping && q.id !== id) q.gain.gain.setTargetAtTime(q.target, q.out.ctx.currentTime, 0.05);
       }
-      this.players.delete(id); this.onChange();
+      this.players.delete(id); this.updateMix(); this.onChange();
     };
     if (item.loop) src.start(now, start); else src.start(now, start, end - start);
     player.stream = !buf;
@@ -389,6 +489,7 @@ export class AudioEngine {
       gain.gain.setValueAtTime(target, t); gain.gain.linearRampToValueAtTime(0, t + fo);
     }
     this.players.set(id, player);
+    this.updateMix();
     this.onChange();
     return player;
   }
@@ -397,6 +498,7 @@ export class AudioEngine {
     const p = this.players.get(id); if (!p) return;
     const ctx = p.out.ctx; const now = ctx.currentTime;
     p.stopping = true;
+    if (p.pausedAt != null) { p.pausedAt = null; if (p.src.element) { try { p.src.stop(now); } catch {} } else p.onEnd(); this.updateMix(); this.onChange(); return; }
     const g = p.gain.gain;
     g.cancelScheduledValues(now);
     if (fade > 0) {
@@ -427,18 +529,54 @@ export class AudioEngine {
   seek(id, pos) {
     const p = this.players.get(id); if (!p || p.stopping) return;
     pos = Math.max(0, Math.min(Number(pos) || 0, Math.max(0, p.duration - 0.05)));
-    const ctx = p.out.ctx; const now = ctx.currentTime;
+    if (p.pausedAt != null) { p.pausedAt = pos; if (p.src.element) p.src.element.currentTime = p.offset + pos; this.onChange(); return; }
     if (p.src.element) { p.src.element.currentTime = p.offset + pos; return; }
+    this.restartAt(p, pos);
+    this.onChange();
+  }
+  restartAt(p, pos) {
+    const ctx = p.out.ctx; const now = ctx.currentTime;
     const old = p.src; old.onended = null; try { old.stop(); old.disconnect(); } catch {}
     const src = ctx.createBufferSource(); src.buffer = p.buf; src.playbackRate.value = p.rate;
     if (p.item.loop) { src.loop = true; src.loopStart = p.offset; src.loopEnd = p.end; }
     src.connect(p.gain); src.onended = p.onEnd; p.src = src;
     // Quita el fundido automático programado para el final antiguo.
-    p.gain.gain.cancelScheduledValues(now); p.gain.gain.setValueAtTime(this.soloId && this.soloId !== id ? 0 : p.target, now);
+    p.gain.gain.cancelScheduledValues(now); p.gain.gain.setValueAtTime(this.soloId && this.soloId !== p.id ? 0 : p.target, now);
     if (p.item.loop) src.start(now, p.offset + pos); else src.start(now, p.offset + pos, p.end - p.offset - pos);
     p.startCtx = now - pos / p.rate;
-    this.onChange();
   }
+  // Pausa y continuar.
+  pause(id, on = null) {
+    const p = this.players.get(id); if (!p || p.stopping) return;
+    const want = on ?? p.pausedAt == null;
+    if (want && p.pausedAt == null) {
+      const pos = p.position(); p.pausedAt = pos;
+      if (p.src.element) p.src.element.pause();
+      else { const old = p.src; old.onended = null; try { old.stop(); old.disconnect(); } catch {} }
+    } else if (!want && p.pausedAt != null) {
+      const pos = p.pausedAt; p.pausedAt = null;
+      if (p.src.element) p.src.element.play().catch(() => {});
+      else this.restartAt(p, pos);
+    }
+    this.updateMix(); this.onChange();
+  }
+  isPaused(itemId) { const ps = [...this.players.values()].filter(p => p.item.id === itemId || p.parent === itemId); return ps.length > 0 && ps.every(p => p.pausedAt != null); }
+  pauseItem(itemId, on = null) { const ps = this.playersOf(itemId); const want = on ?? !ps.every(p => p.pausedAt != null); for (const p of ps) this.pause(p.id, want); }
+  // Ducking (un botón baja a los demás mientras suena) y crossfader A/B.
+  mixFactor(item, self) {
+    let k = 1;
+    if (item.xf === 'A') k *= Math.cos((this.crossfader / 100) * Math.PI / 2);
+    else if (item.xf === 'B') k *= Math.sin((this.crossfader / 100) * Math.PI / 2);
+    for (const q of this.players.values()) {
+      if (q === self || q.stopping || q.pausedAt != null || q.item.id === item.id || !(Number(q.item.duck) > 0) || q.preview) continue;
+      k = Math.min(k, k * (1 - Math.min(95, Number(q.item.duck)) / 100));
+    }
+    return k;
+  }
+  updateMix() {
+    for (const p of this.players.values()) { if (!p.mix || p.stopping) continue; const v = this.mixFactor(p.item, p); p.mix.gain.setTargetAtTime(v, p.out.ctx.currentTime, v < p.mix.gain.value ? 0.12 : 0.35); }
+  }
+  setCrossfader(v) { this.crossfader = Math.max(0, Math.min(100, Number(v) || 0)); this.updateMix(); }
   // Velocidad (y tono) en directo.
   setPlayerRate(id, rate) {
     const p = this.players.get(id); if (!p || p.stopping) return;

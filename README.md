@@ -60,6 +60,21 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.8
+
+- Pestaña «Más» (columna derecha): mezcla (volumen del próximo y crossfader A/B), pantalla de vídeo, QLC+, OSC y MIDI, reloj y temporizadores, programaciones, notas y lista, grabar, voz rápida, historial y recientes.
+- Tipos de botón nuevos: vídeo/imagen a pantalla (src/screen), lista de reproducción, voz (System.Speech → WAV), QLC+ (WebSocket), OSC/HTTP/MIDI, ejecutar programa y enlace. Integraciones de red en src/integrations.js.
+- Efectos de audio por botón con preajustes de terror, ducking, pausa, marcadores y editor de forma de onda, matriz de mezcla y EQ por salida, favoritos, etiquetas, buscador (Ctrl+F) y deshacer (Ctrl+Z).
+- Prueba: `TSL_TEST=1 xvfb-run electron --no-sandbox tests/smoke-v8.js <muestras>` (QLC+, OSC y web simulados).
+
+## Novedades v0.7
+
+- Cada proyecto en su carpeta: «Nuevo» pide nombre y lugar (Escritorio por defecto) y crea `proyecto _ nombre` con el `.tsl` dentro. Guardar copia ahí todo lo que esté fuera (por defecto, siempre), sin repetir lo ya copiado.
+- Abrir `.tsl` con doble clic aunque el programa ya esté abierto (una sola instancia); aviso si el archivo está dañado.
+- Forma de onda en «Sonando» más alta, con el minuto al pasar el ratón; las pistas de un mismo botón saltan juntas.
+- Mando móvil: «Sonando» siempre visible, imágenes de los botones (ruta `/img/<id>` con clave), ping cada segundo con reconexión si la conexión se queda colgada (iPhone), recarga automática si la página es de otra versión, errores del móvil avisados en el PC, tocar la barrita = saltar.
+- Prueba: `TSL_TEST=1 xvfb-run electron --no-sandbox tests/smoke-v7.js <muestras>`.
+
 ## Novedades v0.6
 
 - **Toggle de secuencias arreglado**: el segundo toque apaga la secuencia entera aunque ya haya hecho todos sus pasos (sonidos, secuencias que lanzó y luces). Las luces fijas (colores, intensidades, ambientes) vuelven a como estaban al apagarlas, también en los botones de luz.

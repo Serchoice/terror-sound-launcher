@@ -61,7 +61,7 @@ export const SECTIONS = [
     <li><b>Al pulsar</b>: Normal, Fade in (todo entra con fundido) o Crossfade (funde lo que suena y entra lo nuevo).</li>
     <li><b>🎧 Monitorizar</b> (${k('Ctrl')}+${k('M')}): mientras está activo, todo lo que pulses suena <b>solo por tus auriculares</b> y las luces no se disparan. Vuelve a pulsarlo para volver al público. Necesita una salida con el rol «Preescucha».</li>
     <li><b>Candado al monitorizar</b>: al activar Monitorizar, todo lo que ya estaba sonando o luciendo para el público queda <b>bloqueado 🔒</b>: no se puede lanzar ni parar (ni siquiera con Parar todo) hasta que desactives Monitorizar. Así no tocas el show por error mientras pruebas algo por los auriculares.</li>
-    <li><b>Sonando</b>: cada sonido muestra su <b>forma de onda</b>. Haz clic o arrastra sobre ella para llevar el sonido a ese momento. Debajo tienes su volumen 🔊 y su velocidad y tono ⏩ (doble clic = normal), además de Solo (S), Fade y Parar.</li></ul>
+    <li><b>Sonando</b>: cada sonido muestra su <b>forma de onda</b>. Al pasar el ratón por encima ves a qué minuto saltarías; haz clic o arrastra para llevar el sonido a ese momento (las pistas de un 5.1 desglosado saltan juntas). Debajo tienes su volumen 🔊 y su velocidad y tono ⏩ (doble clic = normal), además de Solo (S), Fade y Parar.</li></ul>
     ${img('monitor.png', 'Monitorizando: lo que ya sonaba queda con candado')}` },
   { id: 'grupos', title: 'Grupos', html: `
     <p>Un grupo lanza sonidos de una lista: <b>Aleatorio</b> (nunca el mismo dos veces seguidas), <b>Barajado</b> (no repite hasta que suenen todos), <b>En orden</b> o <b>Simultáneo</b> (todos a la vez, cada uno con su retraso aleatorio). Truco: guarda los sonidos en una categoría oculta para que no ocupen la rejilla.</p>
@@ -116,10 +116,50 @@ export const SECTIONS = [
   { id: 'aspecto', title: 'Iconos y fondo de pantalla', html: `
     ${img('imagen.png', 'Botón con imagen propia de fondo y el texto encima')}
     <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia. Con <b>Imagen propia</b> eliges cómo se ve: <b>de fondo, con el texto encima</b> (por defecto), pequeña encima del texto o pequeña debajo del texto. En <b>🖼 Aspecto</b>: fondo de pantalla, oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>` },
+  { id: 'tipos', title: 'Más tipos de botón (vídeo, voz, QLC+, OSC…)', html: `
+    <p>Al pulsar <b>+</b> en modo edición, debajo de los tipos de siempre están <b>Más tipos</b>. Todos se pueden usar también en secuencias, shows y grupos (paso «Lanzar»).</p>
+    <ul><li><b>🎞 Vídeo / imagen</b>: lo muestra a pantalla completa en el monitor o proyector elegido en <b>Más › Pantalla</b> (si solo tienes un monitor, se abre en una ventana al lado). Fundido de entrada y salida, bucle, volumen y salida de sonido del vídeo, «quedarse en el último fotograma» o fundir a negro, imagen durante X segundos y capas «encima».</li>
+    <li><b>📃 Lista de reproducción</b>: varias pistas seguidas, en orden o al azar, en bucle y con fundido entre ellas. Clic derecho = <b>siguiente pista</b>.</li>
+    <li><b>🗣 Voz</b>: dice un texto con las voces de Windows. Sale por la salida y los altavoces que elijas y admite efectos (voz de ultratumba, demonio…).</li>
+    <li><b>🎛 QLC+</b>: enciende o apaga una función de QLC+ (escena, chaser, show) o mueve un botón de su consola virtual. Antes, conéctalo en <b>Más › QLC+</b> (QLC+ debe tener el acceso web activado: opción <code>-w</code>).</li>
+    <li><b>📡 OSC / HTTP / MIDI</b>: manda un mensaje OSC (IP, puerto, dirección y valores), abre una dirección web o envía una nota, CC o cambio de programa MIDI.</li>
+    <li><b>🖥 Ejecutar programa</b>: abre un programa, un acceso directo o un archivo.</li>
+    <li><b>🔗 Enlace</b>: lanza otro botón de cualquier categoría, como si lo pulsaras.</li></ul>
+    <p>Nuevas acciones de clic: <b>Pausa / continuar</b> y <b>Siguiente pista</b>. Nuevos pasos de secuencia y eventos de show: <b>Pausa</b>, <b>Siguiente pista</b> y <b>Pantalla en negro</b>.</p>` },
+  { id: 'efectosaudio', title: 'Efectos de audio, ducking, crossfader y editor de onda', html: `
+    <p>En las opciones de un sonido, apartado <b>🎛 Efectos y mezcla</b>:</p>
+    <ul><li><b>Efectos…</b>: preajustes de terror (voz de ultratumba, demonio, fantasma, radio rota, teléfono, megafonía de hospital, detrás de la pared, sótano, catedral, eco de cueva, trémolo de latido, pesadilla) y ajustes finos: ecualizador de 5 bandas, quitar graves/agudos, tono, reverb, eco, distorsión, chorus, trémolo y compresor. Un 5.1 sigue sonando en sus 6 altavoces.</li>
+    <li><b>Ducking</b>: mientras suena este botón (una voz, un aviso), los demás bajan el % que digas y vuelven solos al terminar.</li>
+    <li><b>Crossfader</b>: marca sonidos como <b>A</b> o <b>B</b> y muévelos con el crossfader de <b>Más › Mezcla</b> (los botones A y B hacen el paso en 2 s).</li>
+    <li><b>✂ Editor de forma de onda</b>: arrastra la barra verde (inicio) y la roja (fin), haz doble clic para poner <b>marcadores</b>, rueda del ratón para el zoom y «Escuchar» desde el cursor. Los marcadores salen en «Sonando» como rayas azules: clic = saltar ahí.</li>
+    <li><b>Pausa</b>: botón ❚❚ en «Sonando», la <b>barra espaciadora</b> pausa o continúa todo, y en el móvil «⏸ Pausa».</li></ul>
+    ${img('efectos.png', 'Efectos de audio con preajustes de terror')}
+    <p>En <b>Salidas</b>, cada salida tiene ahora <b>Mezcla</b> (para sonidos mono o estéreo: surround mono por todos los altavoces, solo traseros, delanteros y traseros, solo central o una matriz personalizada) y un <b>ecualizador</b> de graves, medios y agudos para corregir los altavoces o la sala.</p>` },
+  { id: 'mas', title: 'Pestaña «Más»', html: `
+    <p>Junto a <b>Sonando</b>, en la columna derecha, está <b>➕ Más</b>, con apartados que se abren y cierran:</p>
+    <ul><li><b>Mezcla</b>: volumen del próximo botón que pulses (solo para ese) y crossfader A/B.</li>
+    <li><b>Pantalla</b>: en qué monitor o proyector salen los vídeos, «Identificar», <b>Negro</b> y cerrar la pantalla.</li>
+    <li><b>QLC+</b>: conectar (IP:puerto, normalmente <code>127.0.0.1:9999</code>), lista de funciones con ▶/■ y botones de la consola virtual.</li>
+    <li><b>OSC y MIDI</b>: puerto para recibir OSC (<code>/tsl/go</code>, <code>/tsl/stop</code>, <code>/tsl/fade</code>, <code>/tsl/trigger "Nombre"</code>, <code>/tsl/master 80</code>, <code>/tsl/black</code>) y MIDI: entrada, y GO / Parar / Fundir con «Aprender». Cada botón tiene su campo <b>MIDI › Aprender</b>.</li>
+    <li><b>Reloj y temporizadores</b>: reloj, cronómetro del show y cuentas atrás que pueden lanzar un botón al llegar a cero. Se ven también en el móvil.</li>
+    <li><b>Programaciones</b>: lanzar un botón a una hora o cada X minutos.</li>
+    <li><b>Notas y lista de comprobación</b>: notas del show y la lista de «antes de abrir», que se guarda con el proyecto.</li>
+    <li><b>Grabar</b>: del micrófono o de lo que suena por una salida; la grabación queda como un botón nuevo (carpeta «grabaciones» del proyecto).</li>
+    <li><b>Voz rápida</b>: escribir un texto y decirlo ya, o crear un botón de voz.</li>
+    <li><b>Historial</b>: qué se lanzó, cuándo y desde dónde (PC, móvil, MIDI, OSC, programación…). Se puede copiar.</li>
+    <li><b>Proyectos recientes</b>.</li></ul>
+    ${img('mas.png', 'La pestaña «Más» y la barra de favoritos')}
+    <h4>Favoritos, etiquetas y buscador</h4>
+    <p>Marca un botón como <b>⭐ favorito</b> y aparece en la barra de arriba, esté en la categoría que esté. Ponle <b>etiquetas</b> y búscalo con <b>🔍</b> o ${k('Ctrl')}+${k('F')}: escribe, flechas para elegir e ${k('Intro')} para lanzarlo.</p>
+    ${img('buscar.png', 'Buscador de botones')}
+    <h4>Deshacer</h4><p>En modo edición: ${k('Ctrl')}+${k('Z')} deshace y ${k('Ctrl')}+${k('Y')} rehace.</p>` },
   { id: 'mando', title: 'Mando desde el móvil', html: `
     <p>En <b>📱 Mando</b> enciendes el servidor y escaneas el QR con el móvil (Android o iPhone). Tienes los botones, PARAR, FUNDIR, GO, volumen, luces normales y lo que está sonando. Toque = acción principal; mantener pulsado = secundaria. Se puede instalar como app desde el navegador del móvil.</p>
     <div class="two">${img('movil.png', 'Mando: el botón que suena se ilumina')}${img('movil-directo.png', 'Sonido en directo: forma de onda, volumen y velocidad')}${img('movil-editar.png', 'Editar un botón desde el móvil')}</div>
-    <ul><li>El botón que está sonando se <b>ilumina</b> y la lista «Sonando» muestra lo que suena ahora, aunque el PC tenga la ventana minimizada.</li>
+    <ul><li>El botón que está sonando se <b>ilumina</b> y la lista <b>🔊 Sonando</b> (abajo, siempre visible) muestra lo que suena ahora, aunque el PC tenga la ventana minimizada. Si pone «sin datos hace X s», el móvil ha perdido la conexión y se reconecta solo.</li>
+    <li>Los botones muestran las <b>imágenes</b> que les hayas puesto en el PC (de fondo, encima o debajo del texto).</li>
+    <li><b>Toca la barrita</b> de un sonido en «Sonando» para saltar a ese punto sin abrir nada.</li>
+    <li>Si tenías el mando como icono en la pantalla del móvil con una versión antigua, se <b>actualiza solo</b> al conectar.</li>
     <li><b>Toca un sonido de «Sonando»</b> para controlarlo en directo: forma de onda (toca o arrastra para ir a otro momento), volumen, velocidad y tono, Solo, Fundir y Parar.</li>
     <li><b>✎ Editar</b> (arriba): toca un botón para cambiar su nombre, color, volumen, bucle, fundidos y lo que hace al tocar y al mantener pulsado. Pulsa Guardar en el PC para conservarlo.</li>
     <li>El menú <b>☰</b> se cierra con ✕, tocando fuera o con ☰ otra vez.</li></ul>
@@ -131,16 +171,19 @@ export const SECTIONS = [
     <ul><li><b>Este proyecto</b>: nombre, fundido por defecto, rejilla, copia local, <b>copiar al guardar</b> y pantalla encendida.</li>
     <li><b>Proyectos nuevos</b>: «Usar los ajustes de este proyecto en los nuevos» guarda salidas, fundido, rejilla, montaje de tarjeta, fondo, etc. como punto de partida.</li>
     <li><b>Plantillas</b>: guarda un proyecto como plantilla (con o sin botones), crea proyectos nuevos desde ella y expórtala o impórtala (<code>.tsltpl</code>). Si ya hay una con el mismo nombre, te pregunta si sobrescribirla.</li></ul>` },
-  { id: 'otropc', title: 'Llevar el proyecto a otro PC y copia local', html: `
-    <ul><li><b>Guardar lo copia todo</b>: cada vez que pulsas <b>Guardar</b>, el programa copia a la carpeta del proyecto (la carpeta donde está el archivo <code>.tsl</code>) todos los sonidos, imágenes de botones y fondos que estén fuera de ella, en las subcarpetas <code>sonidos</code> e <code>imagenes</code>, y el proyecto pasa a usar esas copias. Los que ya están no se vuelven a copiar, así que es rápido. Los efectos de luz de tu biblioteca que usa también se guardan dentro del proyecto. Si el proyecto está suelto en el Escritorio, Documentos o Descargas, los archivos van a una subcarpeta «(nombre) - archivos». Se puede desactivar en ⚙ Configuración.</li>
-    <li><b>📦 Compilar proyecto</b> (en Configuración): crea una carpeta con el proyecto y una copia de todos los sonidos, iconos, fondo y efectos de luz. Cópiala al otro PC y ábrela con <b>Abrir</b>.</li>
-    <li><b>Sonidos no encontrados</b>: si falta algún archivo, el programa te pregunta dónde está. «Buscar en una carpeta» enlaza de golpe todos los que tengan el mismo nombre.</li>
-    <li><b>Copia local automática</b>: si el proyecto usa sonidos de un disco externo o USB, se copian a <b>Escritorio › proyecto _ (nombre)</b> y el proyecto pasa a usar y guardarse en esa carpeta. Así suenan al instante y sin cortes. Se puede cambiar o desactivar en Configuración.</li></ul>` },
+  { id: 'otropc', title: 'Carpeta del proyecto, guardar y llevar a otro PC', html: `
+    <ul><li><b>Cada proyecto vive en su carpeta</b>: al pulsar <b>Nuevo</b> pones el nombre y eliges dónde (por defecto el <b>Escritorio</b>), y el programa crea ya la carpeta <b>proyecto _ (nombre)</b> con el archivo <code>.tsl</code> dentro.</li>
+    <li><b>Guardar lo copia todo</b>: cada vez que pulsas <b>Guardar</b>, se copian a esa carpeta (subcarpetas <code>sonidos</code> e <code>imagenes</code>) todos los sonidos, imágenes de botones y fondos que estén fuera de ella, estén donde estén (otra carpeta del Escritorio, un disco externo, un USB…), y el proyecto pasa a usar esas copias. Los que ya están no se vuelven a copiar. Los efectos de luz de tu biblioteca que usa también se guardan dentro del proyecto. En ⚙ Configuración › «Copia local» puedes elegir copiar solo lo de discos externos, o nada.</li>
+    <li><b>Proyectos de versiones anteriores</b>: si el <code>.tsl</code> estaba suelto en el Escritorio, al guardarlo pasa a su propia carpeta con todos sus archivos.</li>
+    <li><b>Abrir con doble clic</b>: un <code>.tsl</code> se abre en el programa aunque ya esté abierto; antes te pregunta si quieres guardar el proyecto actual. Si el archivo está dañado, te lo dice.</li>
+    <li><b>Llevarlo a otro PC</b>: copia la carpeta entera del proyecto (USB, nube…) y ábrela con <b>Abrir</b>. También tienes <b>📦 Compilar proyecto</b> en Configuración, que hace una copia aparte.</li>
+    <li><b>Sonidos no encontrados</b>: si falta algún archivo, el programa te pregunta dónde está. «Buscar en una carpeta» enlaza de golpe todos los que tengan el mismo nombre.</li></ul>
+    ${img('nuevo.png', 'Proyecto nuevo: nombre y dónde crear su carpeta')}` },
   { id: 'teclas', title: 'Atajos de teclado', html: `
     <table><tr><td>${k('Esc')}</td><td>Parar todo</td></tr><tr><td>${k('F')}</td><td>Fundir todo</td></tr><tr><td>${k('Intro')}</td><td>GO</td></tr>
     <tr><td>${k('Tab')} / ${k('Mayús')}+${k('Tab')}</td><td>Siguiente / anterior categoría</td></tr><tr><td>${k('Ctrl')}+${k('E')}</td><td>Modo edición</td></tr>
     <tr><td>${k('Ctrl')}+${k('S')} / ${k('Ctrl')}+${k('O')}</td><td>Guardar / Abrir</td></tr><tr><td>${k('Ctrl')}+${k('C')} / ${k('X')} / ${k('V')}</td><td>Copiar / cortar / pegar botones (modo edición)</td></tr><tr><td>${k('Ctrl')}+${k('M')}</td><td>Monitorizar por auriculares</td></tr>
-    <tr><td>${k('F1')}</td><td>Este manual</td></tr><tr><td>${k('Alt')}+clic</td><td>Preescucha de un sonido</td></tr><tr><td>Tecla del botón / ${k('Mayús')}+tecla</td><td>Acción izquierda / derecha</td></tr></table>` },
+    <tr><td>${k('Ctrl')}+${k('F')}</td><td>Buscar y lanzar un botón</td></tr><tr><td>${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')}</td><td>Deshacer / rehacer (modo edición)</td></tr><tr><td>${k('Espacio')}</td><td>Pausa / continuar lo que suena</td></tr><tr><td>${k('F1')}</td><td>Este manual</td></tr><tr><td>${k('Alt')}+clic</td><td>Preescucha de un sonido</td></tr><tr><td>Tecla del botón / ${k('Mayús')}+tecla</td><td>Acción izquierda / derecha</td></tr></table>` },
   { id: 'problemas', title: 'Problemas frecuentes', html: `
     <ul><li><b>El 5.1 sale en estéreo</b>: la tarjeta no está en 5.1 en Windows o Creative App. Mira «Tarjeta de sonido».</li>
     <li><b>Por óptico solo se oyen dos altavoces</b>: falta Dolby Digital Live en Creative App.</li>
