@@ -187,6 +187,7 @@ ipcMain.handle('hue-forget', () => { hue.stopAll(false); hue.configure({ ip: '',
 ipcMain.handle('hue-lights', hueCall(async () => ({ lights: await hue.lights(true), groups: await hue.groups() })));
 ipcMain.handle('hue-start', hueCall((opts) => hue.start(opts)));
 ipcMain.handle('hue-stop', (_e, id, restore) => { hue.stop(id, restore !== false); return true; });
+ipcMain.handle('hue-set', (_e, id, st) => { hue.setLight(id, st); return true; });
 ipcMain.handle('hue-stop-all', (_e, restore) => { hue.stopAll(restore !== false); return true; });
 
 // ---------- Tarjeta de sonido (Windows) ----------

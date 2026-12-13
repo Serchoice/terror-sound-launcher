@@ -40,3 +40,12 @@ npm run dist:win   # instalable + portable (solo cuando Sergio lo pida)
 - **🔌 Tarjeta**: perfil del proyecto (óptico → home cinema, analógico → Z906 o estéreo). Pone la salida de Windows que toca al abrir el proyecto y deja la anterior al cerrar el programa. Avisa si la tarjeta no está en 5.1 y abre Creative App con los pasos.
 
 El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
+
+## Novedades v0.4
+
+- **Intensidad** (1–100 %) en cada luz: botones, sonidos con luz, pasos de secuencias y eventos del show.
+- **14 efectos de terror nuevos**: chispazo eléctrico, bombilla muriéndose, poltergeist, persecución, televisión sin señal, fuego del infierno, morgue, relámpago rojo, disparos, explosión, flash de cámara, respiración roja, taquicardia y portal.
+- **Mis efectos**: editor de efectos propios escritos en un lenguaje sencillo en español («rojo 80% en 2 s», «espera 0,2-1 s», «apaga», «parpadeo 8», «bucle»…). Gratis y sin internet.
+- **Panel de luces en directo** (🎚 Panel): encender o apagar, brillo y color de cada luz o de todas, y lanzar efectos a mano.
+- **Opciones por paso** (ideas de las multiacciones de Stream Deck): probabilidad, repetir N veces, volumen propio, saltar si ya suena, desactivar y nota. Acciones nuevas: «Volumen general a…» (con fundido) e «Ir a la categoría…».
+- **Secuencia paso a paso**: cada pulsación del botón hace el siguiente paso y vuelve a empezar al final.

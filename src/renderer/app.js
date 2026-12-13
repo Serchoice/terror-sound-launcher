@@ -3,6 +3,7 @@
 import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } from './audio.js';
 import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget } from './sequencer.js';
 import { Lights } from './lights.js';
+import { parseEffectText, stepsToText, HELP as EFFECT_HELP } from './hue-text.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -47,6 +48,7 @@ function newProject() {
     settings: { masterVolume: 100, defaultFade: 2, cols: 6, rowHeight: 92, keepAwake: true },
     outputs: [{ id: 'out1', name: 'Principal', deviceId: 'default', volume: 100, role: 'main' }],
     categories: [{ id: uid(), name: 'Sonidos', color: '#bf190d', items: [] }],
+    hueEffects: [],
   };
 }
 function baseItem(p = state.project) {
@@ -103,6 +105,7 @@ function normalize(p) {
   if (!p.outputs?.length) p.outputs = base.outputs;
   for (const o of p.outputs) o.role ||= 'main';
   if (!p.categories?.length) p.categories = base.categories;
+  p.hueEffects ||= [];
   for (const c of p.categories) {
     c.id ||= uid(); c.items ||= [];
     for (const it of c.items) {
@@ -199,7 +202,9 @@ function renderGrid() {
     if (it.type === 'light') badges.push(`<span class="badge type" title="${esc(lights.label(it.hue?.effect))} · ${esc(lights.lightNames(it.hue?.lights))}">💡 LUZ</span>`);
     if (it.type === 'show') badges.push(`<span class="badge type" title="Línea de tiempo con ${it.events?.length || 0} eventos">🎬 SHOW ${it.events?.length || 0}</span>`);
     if (it.type === 'sound' && it.hue?.effect) badges.push(`<span class="badge" title="Lanza también: ${esc(lights.label(it.hue.effect))}">💡</span>`);
-    if (it.type === 'sequence') badges.push(`<span class="badge type" title="Secuencia de ${it.steps?.length || 0} pasos">▶▶ SEC ${it.steps?.length || 0}${Number(it.repeat) === -1 ? ' ↻' : ''}</span>`);
+    if (it.type === 'sequence') badges.push(it.pressMode === 'step'
+      ? `<span class="badge type" title="Paso a paso: cada pulsación hace el siguiente paso">⏭ PASO ${sequencer.stepInfo(it)}</span>`
+      : `<span class="badge type" title="Secuencia de ${it.steps?.length || 0} pasos">▶▶ SEC ${it.steps?.length || 0}${Number(it.repeat) === -1 ? ' ↻' : ''}</span>`);
     if (it.type === 'sound') {
       const info = engine.info.get(it.file);
       const out = engine.output(it.output);
@@ -376,6 +381,11 @@ async function trigger(it, action) {
     status(`💡 ${it.name}`);
     return lights.start(it.id, it.hue);
   }
+  if (it.type === 'sequence' && it.pressMode === 'step') {
+    if (['stop', 'fadeout'].includes(action)) { sequencer.resetSteps(it.id); return engine.stopItem(it.id, action === 'fadeout' ? fade : 0); }
+    if (action === 'restart') sequencer.resetSteps(it.id);
+    return sequencer.stepPress(it);
+  }
   if (it.type === 'sequence' || it.type === 'show') {
     const begin = () => it.type === 'show' ? sequencer.startShow(it) : sequencer.start(it);
     if (['stop'].includes(action)) return sequencer.stop(it.id, true, 0.05);
@@ -412,14 +422,32 @@ function preview(it) {
   engine.play(it, { outputId: pv.cfg.id }).then(() => status(`🎧 Preescucha: ${it.name}`)).catch(e => status(e.message));
 }
 
+function setMaster(v) {
+  v = Math.max(0, Math.min(100, Math.round(v)));
+  state.project.settings.masterVolume = v; $('#masterVol').value = v; $('#masterVal').textContent = v + '%'; engine.setMasterVolume(v); dirty();
+}
+let masterAnim = 0;
+function fadeMaster(to, secs) {
+  cancelAnimationFrame(masterAnim);
+  const from = state.project.settings.masterVolume, t0 = performance.now();
+  if (!secs) return setMaster(to);
+  const stepF = () => { const k = Math.min(1, (performance.now() - t0) / (secs * 1000)); setMaster(from + (to - from) * k); if (k < 1) masterAnim = requestAnimationFrame(stepF); };
+  stepF();
+}
+const stepBadges = (s) => [s.chance != null && Number(s.chance) < 100 ? ` ${s.chance}%` : '', Number(s.times) > 1 ? ` ×${s.times}` : '', s.disabled ? ' off' : ''].join('');
 const lights = new Lights({
   onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
   onLog: (m) => status(m),
 });
+lights.customOf = (id) => state.project?.hueEffects?.find(e => e.id === id);
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
   stopAll: (fade, except) => stopEverything(fade, except),
   light: (owner, st) => lights.start(owner, st),
+  extra: (owner, st) => {
+    if (st.action === 'master') fadeMaster(Number(st.value ?? 50), Number(st.fade) || 0);
+    if (st.action === 'tab') { const i = state.project.categories.findIndex(c => c.id === st.tab); if (i >= 0) { state.activeCat = i; render(); } }
+  },
   lightStop: (owner, restore, all) => all ? lights.stopAll(restore) : lights.stop(owner, restore),
   onChange: () => { renderPlayers(); renderGo(); for (const pad of document.querySelectorAll('.pad[data-id]')) pad.classList.toggle('waiting', sequencer.waiting().some(w => w.id === pad.dataset.id)); },
 });
@@ -523,7 +551,9 @@ function bindIcon(dlg, it) {
   return () => icon;
 }
 // ---------- Campos de luz Hue (botón de luz, sonido con luz, pasos y eventos) ----------
-const effectOptions = (sel, empty) => (empty ? `<option value="">${empty}</option>` : '') + lights.effects.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
+const effectOptions = (sel, empty) => (empty ? `<option value="">${empty}</option>` : '')
+  + `<optgroup label="Efectos de terror">${lights.effects.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`
+  + ((state.project.hueEffects || []).length ? `<optgroup label="Mis efectos">${state.project.hueEffects.map(e => `<option value="custom:${e.id}" ${'custom:' + e.id === sel ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`).join('')}</optgroup>` : '');
 function lightsSelectOptions(selIds) {
   const sel = (selIds?.length ? selIds : ['all']).join(',');
   let html = `<option value="all" ${sel === 'all' ? 'selected' : ''}>Todas las luces</option>`;
@@ -536,11 +566,14 @@ function hueFields(cfg = {}, { withStop = false } = {}) {
   const warn = lights.paired ? '' : `<label></label><div class="hint" style="color:var(--orange)">Philips Hue todavía no está vinculado. Pulsa <b>💡 Hue</b> arriba para conectarlo. Puedes dejarlo preparado igualmente.</div>`;
   return `<label>Efecto de luz</label><select name="hueEffect">${effectOptions(cfg.effect, withStop ? '— sin luz —' : '')}</select>
     <label>Luces</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights)}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
-    <label>Color · velocidad</label><div class="inline"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> ×</div>
+    <label>Intensidad</label><div class="inline"><input type="range" name="hueInt" min="1" max="100" value="${cfg.intensity ?? 100}" style="flex:1"><b>${cfg.intensity ?? 100}%</b></div>
+    <label>Color · velocidad</label><div class="inline"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> × <button type="button" data-a="huefx">🎛 Mis efectos…</button></div>
     ${withStop ? `<label></label><label class="inline"><input type="checkbox" name="hueStop" ${cfg.stopWithSound ? 'checked' : ''}> Parar el efecto y restaurar las luces cuando termine o pares el sonido</label>` : ''}${warn}`;
 }
 function bindHue(dlg) {
   const f = dlg.querySelector('form');
+  f.hueInt.oninput = () => { f.hueInt.nextElementSibling.textContent = f.hueInt.value + '%'; };
+  $('[data-a=huefx]', dlg).onclick = () => effectsDialog(() => { const v = f.hueEffect.value; f.hueEffect.innerHTML = effectOptions(v, f.hueEffect.querySelector('option[value=""]') ? '— sin luz —' : ''); });
   $('[data-a=huemulti]', dlg).onclick = () => {
     if (!lights.list.length) { status('No hay luces Hue: vincula el puente con el botón 💡 Hue.'); return; }
     const cur = f.hueLights.value.split(',');
@@ -554,7 +587,7 @@ function bindHue(dlg) {
   };
   return () => {
     const v = f.hueLights.value;
-    return { effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, stopWithSound: f.hueStop ? f.hueStop.checked : undefined };
+    return { effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined };
   };
 }
 
@@ -703,10 +736,14 @@ function editGroup(it, isNew = false) {
 function editSequence(it, isNew = false) {
   const dlg = $('#dlgItem');
   let steps = structuredClone(it.steps || []);
-  dlg.innerHTML = `<form method="dialog" class="dlg">
+  dlg.innerHTML = `<form method="dialog" class="dlg wide">
     <header>Editar <em>secuencia</em> (cues)</header>
     <div class="body"><div class="form">
       ${commonFields(it)}
+      <label>Al pulsar</label><select name="pressMode">
+        <option value="run" ${it.pressMode !== 'step' ? 'selected' : ''}>Ejecuta la secuencia entera</option>
+        <option value="step" ${it.pressMode === 'step' ? 'selected' : ''}>Paso a paso: cada pulsación hace el siguiente paso (y vuelve a empezar)</option>
+      </select>
       <label>Repetir</label><select name="repeat">
         <option value="0" ${Number(it.repeat) === 0 ? 'selected' : ''}>Una vez</option>
         <option value="-1" ${Number(it.repeat) === -1 ? 'selected' : ''}>En bucle hasta que la pares</option>
@@ -736,7 +773,17 @@ function editSequence(it, isNew = false) {
         <label><input type="checkbox" data-k="waitGo" ${s.waitGo ? 'checked' : ''}> GO</label>
         <label><input type="checkbox" data-k="waitEnd" ${s.waitEnd ? 'checked' : ''}> hasta el final</label>
         ${i > 0 ? `<label title="Se ejecuta junto con el paso anterior (cada uno con su propia espera)"><input type="checkbox" data-k="with" ${s.with ? 'checked' : ''}> a la vez que el anterior</label>` : ''}
-        <button type="button" data-a="up">↑</button><button type="button" data-a="rm">✕</button>`;
+        <button type="button" data-a="more" title="Más opciones del paso">⋯${stepBadges(s)}</button><button type="button" data-a="up">↑</button><button type="button" data-a="rm">✕</button>
+        <div class="step-more" ${s._open ? '' : 'hidden'}>
+          <label title="El paso solo ocurre a veces"><input type="number" data-k="chance" min="0" max="100" value="${s.chance ?? 100}" style="width:58px">% de probabilidad</label>
+          <label title="Repetir este paso">repetir <input type="number" data-k="times" min="1" max="99" value="${s.times || 1}" style="width:52px"> veces</label>
+          <label title="Volumen solo para este paso (sonidos)">vol. <input type="number" data-k="vol" min="0" max="150" value="${s.vol ?? ''}" placeholder="—" style="width:58px">%</label>
+          <label><input type="checkbox" data-k="skipIfPlaying" ${s.skipIfPlaying ? 'checked' : ''}> saltar si ya está sonando</label>
+          <label><input type="checkbox" data-k="disabled" ${s.disabled ? 'checked' : ''}> desactivado</label>
+          <input type="text" data-k="note" value="${esc(s.note || '')}" placeholder="Nota (p. ej. «cuando entre el grupo»)" style="flex:1;min-width:180px">
+        </div>`;
+      if (s.disabled) row.classList.add('off');
+      row.querySelector('[data-a=more]').onclick = () => { s._open = !s._open; row.querySelector('.step-more').hidden = !s._open; };
       bindRow(row, s, draw);
       row.querySelector('[data-a=up]').onclick = () => { if (i > 0) { [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]]; draw(); } };
       row.querySelector('[data-a=rm]').onclick = () => { steps.splice(i, 1); draw(); };
@@ -749,7 +796,7 @@ function editSequence(it, isNew = false) {
   dlg.querySelector('[data-a=scare]').onclick = () => { steps = [newStep({ action: 'play', waitGo: true }), newStep({ action: 'play', delayMin: 1, delayMax: 3 }), newStep({ action: 'fadeAll', waitGo: true, fade: 3 })]; f.repeat.value = '0'; draw(); status('Plantilla: GO → susto → 1–3 s → golpe → GO → fundir todo. Elige los sonidos.'); };
   dlg.querySelector('[data-a=thunder]').onclick = () => { steps = [newStep({ action: 'play', delayMin: 6, delayMax: 20 }), newStep({ action: 'light', effect: 'flashLong', lights: ['all'], with: true, delayMin: 0, delayMax: 0, waitEnd: false })]; f.repeat.value = '-1'; draw(); status('Plantilla: trueno + relámpago a la vez, cada 6–20 s. Elige el sonido del trueno en el paso 1.'); };
   draw();
-  const collect = () => ({ ...it, name: f.name.value.trim() || 'Secuencia', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, repeat: Number(f.repeat.value), steps: structuredClone(steps), icon: getIcon() });
+  const collect = () => ({ ...it, name: f.name.value.trim() || 'Secuencia', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, repeat: Number(f.repeat.value), steps: structuredClone(steps).map(({ _open, ...x }) => x), icon: getIcon(), pressMode: f.pressMode.value });
   dlg.querySelector('[data-a=test]').onclick = () => { const s = collect(); dlg.returnValue = 'ok'; Object.assign(it, s); dlg.close(); sequencer.start(it); };
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => { if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
@@ -761,15 +808,19 @@ function targetCell(s, excludeId) {
   if (s.action === 'light') {
     return `<select data-k="effect" title="Efecto de luz">${effectOptions(s.effect || 'flashShort')}</select>
       <select data-k="lightsSel" title="Qué luces">${lightsSelectOptions(s.lights)}</select>
-      <input type="color" data-k="color" value="${esc(s.color || '#ff0000')}" title="Color (para efectos de color elegido)">`;
+      <input type="color" data-k="color" value="${esc(s.color || '#ff0000')}" title="Color (para efectos de color elegido)">
+      <label title="Intensidad">💡<input type="number" data-k="intensity" min="1" max="100" value="${s.intensity ?? 100}" style="width:58px">%</label>`;
   }
+  if (s.action === 'master') return `<label>al <input type="number" data-k="value" min="0" max="100" value="${s.value ?? 50}" style="width:62px">%</label>`;
+  if (s.action === 'tab') return `<select data-k="tab">${state.project.categories.map((c, i) => `<option value="${c.id}" ${c.id === s.tab ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
   return `<select data-k="target" ${needsTarget(s.action) ? '' : 'disabled'}>${itemOptions(s.target, { exclude: excludeId, empty: '— elige —' })}</select>`;
 }
 function bindRow(row, s, redraw) {
   row.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
     const k = inp.dataset.k;
     if (k === 'lightsSel') { s.lights = inp.value === 'all' ? ['all'] : inp.value.split(','); return; }
-    s[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? Number(inp.value) : inp.value;
+    s[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? undefined : Number(inp.value)) : inp.value;
+    if (k === 'disabled') row.classList.toggle('off', inp.checked);
     if (k === 'action') { if (s.action === 'light' && !s.effect) { s.effect = 'flashShort'; s.lights = ['all']; } redraw(); }
     if (k === 'with') redraw();
   });
@@ -910,7 +961,7 @@ async function hueDialog() {
     dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Philips <em>Hue</em></header><div class="body">
       ${lights.paired ? `<div class="hint">Conectado al puente <b>${esc(lights.ip)}</b>. ${lights.list.length} luces.</div>
         <div class="list">${lights.list.map(l => `<div class="li"><span>${esc(l.name)} ${l.reachable ? '' : '<i style="color:var(--red)">(sin conexión)</i>'} ${l.color ? '🎨' : '⚪'}</span><button type="button" data-flash="${l.id}">⚡ Probar</button></div>`).join('') || '<div class="hint">No se han encontrado luces.</div>'}</div>
-        <div class="inline"><button type="button" data-a="flashall">⚡ Relámpago en todas</button><button type="button" data-a="restore">↩ Luces normales</button><button type="button" data-a="refresh">Actualizar</button><button type="button" class="danger" data-a="forget">Olvidar este puente</button></div>`
+        <div class="inline"><button type="button" data-a="fxed">🎛 Mis efectos</button><button type="button" data-a="panel">🎚 Panel en directo</button><button type="button" data-a="flashall">⚡ Relámpago en todas</button><button type="button" data-a="restore">↩ Luces normales</button><button type="button" data-a="refresh">Actualizar</button><button type="button" class="danger" data-a="forget">Olvidar este puente</button></div>`
       : `<div class="hint">El PC y el puente Hue tienen que estar en la <b>misma red</b> (WiFi o cable). 1) Pulsa «Buscar puente» o escribe su IP (la ves en la app Hue › Ajustes › Puentes Hue). 2) <b>Pulsa el botón redondo del puente</b> y en menos de 30 s dale a «Vincular».</div>
         <div class="form"><label>IP del puente</label><div class="inline"><input type="text" id="hueIp" placeholder="192.168.1.20" value="${esc(lights.ip || '')}" style="flex:1"><button type="button" data-a="discover">Buscar puente</button></div>
         <label></label><div id="found" class="inline"></div>
@@ -936,6 +987,8 @@ async function hueDialog() {
       else q('#hueMsg').textContent = r.error || 'No se pudo vincular';
     });
     dlg.querySelectorAll('[data-flash]').forEach(b => b.onclick = () => lights.start('test', { effect: 'flashShort', lights: [b.dataset.flash] }));
+    q('[data-a=fxed]')?.addEventListener('click', () => { dlg.close(); effectsDialog(); });
+    q('[data-a=panel]')?.addEventListener('click', () => { dlg.close(); toggleHuePanel(true); });
     q('[data-a=flashall]')?.addEventListener('click', () => lights.start('test', { effect: 'flashLong', lights: ['all'] }));
     q('[data-a=restore]')?.addEventListener('click', () => lights.stopAll(true));
     q('[data-a=refresh]')?.addEventListener('click', () => draw());
@@ -1033,6 +1086,95 @@ function appearanceDialog() {
   draw();
   dlg.onclose = () => render();
   dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------------- Mis efectos de luz (editor) ----------------
+function effectsDialog(onDone) {
+  const dlg = $('#dlgCategory');
+  const list = state.project.hueEffects;
+  let cur = list[0] || null;
+  const draw = (msg = '') => {
+    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>🎛 Mis <em>efectos</em> de luz</header><div class="body">
+      <div class="hint">Crea tus propios efectos escribiendo órdenes sencillas en español. Funciona gratis y sin internet: el programa entiende un lenguaje propio, no usa ninguna IA de pago.</div>
+      <div class="inline"><select id="fxSel" style="flex:1">${list.map(e => `<option value="${e.id}" ${cur && e.id === cur.id ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`).join('') || '<option value="">(todavía no hay efectos)</option>'}</select>
+        <button type="button" data-a="new">+ Nuevo</button><button type="button" data-a="dup" ${cur ? '' : 'disabled'}>Duplicar</button><button type="button" class="danger" data-a="del" ${cur ? '' : 'disabled'}>Borrar</button></div>
+      ${cur ? `<div class="form"><label>Nombre</label><input type="text" id="fxName" value="${esc(cur.name)}">
+        <label>Luces de prueba</label><select id="fxLights">${lightsSelectOptions(['all'])}</select></div>
+        <div class="fx-cols"><textarea id="fxText" rows="12" spellcheck="false">${esc(cur.text ?? stepsToText(cur))}</textarea><pre class="hint fx-help">${esc(EFFECT_HELP)}</pre></div>
+        <div id="fxMsg" class="hint">${esc(msg)}</div>
+        <div class="inline"><button type="button" data-a="test">▶ Probar</button><button type="button" data-a="stop">■ Parar</button>
+          <span class="hint">Ejemplos:</span>${Object.keys(FX_EXAMPLES).map(k => `<button type="button" data-ex="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : '<div class="hint">Pulsa «+ Nuevo» para crear tu primer efecto.</div>'}
+    </div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
+    const q = (x) => dlg.querySelector(x);
+    q('#fxSel').onchange = (e) => { saveCur(); cur = list.find(x => x.id === e.target.value) || null; draw(); };
+    q('[data-a=new]').onclick = () => { saveCur(); cur = { id: uid(), name: 'Efecto ' + (list.length + 1), text: 'rojo 100%\nespera 0,3 s\napaga\nespera 0,2-0,8 s\nbucle' }; list.push(cur); compile(); dirty(); draw(); };
+    q('[data-a=dup]').onclick = () => { saveCur(); cur = { ...structuredClone(cur), id: uid(), name: cur.name + ' (copia)' }; list.push(cur); dirty(); draw(); };
+    q('[data-a=del]').onclick = async () => {
+      if (await window.tsl.confirm({ message: `¿Borrar «${cur.name}»?`, detail: 'Los botones que lo usen se quedarán sin luz.' }) !== 0) return;
+      list.splice(list.indexOf(cur), 1); cur = list[0] || null; dirty(); draw();
+    };
+    if (!cur) return;
+    q('#fxText').oninput = () => { const r = compile(); q('#fxMsg').textContent = r.errors.length ? '⚠ ' + r.errors.join(' · ') : `✔ ${cur.steps.length} pasos${cur.loop ? ', en bucle' : cur.repeat > 1 ? `, se repite ${cur.repeat} veces` : ''}`; q('#fxMsg').style.color = r.errors.length ? 'var(--orange)' : ''; };
+    q('#fxName').oninput = () => { cur.name = q('#fxName').value; dirty(); };
+    q('[data-a=test]').onclick = () => { compile(); lights.stop('fxtest', true); const v = q('#fxLights').value; lights.start('fxtest', { effect: 'custom:' + cur.id, lights: v === 'all' ? ['all'] : v.split(',') }); };
+    q('[data-a=stop]').onclick = () => lights.stop('fxtest', true);
+    dlg.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => { q('#fxText').value = FX_EXAMPLES[b.dataset.ex]; q('#fxText').oninput(); });
+    q('#fxText').oninput();
+  };
+  const compile = () => {
+    if (!cur) return { errors: [] };
+    const txt = dlg.querySelector('#fxText')?.value ?? cur.text ?? '';
+    const r = parseEffectText(txt);
+    Object.assign(cur, { text: txt, steps: r.steps, loop: r.loop, repeat: r.repeat }); dirty();
+    return r;
+  };
+  const saveCur = () => { if (cur && dlg.querySelector('#fxText')) compile(); };
+  draw();
+  dlg.onclose = () => { saveCur(); lights.stop('fxtest', true); onDone?.(); render(); };
+  dlg.returnValue = ''; dlg.showModal();
+}
+const FX_EXAMPLES = {
+  'Sirena lejana': 'rojo 100% en 0,5 s\nespera 0,6 s\nrojo 10% en 0,5 s\nespera 0,6 s\nbucle',
+  'Cebador roto': 'blanco frío 100%\nespera 0,05-0,2 s\napaga\nespera 0,05-0,4 s\n3 veces\nblanco frío 90%\nespera 1-3 s\nbucle',
+  'Algo pasa por las luces': 'apaga\nespera 0,3 s\nmorado 100% por turnos espera 0,25 s 6 veces\napaga\nespera 2-5 s\nbucle',
+  'Susto rojo': 'apaga\nespera 1,5 s\nrojo 100%\nespera 0,15 s\napaga\nespera 0,1 s\nrojo 100%',
+};
+
+// ---------------- Panel de luces en directo ----------------
+async function toggleHuePanel(force) {
+  const p = $('#huePanel');
+  const open = force ?? p.hidden;
+  p.hidden = !open;
+  if (!open) return;
+  await lights.refresh().catch(() => {});
+  const L = lights.list;
+  const toHex = (st) => {
+    if (!st?.xy) return '#ffd9a0';
+    const [x, y] = st.xy; const z = 1 - x - y; const Y = 1; const X = (Y / y) * x; const Z = (Y / y) * z;
+    let r = X * 1.656492 - Y * 0.354851 - Z * 0.255038, g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152, b = X * 0.051713 - Y * 0.121364 + Z * 1.011530;
+    const m = Math.max(r, g, b, 1e-6); [r, g, b] = [r, g, b].map(v => Math.max(0, v / m)).map(v => v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+    return '#' + [r, g, b].map(v => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join('');
+  };
+  p.innerHTML = `<header><b>🎚 Luces en directo</b><button type="button" data-a="close" title="Cerrar">✕</button></header>
+    ${!lights.paired ? '<div class="hint">Philips Hue no está vinculado. Pulsa 💡 Hue arriba.</div>' : `
+    <div class="hp-row all"><span>Todas</span><input type="checkbox" data-all="on" checked title="Encender / apagar todas"><input type="range" data-all="bri" min="1" max="100" value="80"><input type="color" data-all="color" value="#ff0000"></div>
+    ${L.map(l => `<div class="hp-row" data-id="${l.id}"><span title="${esc(l.name)}">${esc(l.name)}</span><input type="checkbox" data-k="on" ${l.state?.on ? 'checked' : ''}><input type="range" data-k="bri" min="1" max="100" value="${Math.round((l.state?.bri || 127) / 2.54)}"><input type="color" data-k="color" value="${toHex(l.state)}" ${l.color ? '' : 'disabled'}></div>`).join('')}
+    <div class="hp-fx"><select id="hpFx">${effectOptions('flashLong')}</select><button type="button" data-a="fx">Lanzar</button><button type="button" data-a="normal">↩ Normal</button></div>`}`;
+  p.querySelector('[data-a=close]').onclick = () => toggleHuePanel(false);
+  if (!lights.paired) return;
+  const send = (id, st) => lights.set(id, st);
+  p.querySelectorAll('.hp-row[data-id]').forEach(row => {
+    const id = row.dataset.id;
+    row.querySelector('[data-k=on]').onchange = (e) => send(id, e.target.checked ? { on: true } : { on: false });
+    row.querySelector('[data-k=bri]').oninput = (e) => { row.querySelector('[data-k=on]').checked = true; send(id, { on: true, briPct: Number(e.target.value), transitiontime: 1 }); };
+    row.querySelector('[data-k=color]').oninput = (e) => { row.querySelector('[data-k=on]').checked = true; send(id, { on: true, color: e.target.value, transitiontime: 1 }); };
+  });
+  const each = (fn) => p.querySelectorAll('.hp-row[data-id]').forEach(r => fn(r.dataset.id, r));
+  p.querySelector('[data-all=on]').onchange = (e) => each((id, r) => { r.querySelector('[data-k=on]').checked = e.target.checked; send(id, { on: e.target.checked }); });
+  p.querySelector('[data-all=bri]').oninput = (e) => each((id, r) => { r.querySelector('[data-k=bri]').value = e.target.value; send(id, { on: true, briPct: Number(e.target.value), transitiontime: 1 }); });
+  p.querySelector('[data-all=color]').oninput = (e) => each((id, r) => { const c = r.querySelector('[data-k=color]'); if (!c.disabled) { c.value = e.target.value; send(id, { on: true, color: e.target.value, transitiontime: 1 }); } });
+  p.querySelector('[data-a=fx]').onclick = () => { lights.stop('panel', false); lights.start('panel', { effect: $('#hpFx').value, lights: ['all'] }); };
+  p.querySelector('[data-a=normal]').onclick = () => lights.stopAll(true);
 }
 
 function normKey(e) {
@@ -1277,6 +1419,7 @@ async function init() {
   $('#btnCard').onclick = () => audioProfileDialog();
   $('#btnLook').onclick = appearanceDialog;
   $('#btnLights').onclick = () => { lights.stopAll(true); status('💡 Luces normales'); };
+  $('#btnHuePanel').onclick = () => toggleHuePanel();
   lights.init().catch(e => console.warn('Hue', e));
   window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
   $('#btnEdit').onclick = toggleEdit;

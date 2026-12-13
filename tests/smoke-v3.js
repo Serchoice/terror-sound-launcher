@@ -1,4 +1,4 @@
-// Prueba de humo v0.3: AC-3/VOB 5.1, archivos largos en streaming, Philips Hue (puente simulado),
+// Prueba de humo v0.3/v0.4: AC-3/VOB 5.1, archivos largos en streaming, Philips Hue (puente simulado),
 // show con línea de tiempo, pasos «a la vez», iconos y fondo.
 // Uso: electron tests/smoke-v3.js <carpeta-con-muestras>
 const { app } = require('electron');
@@ -95,6 +95,35 @@ app.on('browser-window-created', (_e, win) => {
       await js(`void window.__tsl.trigger(window.__tsl.findItem('seq'), 'toggle')`); await wait(1500);
       results.seqWith = { players: await js(`[...window.__tsl.engine.players.values()].map(p => p.item.name + ' ←' + p.parent)`), hue: hueLog.map(h => ({ ms: h.t - tSeq, url: h.url.split('/')[4], bri: h.body.bri })) };
       await js(`window.__tsl.engine.stopAll(0); window.__tsl.sequencer.stopAllRuns(0)`);
+      // v0.4: intensidad, efecto propio, control directo, opciones de paso, paso a paso, volumen general
+      hueLog.length = 0;
+      await js(`void window.__tsl.lights.start('t', { effect: 'blood', lights: ['1'], intensity: 50 })`); await wait(400);
+      results.intensity50 = hueLog.map(h => h.body.bri);
+      await js(`(() => { const p = window.__tsl.state.project; p.hueEffects.push({ id: 'fx1', name: 'Sirena', steps: [{ on: true, color: '#ff0000', bri: 100, wait: 0.2 }, { on: false, wait: 0.2 }], loop: true }); })()`);
+      hueLog.length = 0;
+      await js(`void window.__tsl.lights.start('c', { effect: 'custom:fx1', lights: ['2'] })`); await wait(1000);
+      results.customRunning = await js(`window.__tsl.lights.isRunning('c')`);
+      await js(`window.__tsl.lights.stop('c', true)`); await wait(300);
+      results.custom = hueLog.map(h => h.body.on === false ? 'off' : 'on' + h.body.bri).slice(0, 6);
+      hueLog.length = 0;
+      await js(`window.__tsl.lights.set('1', { on: true, briPct: 40, color: '#00ff00' })`); await wait(300);
+      results.direct = hueLog[0]?.body;
+      results.stepOpts = await js(`(async () => {
+        const t = window.__tsl; const c = t.state.project.categories[0];
+        const sq = { ...t.findItem('seq'), id: 'sq2', name: 'Paso a paso', pressMode: 'step', steps: [
+          { action: 'play', target: 'x0', vol: 30 }, { action: 'play', target: 'x1', chance: 0 }, { action: 'master', value: 40 } ] };
+        c.items.push(sq);
+        await t.trigger(sq, 'toggle'); await new Promise(r => setTimeout(r, 300));
+        const v = [...t.engine.players.values()].find(p => p.item.id === 'x0')?.item.volume;
+        await t.trigger(sq, 'toggle'); await new Promise(r => setTimeout(r, 300));
+        const x1 = t.engine.isPlaying('x1');
+        await t.trigger(sq, 'toggle'); await new Promise(r => setTimeout(r, 300));
+        const master = t.state.project.settings.masterVolume;
+        t.engine.stopAll(0); t.render();
+        return { vol30: v, chance0Played: x1, master, info: t.sequencer.stepInfo(sq) };
+      })()`);
+      await js(`document.querySelector('#btnHuePanel').click()`); await wait(800); await shot('v04-panel.png');
+      await js(`document.querySelector('#btnHuePanel').click()`);
       await wait(300); await shot('v03-principal.png');
       // Diálogos
       await js(`document.querySelector('#btnEdit').click()`); await wait(200);
@@ -107,7 +136,14 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('#dlgItem .body').scrollTop = 99999`); await wait(200); await shot('v03-sonido-luz.png');
       await js(`document.querySelector('#dlgItem').close(); document.querySelector('#btnEdit').click(); document.querySelector('#btnHue').click()`); await wait(700); await shot('v03-hue.png');
       await js(`document.querySelector('#dlgOutputs').close(); document.querySelector('#btnCard').click()`); await wait(700); await shot('v03-tarjeta.png');
-      await js(`document.querySelector('#dlgOutputs').close(); document.querySelector('#btnLook').click()`); await wait(500); await shot('v03-aspecto.png');
+      await js(`document.querySelector('#dlgOutputs').close()`);
+      await js(`document.querySelector('#btnHue').click()`); await wait(600); await js(`document.querySelector('[data-a=fxed]').click()`); await wait(600); await shot('v04-efectos.png');
+      await js(`document.querySelector('#dlgCategory').close()`);
+      await js(`document.querySelector('#btnEdit').click()`); await wait(200); await js(`document.querySelector('.pad[data-id=seq]').click()`); await wait(400);
+      await js(`document.querySelector('#steps [data-a=more]').click()`); await wait(200); await js(`document.querySelector('#steps').scrollIntoView()`); await wait(200); await shot('v04-paso.png');
+      await js(`document.querySelector('#dlgItem').close(); document.querySelector('.pad[data-id=fluo]').click()`); await wait(400); await shot('v04-luz.png');
+      await js(`document.querySelector('#dlgItem').close(); document.querySelector('#btnEdit').click()`);
+      await js(`document.querySelector('#btnLook').click()`); await wait(500); await shot('v03-aspecto.png');
       await js(`document.querySelector('#dlgOutputs').close()`);
       results.mainOverflow = await js(`document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight`);
       console.log('SMOKE3', JSON.stringify(results, null, 1));

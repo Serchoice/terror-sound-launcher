@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('tsl', {
     start: (opts) => ipcRenderer.invoke('hue-start', opts),
     stop: (id, restore) => ipcRenderer.invoke('hue-stop', id, restore),
     stopAll: (restore) => ipcRenderer.invoke('hue-stop-all', restore),
+    set: (id, st) => ipcRenderer.invoke('hue-set', id, st),
     onLog: (fn) => ipcRenderer.on('hue-log', (_e, m) => fn(m)),
   },
   audio: {

@@ -1,0 +1,14 @@
+import { parseEffectText, stepsToText } from '../src/renderer/hue-text.js';
+import assert from 'node:assert';
+const r = parseEffectText('rojo 80% en 2 s\nespera 0,5 s\napaga espera 0,1-0,4 s 3 veces\nmorado al azar\nrelámpago\nbucle');
+assert.deepStrictEqual(r.errors, []);
+assert.strictEqual(r.loop, true);
+assert.deepStrictEqual(r.steps[0], { on: true, color: '#ff0000', bri: 80, fade: 2 });
+assert.deepStrictEqual(r.steps[1], { wait: 0.5 });
+assert.deepStrictEqual(r.steps[2], { on: false, wait: 0.1, waitMax: 0.4, times: 3 });
+assert.strictEqual(r.steps[3].target, 'random');
+assert.strictEqual(r.steps.length, 7);
+assert.ok(parseEffectText('bailar la conga').errors.length === 1);
+assert.ok(parseEffectText('blanco frío 100%').steps[0].color === '#cfe3ff');
+const back = parseEffectText(stepsToText(r)); assert.strictEqual(back.steps.length, r.steps.length);
+console.log('hue-text ok');

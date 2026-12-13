@@ -42,7 +42,7 @@
           <button id="btnStopAll" class="danger big" title="Parar todo (Esc)">PARAR TODO <small>Esc</small></button>
           <button id="btnFadeAll" class="warn big" title="Fundir todo (F)">FUNDIR TODO <small>F</small></button>
         </div>
-        <button id="btnLights" class="lights" title="Para todos los efectos de luz y deja las luces como estaban">💡 Luces normales</button>
+        <div class="lights-row"><button id="btnLights" class="lights" title="Para todos los efectos de luz y deja las luces como estaban">💡 Luces normales</button><button id="btnHuePanel" class="lights" title="Panel para mover las luces Hue en directo">🎚 Panel</button></div>
         <button id="btnGo" class="go big" title="GO: avanza la secuencia que espera (Enter)">GO <small id="goInfo">Enter</small></button>
         <div class="mode-row">
           <label>Al pulsar</label>
@@ -68,6 +68,7 @@
     </footer>
   </div>
 
+  <div id="huePanel" class="hue-panel" hidden></div>
   <dialog id="dlgItem" class="modal"></dialog>
   <dialog id="dlgOutputs" class="modal wide"></dialog>
   <dialog id="dlgCategory" class="modal"></dialog>

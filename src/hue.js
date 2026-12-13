@@ -118,8 +118,106 @@ const EFFECTS = {
   fadeOff: { label: '🌑 Oscurecer despacio (3 s)', kind: 'state', async run(fx) { fx.set({ bri: 1, transitiontime: 30 }); await fx.sleep(3000); fx.set({ on: false }); } },
   color: { label: '🎨 Color fijo elegido', kind: 'state', async run(fx) { fx.set({ on: true, bri: fx.bri ?? 220, xy: fx.color || C.red, transitiontime: 3 }); } },
   normal: { label: '🏠 Luz normal (blanco cálido)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 220, xy: C.warm, transitiontime: 8 }); } },
+  spark: { label: '⚡ Chispazo eléctrico (cortocircuito)', kind: 'once', async run(fx) {
+    for (let i = 0; i < 6 && !fx.cancelled(); i++) { fx.set({ on: true, bri: 254, xy: [0.17, 0.2], transitiontime: 0 }); await fx.sleep(rnd(30, 70)); fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(30, 160)); }
+  } },
+  dying: { label: '🪫 Bombilla muriéndose (parpadea y se apaga)', kind: 'once', async run(fx) {
+    let b = 220;
+    while (b > 10 && !fx.cancelled()) { fx.set({ on: true, bri: Math.round(b), xy: C.warm, transitiontime: 0 }); await fx.sleep(rnd(150, 600) / fx.speed); if (Math.random() < 0.5) { fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(60, 250)); } b *= 0.8; }
+    fx.set({ on: false, transitiontime: 3 }); await fx.sleep(400);
+  }, restoreAfter: false },
+  poltergeist: { label: '👻 Poltergeist (cada luz se enciende y apaga por su cuenta)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) {
+      const l = pick(fx.lights); const on = Math.random() < 0.5;
+      fx.set(on ? { on: true, bri: Math.round(rnd(80, 254)), xy: pick([C.cold, C.warm, C.purple, C.green]), transitiontime: 0 } : { on: false, transitiontime: 0 }, [l]);
+      await fx.sleep(rnd(150, 1200) / fx.speed);
+    }
+  } },
+  chase: { label: '🏃 Persecución (la luz salta de una lámpara a otra)', kind: 'loop', async run(fx) {
+    let i = 0;
+    fx.set({ on: false, transitiontime: 0 }); await fx.sleep(300);
+    while (!fx.cancelled()) {
+      const cur = fx.lights[i % fx.lights.length], prev = fx.lights[(i + fx.lights.length - 1) % fx.lights.length];
+      if (fx.lights.length > 1) fx.set({ on: false, transitiontime: 0 }, [prev]);
+      fx.set({ on: true, bri: 254, xy: fx.color || C.red, transitiontime: 0 }, [cur]);
+      i++; await fx.sleep(500 / fx.speed);
+    }
+  } },
+  tv: { label: '📺 Televisión sin señal (parpadeo azulado)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(40, 230)), xy: pick([C.cold, [0.2, 0.22], [0.25, 0.27]]), transitiontime: 0 }); await fx.sleep(rnd(80, 260) / fx.speed); }
+  } },
+  hellfire: { label: '🔥 Fuego del infierno (rojo y naranja)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(90, 254)), xy: pick([C.red, C.fire, C.orange, C.blood]), transitiontime: Math.round(rnd(0, 2)) }); await fx.sleep(rnd(90, 260) / fx.speed); }
+  } },
+  morgue: { label: '🧊 Morgue (frío verdoso tenue)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 60, xy: [0.26, 0.38], transitiontime: 20 }); } },
+  redLightning: { label: '🩸⚡ Relámpago rojo', kind: 'once', async run(fx) {
+    fx.set({ on: true, bri: 254, xy: C.red, transitiontime: 0 }); await fx.sleep(110);
+    fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(60, 150));
+    fx.set({ on: true, bri: 254, xy: C.red, transitiontime: 0 }); await fx.sleep(180);
+  } },
+  gunshots: { label: '🔫 Disparos (fogonazos)', kind: 'once', async run(fx) {
+    const n = Math.round(rnd(3, 6));
+    for (let i = 0; i < n && !fx.cancelled(); i++) { fx.set({ on: true, bri: 254, xy: C.orange, transitiontime: 0 }); await fx.sleep(50); fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(120, 450)); }
+  } },
+  explosion: { label: '💥 Explosión (destello y se apaga lento)', kind: 'once', async run(fx) {
+    fx.set({ on: true, bri: 254, xy: C.white, transitiontime: 0 }); await fx.sleep(120);
+    fx.set({ bri: 254, xy: C.orange, transitiontime: 2 }); await fx.sleep(300);
+    fx.set({ bri: 1, xy: C.red, transitiontime: 30 }); await fx.sleep(3100);
+  } },
+  photo: { label: '📸 Flash de cámara', kind: 'once', async run(fx) { fx.set({ on: true, bri: 254, xy: C.white, transitiontime: 0 }); await fx.sleep(90); fx.set({ on: false, transitiontime: 0 }); await fx.sleep(600); } },
+  breathRed: { label: '🫁 Respiración roja lenta (en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: 200, xy: C.blood, transitiontime: 30 }); await fx.sleep(3200 / fx.speed); fx.set({ bri: 5, transitiontime: 30 }); await fx.sleep(3200 / fx.speed); }
+  } },
+  tachy: { label: '💓 Taquicardia (latido cada vez más rápido)', kind: 'loop', async run(fx) {
+    let k = 1;
+    while (!fx.cancelled()) {
+      fx.set({ on: true, bri: 254, xy: C.red, transitiontime: 0 }); await fx.sleep(120 / k);
+      fx.set({ bri: 30, transitiontime: 0 }); await fx.sleep(130 / k);
+      fx.set({ bri: 200, transitiontime: 0 }); await fx.sleep(120 / k);
+      fx.set({ bri: 5, transitiontime: 2 }); await fx.sleep(600 / k);
+      k = Math.min(3, k * 1.08 * fx.speed ** 0.1);
+    }
+  } },
+  portal: { label: '🌀 Portal (verde y morado alternos)', kind: 'loop', async run(fx) {
+    let a = true;
+    while (!fx.cancelled()) { fx.lights.forEach((l, i) => fx.set({ on: true, bri: 220, xy: (i % 2 === 0) === a ? C.green : C.purple, transitiontime: 8 }, [l])); a = !a; await fx.sleep(1200 / fx.speed); }
+  } },
   restore: { label: '↩ Restaurar las luces como estaban', kind: 'restore', async run() {} },
 };
+// ---------- Efectos propios (los pasos los crea el usuario) ----------
+// paso: { on, color '#rrggbb', bri 0-100, fade s, wait s, waitMax s, target 'all'|'random'|'each' }
+function customEffect(c) {
+  const steps = Array.isArray(c.steps) ? c.steps : [];
+  const loops = c.loop ? Infinity : Math.max(1, Number(c.repeat) || 1);
+  return {
+    kind: c.loop ? 'loop' : 'once',
+    async run(fx) {
+      for (let n = 0; n < loops && !fx.cancelled(); n++) {
+        for (const st of steps) {
+          if (fx.cancelled()) return;
+          const times = Math.max(1, Number(st.times) || 1);
+          for (let t = 0; t < times && !fx.cancelled(); t++) {
+            if (st.on !== undefined || st.color || st.bri != null) {
+              const body = { transitiontime: Math.round((Number(st.fade) || 0) * 10) };
+              if (st.on === false) body.on = false;
+              else {
+                body.on = true;
+                if (st.bri != null) body.bri = Math.max(1, Math.round(Number(st.bri) * 2.54));
+                if (st.color) body.xy = rgbToXy(...hex(st.color));
+              }
+              const only = st.target === 'random' ? [pick(fx.lights)] : st.target === 'one' ? [fx.lights[(n + t) % fx.lights.length]] : null;
+              fx.set(body, only);
+            }
+            const w = Number(st.wait) || 0, wm = Number(st.waitMax) || 0;
+            const ms = (wm > w ? rnd(w, wm) : w) * 1000;
+            if (ms > 0) await fx.sleep(ms / fx.speed);
+          }
+        }
+        if (!steps.some(s => Number(s.wait) > 0 || Number(s.waitMax) > 0)) await fx.sleep(200);
+      }
+    },
+  };
+}
 const effectList = () => Object.entries(EFFECTS).map(([id, e]) => ({ id, label: e.label, kind: e.kind }));
 
 class HueBridge {
@@ -227,9 +325,11 @@ class HueBridge {
   }
 
   // Lanza un efecto. Devuelve el id de la ejecución (para pararlo).
-  async start({ effect, lights, color, bri, speed = 1, restoreAfter } = {}) {
+  async start({ effect, lights, color, bri, speed = 1, intensity = 100, restoreAfter, custom } = {}) {
     if (!this.paired) throw new Error('Philips Hue no está vinculado.');
-    const def = EFFECTS[effect]; if (!def) throw new Error('Efecto desconocido: ' + effect);
+    const def = custom ? customEffect(custom) : EFFECTS[effect]; if (!def) throw new Error('Efecto desconocido: ' + effect);
+    restoreAfter ??= def.restoreAfter;
+    const k = Math.max(0.01, Math.min(1, (Number(intensity) || 100) / 100));
     const ids = await this.resolveLights(lights);
     if (def.kind === 'restore') { this.stopAll(false); this.restore(); return null; }
     // Un efecto nuevo sustituye a otro que esté usando las mismas luces.
@@ -242,7 +342,12 @@ class HueBridge {
       lights: ids, speed: Math.max(0.2, Number(speed) || 1), bri, color: color ? rgbToXy(...hex(color)) : null,
       cancelled: () => run.cancelled,
       sleep: (ms) => new Promise(r => setTimeout(r, Math.max(0, ms))),
-      set: (st, only) => { if (!run.cancelled) for (const id of only || ids) this.queue(id, st); },
+      set: (st, only) => {
+        if (run.cancelled) return;
+        // Intensidad del botón: escala el brillo de todo el efecto.
+        if (st.bri != null && k < 1) st = { ...st, bri: Math.max(1, Math.round(st.bri * k)) };
+        for (const id of only || ids) this.queue(id, st);
+      },
     };
     def.run(fx).catch(e => this.onLog('Efecto Hue: ' + e.message)).finally(() => {
       const wasCancelled = run.cancelled;
@@ -259,6 +364,16 @@ class HueBridge {
   stopAll(restore = true) {
     for (const id of [...this.runs.keys()]) this.stop(id, false);
     if (restore) this.restore();
+  }
+  // Control en directo desde el panel de luces.
+  setLight(id, st) {
+    const body = { ...st };
+    if (body.color) { body.xy = rgbToXy(...hex(body.color)); delete body.color; }
+    if (body.briPct != null) { body.bri = Math.max(1, Math.round(body.briPct * 2.54)); delete body.briPct; }
+    for (const [rid, r] of this.runs) if (r.lights.includes(String(id))) this.stop(rid, false);
+    this.saved.delete(String(id));
+    this.queue(String(id), body);
+    if (this.lightsCache) { const l = this.lightsCache.find(x => x.id === String(id)); if (l?.state) Object.assign(l.state, body); }
   }
   status() { return { paired: this.paired, ip: this.cfg.ip, running: [...this.runs.values()].map(r => ({ id: r.id, effect: r.effect })) }; }
 }

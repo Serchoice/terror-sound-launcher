@@ -7,6 +7,7 @@ export class Lights {
     this.effects = []; this.kinds = {}; this.paired = false; this.list = []; this.groups = [];
     this.owners = new Map(); // dueño (botón / secuencia / show) -> Set(runId)
     this.onChange = onChange; this.onLog = onLog;
+    this.customOf = () => null; // efectos propios del proyecto (los pone la interfaz)
   }
   async init() {
     this.effects = await hue().effects();
@@ -22,7 +23,7 @@ export class Lights {
     } else { this.list = []; this.groups = []; }
     this.onChange();
   }
-  label(effect) { return this.effects.find(e => e.id === effect)?.label || effect; }
+  label(effect) { if (String(effect).startsWith('custom:')) return '🎛 ' + (this.customOf(effect.slice(7))?.name || 'Efecto propio'); return this.effects.find(e => e.id === effect)?.label || effect; }
   lightNames(ids) {
     if (!ids?.length || ids.includes('all')) return 'todas las luces';
     return ids.map(id => this.list.find(l => l.id === id)?.name || ('luz ' + id)).join(', ');
@@ -33,10 +34,13 @@ export class Lights {
   async start(owner, cfg) {
     if (!cfg?.effect) return null;
     if (!this.paired) { this.onLog('Philips Hue no está vinculado (botón 💡 Hue).'); return null; }
-    const r = await hue().start({ effect: cfg.effect, lights: cfg.lights?.length ? cfg.lights : ['all'], color: cfg.color || null, speed: Number(cfg.speed) || 1 });
+    const custom = String(cfg.effect).startsWith('custom:') ? this.customOf(cfg.effect.slice(7)) : null;
+    if (String(cfg.effect).startsWith('custom:') && !custom) { this.onLog('Efecto propio no encontrado.'); return null; }
+    const r = await hue().start({ effect: cfg.effect, lights: cfg.lights?.length ? cfg.lights : ['all'], color: cfg.color || null, speed: Number(cfg.speed) || 1,
+      intensity: Number(cfg.intensity) || 100, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
     if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }
     if (r == null) return null;
-    const kind = this.kinds[cfg.effect];
+    const kind = custom ? (custom.loop ? 'loop' : 'once') : this.kinds[cfg.effect];
     if (kind === 'loop' || kind === 'once') {
       if (!this.owners.has(owner)) this.owners.set(owner, new Set());
       this.owners.get(owner).add(r);
@@ -51,5 +55,6 @@ export class Lights {
     for (const id of set) hue().stop(id, restore);
     this.owners.delete(owner); this.onChange();
   }
+  set(id, st) { return hue().set(id, st); }
   stopAll(restore = true) { hue().stopAll(restore); this.owners.clear(); this.onChange(); }
 }
