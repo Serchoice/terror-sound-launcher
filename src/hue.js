@@ -238,6 +238,12 @@ const EFFECTS = {
 };
 // ---------- Efectos propios (los pasos los crea el usuario) ----------
 // paso: { on, color '#rrggbb', bri 0-100, fade s, wait s, waitMax s, target 'all'|'random'|'each' }
+function stateOf(l) {
+  if (!l?.state) return null;
+  const s = l.state; const st = { on: s.on, bri: s.bri };
+  if (s.colormode === 'xy' && s.xy) st.xy = s.xy; else if (s.colormode === 'ct' && s.ct) st.ct = s.ct; else if (s.colormode === 'hs') { st.hue = s.hue; st.sat = s.sat; }
+  return st;
+}
 function customEffect(c) {
   const steps = Array.isArray(c.steps) ? c.steps : [];
   const loops = c.loop ? Infinity : Math.max(1, Number(c.repeat) || 1);
@@ -283,6 +289,7 @@ class HueBridge {
     this.timer = null;
     this.lightsCache = null;
     this.onLog = () => {};
+    this.onEnded = () => {}; // avisa a la interfaz cuando un efecto termina o se sustituye
   }
   configure(cfg) { Object.assign(this.cfg, cfg); this.lightsCache = null; }
   get paired() { return !!(this.cfg.ip && this.cfg.username); }
@@ -363,9 +370,7 @@ class HueBridge {
     for (const id of ids) {
       if (this.saved.has(id)) continue; // ya guardado por un efecto anterior
       const l = all.find(x => x.id === id); if (!l?.state) continue;
-      const s = l.state; const st = { on: s.on, bri: s.bri };
-      if (s.colormode === 'xy' && s.xy) st.xy = s.xy; else if (s.colormode === 'ct' && s.ct) st.ct = s.ct; else if (s.colormode === 'hs') { st.hue = s.hue; st.sat = s.sat; }
-      this.saved.set(id, st);
+      this.saved.set(id, stateOf(l));
     }
   }
   restore(ids, transitiontime = 4) {
@@ -383,12 +388,28 @@ class HueBridge {
     restoreAfter ??= def.restoreAfter;
     const k = Math.max(0.01, Math.min(1, (Number(intensity) || 100) / 100));
     const ids = await this.resolveLights(lights);
-    if (def.kind === 'restore') { this.stopAll(false); this.restore(); return null; }
+    if (def.kind === 'restore') { this.stopAll(true); return null; }
     // Un efecto nuevo sustituye a otro que esté usando las mismas luces.
-    for (const [rid, r] of this.runs) if (r.lights.some(l => ids.includes(l))) this.stop(rid, false);
-    if (def.kind !== 'state') await this.snapshot(ids);
+    // Los efectos fijos (un color, una intensidad, un ambiente) se quedan «puestos» hasta que su botón
+    // se apaga, y entonces las luces vuelven a como estaban antes (prev). Un relámpago encima de un
+    // color fijo no lo quita: al acabar vuelve a ese color.
+    const prev = new Map();
+    for (const [rid, r] of this.runs) {
+      if (!r.lights.some(l => ids.includes(l))) continue;
+      if (def.kind === 'state' && r.kind === 'state') { for (const [l, st] of r.prev || []) if (ids.includes(l)) prev.set(l, st); this.stop(rid, false); }
+      else if (r.kind !== 'state') this.stop(rid, false);
+    }
+    if (def.kind === 'state') {
+      // Estado previo: el que guardó otro efecto (antes de un bucle) o el actual de la luz.
+      const all = await this.lights(true).catch(() => []);
+      for (const id of ids) {
+        if (prev.has(id)) continue;
+        if (this.saved.has(id)) { prev.set(id, this.saved.get(id)); this.saved.delete(id); continue; }
+        const st = stateOf(all.find(x => x.id === id)); if (st) prev.set(id, st);
+      }
+    } else await this.snapshot(ids);
     const runId = this.nextRun++;
-    const run = { id: runId, effect, lights: ids, cancelled: false, kind: def.kind };
+    const run = { id: runId, effect, lights: ids, cancelled: false, kind: def.kind, prev };
     this.runs.set(runId, run);
     const fx = {
       lights: ids, speed: Math.max(0.2, Number(speed) || 1), bri, color: color ? rgbToXy(...hex(color)) : null,
@@ -403,19 +424,31 @@ class HueBridge {
     };
     def.run(fx).catch(e => this.onLog('Efecto Hue: ' + e.message)).finally(() => {
       const wasCancelled = run.cancelled;
-      if (this.runs.get(runId) === run) this.runs.delete(runId);
+      if (def.kind === 'state' && !wasCancelled) return; // sigue «puesto» hasta que se apague
+      if (this.runs.get(runId) === run) { this.runs.delete(runId); this.onEnded(runId); }
       if (def.kind === 'once' && !wasCancelled && (restoreAfter ?? true)) this.restore(ids, 2);
     });
     return runId;
   }
   stop(runId, restore = true) {
     const r = this.runs.get(runId); if (!r) return;
-    r.cancelled = true; this.runs.delete(runId);
-    if (restore && r.kind !== 'state') this.restore(r.lights);
+    r.cancelled = true; this.runs.delete(runId); this.onEnded(runId);
+    if (!restore) return;
+    if (r.kind !== 'state') return this.restore(r.lights);
+    // Color fijo apagado: cada luz vuelve a como estaba antes de encenderlo.
+    for (const [id, st] of r.prev || []) {
+      if (this.saved.has(id)) { this.saved.set(id, st); continue; } // hay un efecto encima: volverá a esto al acabar
+      this.queue(id, st.on ? { ...st, transitiontime: 4 } : { on: false, transitiontime: 4 });
+    }
   }
   stopAll(restore = true) {
+    const states = [...this.runs.values()].filter(r => r.kind === 'state');
     for (const id of [...this.runs.keys()]) this.stop(id, false);
-    if (restore) this.restore();
+    if (restore) {
+      this.restore();
+      // Los colores fijos, del último al primero, para volver al estado de antes de todo.
+      for (const r of states.reverse()) for (const [id, st] of r.prev || []) this.queue(id, st.on ? { ...st, transitiontime: 4 } : { on: false, transitiontime: 4 });
+    }
   }
   // Control en directo desde el panel de luces.
   setLight(id, st) {

@@ -41,6 +41,7 @@ export class Sequencer {
     this.stepIdx = new Map(); // secuencias «paso a paso»: siguiente paso de cada una
     this.runs = new Map(); // seqId -> run
     this.groupState = new Map(); // groupId -> { last, bag }
+    this.children = new Map(); // secuencia -> secuencias que lanzó
   }
   isRunning(id) { return this.runs.has(id); }
 
@@ -71,7 +72,12 @@ export class Sequencer {
   async playGroup(group, opts = {}) {
     const kids = this.pickGroup(group);
     const players = [];
-    for (const k of kids) {
+    // Luces del grupo: se encienden con cada lanzamiento y se apagan con el grupo.
+    for (const lid of group.lightIds || []) { const l = this.findItem(lid); if (l?.type === 'light') this.playItem(l, { ...opts, parent: opts.parent || group.id }); }
+    for (let k of kids) {
+      // Volumen propio de este sonido dentro del grupo (vacío = el del botón).
+      const v = group.childVol?.[k.id];
+      if (v != null && v !== '' && k.type === 'sound') k = { ...k, volume: Number(v) };
       const delay = rand(group.delayMin, group.delayMax);
       const go = () => this.playItem(k, { ...opts, parent: opts.parent || group.id, groupVolume: group.volume });
       if (delay > 0 && group.mode === 'all') setTimeout(go, delay * 1000); else players.push(await go());
@@ -90,17 +96,25 @@ export class Sequencer {
     this.exec(run);
   }
 
+  // Para la secuencia y TODO lo que lanzó: sus sonidos (aunque la secuencia ya hubiera
+  // terminado sus pasos), las secuencias que lanzó y sus luces, que vuelven a como estaban.
   stop(seqId, fadeSounds = false, fade = 2) {
-    const run = this.runs.get(seqId); if (!run) return;
-    run.cancelled = true;
-    for (const t of run.timers) { clearTimeout(t); clearInterval(t); }
-    if (run.resolveGo) run.resolveGo(false);
-    this.runs.delete(seqId);
+    const run = this.runs.get(seqId);
+    if (run) {
+      run.cancelled = true;
+      for (const t of run.timers) { clearTimeout(t); clearInterval(t); }
+      if (run.resolveGo) run.resolveGo(false);
+      this.runs.delete(seqId);
+      if (run.master) this.engine.stopPlayer(run.master.id, fadeSounds ? fade : 0.05);
+    }
     if (fadeSounds) this.engine.stopItem(seqId, fade);
-    if (run.master) this.engine.stopPlayer(run.master.id, fadeSounds ? fade : 0.05);
+    const kids = this.children.get(seqId); this.children.delete(seqId);
+    for (const k of kids || []) if (k !== seqId) this.stop(k, fadeSounds, fade);
     this.lightStop(seqId, true);
     this.onChange();
   }
+  // Secuencias o shows lanzados desde otra secuencia: se apagan con ella.
+  adopt(parent, childId) { if (!parent || parent === childId) return; if (!this.children.has(parent)) this.children.set(parent, new Set()); this.children.get(parent).add(childId); }
   stopAllRuns(fade = 0) {
     for (const [id, run] of [...this.runs]) if (!run.seq.locked) this.stop(id, false, fade);
   }

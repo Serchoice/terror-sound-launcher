@@ -361,7 +361,7 @@ export class AudioEngine {
     const id = this.nextId++;
     const player = {
       id, item, out, src, gain, target, startCtx: now, offset: start, end, duration: end - start,
-      rate: src.playbackRate.value, stopping: false, parent: opts.parent || null, preview: !!opts.outputId,
+      rate: src.playbackRate.value, stopping: false, parent: opts.parent || null, preview: !!opts.outputId, monitor: !!opts.monitor,
       position() {
         if (src.element) return Math.max(0, src.element.currentTime - start);
         const el = (ctx.currentTime - this.startCtx) * this.rate;
@@ -369,7 +369,8 @@ export class AudioEngine {
         return Math.min(el, this.duration);
       },
     };
-    src.onended = () => {
+    player.buf = buf; player.volPct = Number(item.volume ?? 100);
+    src.onended = player.onEnd = () => {
       if (motion) clearInterval(motion);
       try { opts.onEnd?.(); } catch {}
       try { tail.disconnect(); gain.disconnect(); } catch {}
@@ -422,9 +423,52 @@ export class AudioEngine {
     }
     this.onChange();
   }
+  // Llevar un sonido que suena a otro punto (cursor sobre la forma de onda de «Sonando»).
+  seek(id, pos) {
+    const p = this.players.get(id); if (!p || p.stopping) return;
+    pos = Math.max(0, Math.min(Number(pos) || 0, Math.max(0, p.duration - 0.05)));
+    const ctx = p.out.ctx; const now = ctx.currentTime;
+    if (p.src.element) { p.src.element.currentTime = p.offset + pos; return; }
+    const old = p.src; old.onended = null; try { old.stop(); old.disconnect(); } catch {}
+    const src = ctx.createBufferSource(); src.buffer = p.buf; src.playbackRate.value = p.rate;
+    if (p.item.loop) { src.loop = true; src.loopStart = p.offset; src.loopEnd = p.end; }
+    src.connect(p.gain); src.onended = p.onEnd; p.src = src;
+    // Quita el fundido automático programado para el final antiguo.
+    p.gain.gain.cancelScheduledValues(now); p.gain.gain.setValueAtTime(this.soloId && this.soloId !== id ? 0 : p.target, now);
+    if (p.item.loop) src.start(now, p.offset + pos); else src.start(now, p.offset + pos, p.end - p.offset - pos);
+    p.startCtx = now - pos / p.rate;
+    this.onChange();
+  }
+  // Velocidad (y tono) en directo.
+  setPlayerRate(id, rate) {
+    const p = this.players.get(id); if (!p || p.stopping) return;
+    rate = Math.max(0.25, Math.min(4, Number(rate) || 1));
+    const pos = p.position();
+    if (p.src.element) p.src.element.playbackRate = rate; else p.src.playbackRate.setTargetAtTime(rate, p.out.ctx.currentTime, 0.02);
+    p.rate = rate; p.startCtx = p.out.ctx.currentTime - pos / rate;
+  }
+  // Forma de onda (picos 0–1) de un archivo, para la lista «Sonando».
+  async peaks(file, n = 300) {
+    this.peakCache ||= new Map();
+    const k = file + '|' + n; if (this.peakCache.has(k)) return this.peakCache.get(k);
+    let out = null;
+    const buf = [...this.decoded.entries()].find(([key]) => key.endsWith('|' + file))?.[1];
+    if (buf) {
+      out = new Array(n).fill(0); const len = buf.length; const per = Math.max(1, Math.floor(len / n));
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const d = buf.getChannelData(c);
+        for (let i = 0; i < n; i++) { let mx = out[i]; const a = i * per, b = Math.min(len, a + per); for (let j = a; j < b; j += 16) { const v = Math.abs(d[j]); if (v > mx) mx = v; } out[i] = mx; }
+      }
+    } else if (window.tsl?.mediaPeaks) {
+      const r = await window.tsl.mediaPeaks(this.prepared.get(file)?.path || file, n).catch(() => null);
+      if (r?.peaks?.length) { out = r.peaks.slice(0, n); }
+    }
+    if (out) { const mx = Math.max(0.01, ...out); out = out.map(v => v / mx); this.peakCache.set(k, out); }
+    return out;
+  }
   setPlayerVolume(id, percent) {
     const p = this.players.get(id); if (!p || p.stopping) return;
-    p.target = percentToGain(percent);
+    p.volPct = Number(percent); p.target = percentToGain(percent);
     if (!this.soloId || this.soloId === id) p.gain.gain.setTargetAtTime(p.target, p.out.ctx.currentTime, 0.03);
   }
 }

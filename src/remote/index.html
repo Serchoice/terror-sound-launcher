@@ -18,8 +18,10 @@
 <header>
   <div class="logo">TERROR<span>SOUND</span></div>
   <div class="sig">by <b>Sergio Moral</b></div>
+  <button id="edit" class="hbtn" title="Editar botones">✎ Editar</button>
   <div id="conn" class="dot" title="Conexión"></div>
 </header>
+<div id="editBar" class="editbar hidden">✎ Modo edición: toca un botón para cambiarlo. <button id="editDone">Hecho</button></div>
 <div id="login" class="login hidden">
   <p>Introduce la clave que aparece en el ordenador (o escanea el código QR).</p>
   <input id="key" type="password" autocomplete="current-password" placeholder="Clave">
@@ -35,13 +37,36 @@
   <button id="go" class="go">GO<br><small id="goInfo">—</small></button>
   <button id="more" class="ghost">☰</button>
 </footer>
+<div id="backdrop" class="backdrop hidden"></div>
 <div id="sheet" class="sheet hidden">
+  <div class="sheet-h"><b>Opciones</b><button class="x" data-close>✕</button></div>
   <label>Volumen general <span id="mv">100%</span></label>
   <input type="range" id="master" min="0" max="100" value="100">
   <button id="lightsNormal" class="row-btn">💡 Luces normales (parar efectos Hue)</button>
   <label class="row"><input type="checkbox" id="lock"> Bloquear pantalla del mando (evita toques sin querer)</label>
-  <p class="hint">Toque = acción principal · Mantener pulsado = acción secundaria.<br>Para tenerlo como app: Compartir → «Añadir a pantalla de inicio» (iPhone) o menú ⋮ → «Instalar app» (Android).</p>
+  <p class="hint">Toque = acción principal · Mantener pulsado = acción secundaria · Toca un sonido de la lista «Sonando» para controlarlo en directo.<br>Para tenerlo como app: Compartir → «Añadir a pantalla de inicio» (iPhone) o menú ⋮ → «Instalar app» (Android).</p>
   <p class="hint">© Sergio Moral · Terror Sound Launcher</p>
+</div>
+<div id="live" class="sheet hidden">
+  <div class="sheet-h"><b id="liveName">—</b><span id="liveTime" class="time"></span><button class="x" data-close>✕</button></div>
+  <div id="liveWave" class="wave"><canvas></canvas><i class="head"></i></div>
+  <label>Volumen <span id="lvv">100%</span></label><input type="range" id="liveVol" min="0" max="150" value="100">
+  <label>Velocidad y tono <span id="lrv">100%</span> <button id="liveRate1" class="mini">Normal</button></label><input type="range" id="liveRate" min="50" max="200" value="100">
+  <div class="row"><button id="liveSolo" class="mini grow">S · Solo</button><button id="liveFade" class="mini grow warn">Fundir</button><button id="liveStop" class="mini grow danger">■ Parar</button></div>
+</div>
+<div id="editSheet" class="sheet hidden">
+  <div class="sheet-h"><b>Editar botón</b><button class="x" data-close>✕</button></div>
+  <label>Nombre</label><input type="text" id="eName">
+  <label>Color</label><div id="eColors" class="colors"></div>
+  <div id="eSound">
+    <label>Volumen <span id="evv">100%</span></label><input type="range" id="eVol" min="0" max="150" value="100">
+    <label class="row"><input type="checkbox" id="eLoop"> Repetir en bucle</label>
+    <div class="row"><label class="grow">Fade in (s)<input type="number" id="eFin" min="0" step="0.1"></label><label class="grow">Fade out (s)<input type="number" id="eFout" min="0" step="0.1"></label></div>
+  </div>
+  <label>Toque</label><select id="eLeft"></select>
+  <label>Mantener pulsado</label><select id="eRight"></select>
+  <div class="row"><button id="eTest" class="mini grow">▶ Probar</button><button id="eSave" class="mini grow danger">Guardar</button></div>
+  <p class="hint">Los cambios se guardan en el proyecto del PC (recuerda pulsar Guardar allí). Archivos, luces y secuencias se editan en el PC.</p>
 </div>
 <script src="remote.js"></script>
 </body>
