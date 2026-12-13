@@ -37,6 +37,7 @@ const ALL_TYPES = ['sound', 'group', 'sequence', 'show', 'light', ...Object.keys
 const ICONS = ['💀', '👻', '🎃', '🩸', '🔪', '⚰️', '🕯️', '🦇', '🕷️', '🧟', '🧛', '🐺', '👁️', '⛓️', '🚪', '🌩️', '⚡', '🔥', '🌑', '🐀', '🪓', '🧠', '😱', '👹', '🤡', '🧸', '📻', '🔔', '🚨', '🎵', '🔊', '💡', '🎬', '⏱️', '❤️', '🌀'];
 
 const engine = new AudioEngine();
+engine.onFade = (p) => { if (!p.fadeStop) return; const box = document.querySelector(`.player[data-pid="${p.id}"] .wave`); if (box) drawWave(box, p); };
 let extras = null; // funciones de la pestaña «Más» (extras.js), se crea más abajo
 let state = {
   filePath: localStorage.getItem('tsl.lastProject') || null,
@@ -45,6 +46,8 @@ let state = {
   editing: false,
   launchMode: 'normal',
   missing: new Set(),
+  sel: new Set(),    // botones seleccionados en modo edición (cambios en todos a la vez)
+  selectMode: false,
   library: [],    // efectos de luz guardados para todos los proyectos
   monitor: false, // todo suena solo por los auriculares
   remoteClients: 0,
@@ -85,15 +88,19 @@ const status = (t) => { $('#status').textContent = t; };
 
 // ---------------- Persistencia ----------------
 let draftTimer;
+// Cambios sin guardar: se compara el proyecto con cómo estaba al abrirlo o guardarlo.
+const projJson = (p) => JSON.stringify(p, (k, v) => (k === 'libCopies' ? undefined : v));
+function markSaved() { state.savedJson = projJson(state.project); state.unsaved = false; renderTitle(); }
+function checkUnsaved() { state.unsaved = state.savedJson != null ? projJson(state.project) !== state.savedJson : !!(state.filePath || allItems().length); return state.unsaved; }
 function dirty() {
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => localStorage.setItem('tsl.draft', JSON.stringify({ filePath: state.filePath, project: state.project })), 400);
+  draftTimer = setTimeout(() => { localStorage.setItem('tsl.draft', JSON.stringify({ filePath: state.filePath, project: state.project })); checkUnsaved(); renderTitle(); }, 400);
   renderTitle();
   publishState();
   if (state.editing) extras?.snapshot();
 }
 function renderTitle() {
-  $('#projectName').textContent = (state.project.name || 'Sin título') + (state.filePath ? ` — ${state.filePath}` : '');
+  $('#projectName').textContent = (state.unsaved ? '● ' : '') + (state.project.name || 'Sin título') + (state.filePath ? ` — ${state.filePath}` : '') + (state.unsaved ? '  (sin guardar)' : '');
 }
 async function save(saveAs = false) {
   snapshotLibraryEffects();
@@ -101,7 +108,7 @@ async function save(saveAs = false) {
   if (!p) return;
   state.filePath = p; localStorage.setItem('tsl.lastProject', p); extras.addRecent(p);
   if (!state.project.name || state.project.name === 'Sin título') state.project.name = basename(p);
-  dirty(); status('Proyecto guardado: ' + p);
+  markSaved(); dirty(); status('Proyecto guardado: ' + p);
   // Guardar = copiar a la carpeta del proyecto todo lo que use (sonidos, imágenes de botones, fondo)
   // y enlazar el proyecto a esas copias. Se puede desactivar en ⚙ Configuración.
   if (state.project.settings.copyOnSave === false || state.project.settings.localCopy === 'off') return;
@@ -112,12 +119,13 @@ async function save(saveAs = false) {
   let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
   if (changed) {
     await window.tsl.saveProject({ filePath: p, data: state.project, saveAs: false });
-    await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
+    markSaved(); await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
   }
   status(`✔ Proyecto guardado: ${p}${r.copied ? ` · ${r.copied} archivo(s) copiados a ${r.dir}` : ' · todos los archivos ya estaban en su carpeta'}${r.missing?.length ? ` · ⚠ ${r.missing.length} no encontrados` : ''}`);
 }
 // Antes de abrir otro proyecto: guardar el actual, cancelar o abrir sin guardar.
 async function askSaveChanges(msg = '¿Guardar el proyecto actual antes de abrir el otro?', yes = 'Guardar y abrir', no = 'Abrir sin guardar') {
+  if (!checkUnsaved()) return true;
   const r = await window.tsl.confirm({ message: msg, detail: `Proyecto abierto: ${state.project?.name || 'Sin título'}`, buttons: [yes, 'Cancelar', no] });
   if (r === 1) return false;
   if (r === 0) await save();
@@ -139,12 +147,24 @@ async function load(path) {
     return false;
   }
   state.filePath = r.filePath; state.project = normalize(r.data); state.activeCat = 0;
+  const saved = projJson(state.project);
+  // ¿Hay cambios de este mismo proyecto que no se llegaron a guardar (borrador)? Se ofrecen al abrirlo.
+  let recovered = false;
+  const draft = (() => { try { return JSON.parse(localStorage.getItem('tsl.draft') || 'null'); } catch { return null; } })();
+  if (draft?.project && samePath(draft.filePath, r.filePath)) {
+    let dp = null; try { dp = normalize(structuredClone(draft.project)); } catch {}
+    if (dp && projJson(dp) !== saved && await window.tsl.confirm({ message: 'Este proyecto tiene cambios que no se guardaron', detail: `${r.filePath}\n\nLa última vez se hicieron cambios (${countItems(dp)} botones) que no llegaron a guardarse en el archivo (${countItems(state.project)} botones). ¿Quieres recuperarlos?`, buttons: ['Recuperar los cambios', 'Abrir lo guardado'] }) === 0) { state.project = dp; recovered = true; }
+  }
   localStorage.removeItem('tsl.draft');
   localStorage.setItem('tsl.lastProject', r.filePath); extras.addRecent(r.filePath);
+  state.savedJson = saved;
   await afterProjectChange();
-  status('Proyecto abierto: ' + r.filePath);
+  checkUnsaved(); renderTitle();
+  status(recovered ? '✔ Cambios recuperados. Pulsa Guardar (Ctrl+S) para conservarlos en el archivo.' : 'Proyecto abierto: ' + r.filePath);
   return true;
 }
+const samePath = (a, b) => !!a && !!b && String(a).replace(/\\/g, '/').toLowerCase() === String(b).replace(/\\/g, '/').toLowerCase();
+const countItems = (p) => (p.categories || []).reduce((n, c) => n + (c.items?.length || 0), 0);
 function normalize(p) {
   const base = newProject();
   p.settings = { ...base.settings, ...(p.settings || {}) };
@@ -164,6 +184,18 @@ function normalize(p) {
   }
   return p;
 }
+async function rescueOtherDraft(asked) {
+  let d = null; try { d = JSON.parse(localStorage.getItem('tsl.draft') || 'null'); } catch {}
+  if (!d?.project || samePath(d.filePath, asked)) return;
+  let dp; try { dp = normalize(structuredClone(d.project)); } catch { return; }
+  const disk = d.filePath ? await window.tsl.openProject(d.filePath).catch(() => null) : null;
+  if (disk && !disk.error && projJson(normalize(disk.data)) === projJson(dp)) return;
+  if (!countItems(dp) && !disk) return;
+  const r = await window.tsl.confirm({ message: `El proyecto «${dp.name || 'Sin título'}» tiene cambios sin guardar`, detail: `${d.filePath || '(nunca se guardó)'}\n\n¿Guardarlos antes de abrir el otro proyecto?`, buttons: ['Guardar cambios', 'Descartarlos'] });
+  if (r !== 0) return;
+  const p = await window.tsl.saveProject({ filePath: d.filePath, data: dp, saveAs: !d.filePath });
+  if (p) status('✔ Cambios guardados en ' + p);
+}
 async function afterProjectChange() {
   sequencer.stopAllRuns(0);
   engine.stopAll(0);
@@ -178,6 +210,8 @@ async function afterProjectChange() {
   engine.preload(cat().items).then(renderGrid);
   autoAudioProfile();
   extras.applySettings(); extras.resetHistory(); extras.renderPanel(); extras.renderFavs();
+  // Si quedaba abierta la lista de «no encontrados» del proyecto anterior, se cierra (o se rehace).
+  const rl = $('#dlgCategory'); if (rl.open && rl.dataset.relink) { rl.close(); delete rl.dataset.relink; }
   if (state.missing.size) relinkDialog(); else ensureLocalCopy();
 }
 async function checkMissing() {
@@ -306,7 +340,8 @@ function renderGrid() {
     };
     d.oncontextmenu = (e) => { e.preventDefault(); if (state.editing) padMenu(e, it); };
     d.onmouseenter = () => { hoverItemId = it.id; }; d.onmouseleave = () => { if (hoverItemId === it.id) hoverItemId = null; };
-    d.onclick = () => { if (state.editing) editAny(it); };
+    d.onclick = (e) => { if (!state.editing) return; if (state.selectMode || e.ctrlKey || e.shiftKey || e.metaKey) toggleSel(it.id, e.shiftKey); else editAny(it); };
+    if (state.editing && state.sel.has(it.id)) d.classList.add('selected');
     d.draggable = state.editing;
     d.ondragstart = (e) => { dragItemId = it.id; dragFromCat = c; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', it.id); d.classList.add('dragging-me'); };
     d.ondragend = () => { dragItemId = null; dragFromCat = null; d.classList.remove('dragging-me'); clearTimeout(tabHoverT); };
@@ -430,6 +465,86 @@ function setLayout(mode) {
   c.layout = mode; dirty(); render();
   status(mode === 'free' ? 'Colocación libre: arrastra cada botón a la casilla que quieras (los huecos se quedan vacíos).' : 'Colocación automática: los botones se colocan seguidos, en orden.');
 }
+// ---- Selección de varios botones (modo edición) ----
+const selItems = () => [...state.sel].map(findItem).filter(Boolean);
+function toggleSel(id, range = false) {
+  if (range && state.selLast) {
+    const list = orderedItems(cat()); const a = list.findIndex(x => x.id === state.selLast), z = list.findIndex(x => x.id === id);
+    if (a >= 0 && z >= 0) { for (let i = Math.min(a, z); i <= Math.max(a, z); i++) state.sel.add(list[i].id); state.selLast = id; renderGrid(); return; }
+  }
+  if (state.sel.has(id)) state.sel.delete(id); else state.sel.add(id);
+  state.selLast = id; renderGrid();
+}
+function selectAll() { for (const it of cat().items) state.sel.add(it.id); renderGrid(); }
+function clearSel() { state.sel.clear(); state.selLast = null; renderGrid(); }
+async function deleteSelected() {
+  const list = selItems(); if (!list.length) return;
+  const ids = new Set(list.map(x => x.id));
+  const used = allItems().filter(x => !ids.has(x.id) && ((x.children || []).some(c => ids.has(c)) || (x.steps || []).some(st => ids.has(st.target)) || (x.events || []).some(ev => ids.has(ev.target))));
+  const detail = (list.length <= 12 ? list.map(x => '• ' + x.name).join('\n') : `${list.slice(0, 12).map(x => '• ' + x.name).join('\n')}\n… y ${list.length - 12} más`) + (used.length ? `\n\nOjo: los usan ${used.map(x => x.name).join(', ')}.` : '\n\nLos archivos de sonido no se borran del disco.');
+  if (await window.tsl.confirm({ message: `¿Eliminar ${list.length} botón(es)?`, detail, buttons: ['Eliminar', 'Cancelar'] }) !== 0) return;
+  for (const c of state.project.categories) c.items = c.items.filter(x => !ids.has(x.id));
+  state.sel.clear(); dirty(); render(); status(`🗑 ${list.length} botón(es) eliminado(s) (Ctrl+Z para deshacer)`);
+}
+// Cambios comunes a todos los seleccionados: solo se toca lo que elijas («sin cambios» = se deja como está).
+function bulkEditDialog() {
+  const list = selItems(); if (!list.length) return;
+  const sounds = list.filter(x => (x.type || 'sound') === 'sound');
+  const dlg = document.createElement('dialog'); dlg.className = 'modal';
+  const keep = '<option value="">— sin cambios —</option>';
+  const yn = (n) => `<select name="${n}">${keep}<option value="1">Sí</option><option value="0">No</option></select>`;
+  const outOpts = state.project.outputs.map(o => `<option value="${o.id}">${esc(o.name)}${o.role === 'preview' ? ' (preescucha)' : ''}</option>`).join('');
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>✎ Cambiar <em>${list.length} botones</em></header><div class="body">
+    <div class="hint">Solo se cambia lo que toques. Lo que dejes en «sin cambios» se queda como estaba en cada botón.${sounds.length < list.length ? ` Los ajustes de sonido solo se aplican a los ${sounds.length} sonidos.` : ''}</div>
+    <div class="form">
+      <label>Color</label><div class="inline"><label class="inline"><input type="checkbox" name="useColor"> cambiar a</label>${swatches('')}</div>
+      <label>Icono</label><select name="icon">${keep}<option value="__none">Sin icono</option>${ICONS.map(e => `<option value="${e}">${e}</option>`).join('')}</select>
+      <label>Imagen propia</label><select name="iconMode">${keep}<option value="bg">De fondo, con el texto encima</option><option value="top">Pequeña, encima del texto</option><option value="bottom">Pequeña, debajo del texto</option></select>
+      <label>Clic izquierdo</label><select name="left">${keep}${actOpts('')}</select>
+      <label>Clic derecho</label><select name="right">${keep}${actOpts('')}</select>
+      <label>Protegido</label>${yn('locked')}
+      <label>Favorito</label>${yn('fav')}
+      <label>Añadir etiqueta</label><input type="text" name="tag" placeholder="p. ej. pasillo (vacío = sin cambios)">
+      <label>Quitar tecla</label><label class="inline"><input type="checkbox" name="nokey"> Quitar la tecla rápida de todos</label>
+      ${sounds.length ? `<h4 class="full">Sonidos (${sounds.length})</h4>
+      <label>Volumen (%)</label><div class="inline"><input type="number" name="volume" min="0" max="150" placeholder="sin cambios" style="width:110px"><select name="volMode"><option value="set">poner este valor</option><option value="add">sumar / restar</option></select></div>
+      <label>Fade in (s)</label><input type="number" name="fadeIn" min="0" step="0.1" placeholder="sin cambios">
+      <label>Fade out (s)</label><input type="number" name="fadeOut" min="0" step="0.1" placeholder="sin cambios">
+      <label>Fundido automático al final</label>${yn('autoFadeOut')}
+      <label>Bucle</label>${yn('loop')}
+      <label>Salida</label><select name="output">${keep}${outOpts}</select>
+      <label>Luz con el sonido</label><select name="hue">${keep}<option value="__none">Quitar la luz</option>${effectOptions('')}</select>` : ''}
+    </div></div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Aplicar a ${list.length}</button></footer></form>`;
+  document.body.appendChild(dlg);
+  let color = null; const f = dlg.querySelector('form');
+  bindSwatches(dlg, (c) => { color = c; f.useColor.checked = true; });
+  dlg.onclose = () => {
+    if (dlg.returnValue === 'ok') {
+      const v = (n) => f[n] ? f[n].value : ''; const num = (n) => (f[n] && f[n].value !== '' ? Number(f[n].value) : null);
+      for (const it of list) {
+        if (f.useColor.checked && color) it.color = color;
+        if (v('icon')) it.icon = v('icon') === '__none' ? '' : v('icon');
+        if (v('iconMode')) it.iconMode = v('iconMode');
+        if (v('left')) it.left = v('left'); if (v('right')) it.right = v('right');
+        if (v('locked')) it.locked = v('locked') === '1';
+        if (v('fav')) it.fav = v('fav') === '1';
+        if (v('tag').trim()) { const t = new Set(String(it.tags || '').split(',').map(x => x.trim()).filter(Boolean)); t.add(v('tag').trim()); it.tags = [...t].join(', '); }
+        if (f.nokey.checked) it.key = '';
+        if ((it.type || 'sound') !== 'sound') continue;
+        if (num('volume') != null) it.volume = Math.max(0, Math.min(150, v('volMode') === 'add' ? Number(it.volume ?? 100) + num('volume') : num('volume')));
+        if (num('fadeIn') != null) it.fadeIn = Math.max(0, num('fadeIn'));
+        if (num('fadeOut') != null) it.fadeOut = Math.max(0, num('fadeOut'));
+        if (v('autoFadeOut')) it.autoFadeOut = v('autoFadeOut') === '1';
+        if (v('loop')) it.loop = v('loop') === '1';
+        if (v('output')) it.output = v('output');
+        if (v('hue')) it.hue = v('hue') === '__none' ? null : { ...(it.hue || { lights: ['all'], speed: 1, intensity: 100 }), effect: v('hue') };
+      }
+      dirty(); render(); extras.renderFavs(); status(`✔ Cambios aplicados a ${list.length} botón(es)`);
+    }
+    dlg.remove();
+  };
+  dlg.showModal();
+}
 function renderEditBar() {
   const bar = $('#editBar'); if (!bar) return;
   bar.hidden = !state.editing; if (!state.editing) return;
@@ -437,10 +552,22 @@ function renderEditBar() {
   bar.innerHTML = `<span class="lbl">Colocación</span><div class="seg"><button data-l="auto" class="${free ? '' : 'on'}" title="Los botones se colocan seguidos, en orden">Automática</button><button data-l="free" class="${free ? 'on' : ''}" title="Cada botón en la casilla que quieras, con huecos">Libre</button></div>
     <span class="lbl">Ordenar</span><button data-s="name" title="Por nombre">A→Z</button><button data-s="type" title="Sonidos, grupos, secuencias, luces…">Tipo</button><button data-s="color">Color</button>
     <button data-a="paste" ${n ? '' : 'disabled'} title="Ctrl+V">📋 Pegar${n ? ` (${n})` : ''}</button>
+    <span class="lbl">Selección</span><button data-a="selmode" class="${state.selectMode ? 'on' : ''}" title="Con esto activado, tocar un botón lo selecciona (también Ctrl+clic, o Mayús+clic para un rango)">☑ Seleccionar varios</button><button data-a="selall" title="Ctrl+A">Todos</button>
+    ${state.sel.size ? `<span class="selbar"><b>${state.sel.size} seleccionado(s)</b><button data-a="bulk">✎ Cambiar en todos…</button><button data-a="bcopy">📋 Copiar</button><button data-a="bcut">✂ Cortar</button><button data-a="bdup">⧉ Duplicar</button><button data-a="bmove">➜ Mover a…</button><button data-a="bdel" class="danger">🗑 Eliminar</button><button data-a="selnone" title="Esc">✕</button></span>` : ''}
     <span class="hint" title="Arrastra un botón para moverlo (con Ctrl, para copiarlo). Suéltalo encima de una pestaña para llevarlo a otra categoría. Clic derecho: copiar, cortar, pegar, mover a…">Arrastra = mover · Ctrl = copiar · pestaña = otra categoría · clic derecho = más</span>`;
   bar.querySelectorAll('[data-l]').forEach(b => b.onclick = () => setLayout(b.dataset.l));
   bar.querySelectorAll('[data-s]').forEach(b => b.onclick = () => sortItems(b.dataset.s));
   bar.querySelector('[data-a=paste]').onclick = () => pasteItems();
+  const b = (a, fn) => { const el = bar.querySelector(`[data-a=${a}]`); if (el) el.onclick = fn; };
+  b('selmode', () => { state.selectMode = !state.selectMode; renderEditBar(); status(state.selectMode ? '☑ Toca los botones que quieras seleccionar (otra vez = quitar). Luego elige qué hacer con ellos arriba.' : 'Selección por toque desactivada (Ctrl+clic sigue seleccionando).'); });
+  b('selall', () => selectAll());
+  b('selnone', () => clearSel());
+  b('bulk', () => bulkEditDialog());
+  b('bcopy', () => copyItems([...state.sel]));
+  b('bcut', () => copyItems([...state.sel], true));
+  b('bdup', () => { const list = selItems(); for (const it of list) placeItems(catOf(it.id) || cat(), [it], { copy: true, before: it.id, pos: (catOf(it.id) || cat()).layout === 'free' ? it.pos + 1 : null }); dirty(); render(); status(`⧉ ${list.length} botón(es) duplicado(s)`); });
+  b('bmove', (e) => { const list = selItems(); showMenu(e, state.project.categories.map(c => ({ label: (c.hidden ? '🔒 ' : '') + esc(c.name), run: () => { placeItems(c, list); dirty(); render(); status(`✔ ${list.length} botón(es) movido(s) a «${c.name}»`); } }))); });
+  b('bdel', () => deleteSelected());
 }
 // Menú contextual (clic derecho en modo edición).
 function showMenu(e, entries) {
@@ -542,9 +669,32 @@ async function drawWave(box, p) {
   const peaks = await engine.peaks(p.item.file, 200);
   const cv = box.querySelector('canvas'); if (!peaks || !cv.isConnected) return;
   const w = cv.width = cv.clientWidth * devicePixelRatio || 400, h = cv.height = cv.clientHeight * devicePixelRatio || 40;
-  const g = cv.getContext('2d'); g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(255,153,0,.75)';
+  const g = cv.getContext('2d'); g.clearRect(0, 0, w, h);
   const bw = w / peaks.length;
-  peaks.forEach((v, i) => { const bh = Math.max(1, v * h * 0.95); g.fillRect(i * bw, (h - bh) / 2, Math.max(1, bw - 0.5), bh); });
+  // Fundidos dibujados en la onda: la entrada crece desde cero, la salida (automática o al pulsar
+  // Fade) se va apagando hasta desaparecer. La parte que ya no sonará queda como una sombra.
+  const env = (t) => {
+    let k = 1; const r = p.rate || 1;
+    if (p.fadeIn > 0 && t >= p.offset) k = Math.min(k, (t - p.offset) / (p.fadeIn * r));
+    if (p.autoFade > 0) k = Math.min(k, (p.offset + p.duration - t) / (p.autoFade * r));
+    if (p.fadeStop) { const t0 = p.offset + p.fadeStop.at; if (t >= t0) k = Math.min(k, (p.fadeStop.from ?? 1) * (1 - (t - t0) / Math.max(0.01, p.fadeStop.secs))); }
+    return Math.max(0, Math.min(1, k));
+  };
+  const line = [];
+  peaks.forEach((v, i) => {
+    const t = (i + 0.5) / peaks.length * total; const k = env(t);
+    const bh = Math.max(1, v * h * 0.95);
+    if (k < 0.999) { g.fillStyle = 'rgba(255,153,0,.16)'; g.fillRect(i * bw, (h - bh) / 2, Math.max(1, bw - 0.5), bh); }
+    const kh = Math.max(k > 0 ? 1 : 0, bh * k);
+    g.fillStyle = k < 0.999 ? `rgba(255,${Math.round(90 + 63 * k)},${Math.round(40 * (1 - k))},${0.45 + 0.4 * k})` : 'rgba(255,153,0,.75)';
+    if (kh) g.fillRect(i * bw, (h - kh) / 2, Math.max(1, bw - 0.5), kh);
+    line.push([i * bw + bw / 2, k]);
+  });
+  if (line.some(([, k]) => k < 0.999)) {
+    // Línea de la envolvente (como en un editor de audio).
+    g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = Math.max(1, devicePixelRatio); g.beginPath();
+    line.forEach(([x, k], i) => { const y = h * 0.04 + (1 - k) * h * 0.46; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+  }
 }
 
 function renderGo() {
@@ -589,6 +739,14 @@ function tick() {
     const pos = p.position(); const prog = p.duration ? pos / p.duration : 0;
     row.querySelector('.time').textContent = p.item.loop ? `↻ ${fmt(pos)}` : `-${fmt(p.duration - pos)}`;
     const head = row.querySelector('.wave .head'); if (head) head.style.left = (waveFrac(p, pos) * 100) + '%';
+    // Efecto visual del fundido en directo: la onda se apaga o se enciende con el volumen real.
+    const wv = row.querySelector('.wave');
+    if (wv) {
+      const lv = engine.levelOf(p); const prev = p._lv ?? lv; p._lv = lv;
+      wv.style.setProperty('--lv', lv.toFixed(3));
+      const dir = p.stopping || lv < prev - 0.002 ? 'out' : lv > prev + 0.002 ? 'in' : (lv < 0.98 ? wv.dataset.dir || '' : '');
+      wv.dataset.dir = lv < 0.98 || p.stopping ? dir : '';
+    }
     row.classList.toggle('stopping', p.stopping);
   }
   for (const r of sequencer.runs.values()) {
@@ -1339,7 +1497,7 @@ async function hueDialog() {
     q('[data-a=fxed]')?.addEventListener('click', () => { dlg.close(); effectsDialog(); });
     q('[data-a=panel]')?.addEventListener('click', () => { dlg.close(); toggleHuePanel(true); });
     q('[data-a=flashall]')?.addEventListener('click', () => lights.start('test', { effect: 'flashLong', lights: ['all'] }));
-    q('[data-a=restore]')?.addEventListener('click', () => lights.stopAll(true));
+    q('[data-a=restore]')?.addEventListener('click', () => normalLights());
     q('[data-a=refresh]')?.addEventListener('click', () => draw());
     q('[data-a=forget]')?.addEventListener('click', async () => { if (await window.tsl.confirm({ message: '¿Olvidar el puente Hue?', detail: 'Tendrás que volver a vincularlo.' }) === 0) { await window.tsl.hue.forget(); draw(); } });
   };
@@ -1403,6 +1561,14 @@ async function audioProfileDialog(last = null) {
 }
 
 // ---------------- Aspecto: fondo de pantalla ----------------
+// Borde de los botones que están en marcha (sonido o luz): color y pulso configurables.
+function applyActiveStyle() {
+  const s = state.project.settings; const c = /^#[0-9a-f]{6}$/i.test(s.activeColor || '') ? s.activeColor : '#2f8cff';
+  document.documentElement.style.setProperty('--act', c);
+  document.documentElement.style.setProperty('--act-speed', (Number(s.activeSpeed) || 1.1) + 's');
+  document.body.classList.toggle('act-pulse', s.activePulse !== false);
+  document.body.classList.toggle('act-custom', s.activeStyle !== 'classic');
+}
 function applyBackground() {
   const s = state.project.settings, w = $('#gridWrap');
   const dim = Math.max(0, Math.min(95, Number(s.bgDim ?? 55))) / 100;
@@ -1413,6 +1579,7 @@ function applyBackground() {
   } else { w.style.backgroundImage = ''; w.classList.remove('has-bg'); }
   document.documentElement.style.setProperty('--icon-size', (Number(s.iconSize) || 34) + 'px');
   document.documentElement.style.setProperty('--pad-alpha', s.background ? (Number(s.padAlpha ?? 85) / 100) : 1);
+  applyActiveStyle();
 }
 function appearanceDialog() {
   const dlg = $('#dlgOutputs'); const s = state.project.settings;
@@ -1424,12 +1591,19 @@ function appearanceDialog() {
       <label>Opacidad de botones</label><div class="inline"><input type="range" id="padA" min="30" max="100" value="${s.padAlpha ?? 85}" style="flex:1"><span id="padAV">${s.padAlpha ?? 85}%</span></div>
       <label>Tamaño de iconos</label><div class="inline"><input type="range" id="icoS" min="16" max="96" value="${s.iconSize ?? 34}" style="flex:1"><span id="icoSV">${s.iconSize ?? 34}px</span></div>
       <label></label><div class="hint">Los iconos se ponen en cada botón (modo Editar › clic en el botón › Icono): emojis de terror o tu propia imagen (PNG con transparencia queda genial).</div>
+      <label>Botón en marcha</label><select id="actStyle"><option value="color" ${s.activeStyle !== 'classic' ? 'selected' : ''}>Borde de color propio</option><option value="classic" ${s.activeStyle === 'classic' ? 'selected' : ''}>Rojo clásico (como antes)</option></select>
+      <label>Color del borde</label><div class="inline"><input type="color" id="actColor" value="${esc(s.activeColor || '#2f8cff')}"><label class="inline"><input type="checkbox" id="actPulse" ${s.activePulse !== false ? 'checked' : ''}> Pulsante</label> velocidad <input type="range" id="actSpeed" min="0.4" max="3" step="0.1" value="${Number(s.activeSpeed) || 1.1}" style="flex:1"><span id="actSpeedV">${Number(s.activeSpeed) || 1.1} s</span></div>
+      <label></label><div class="inline"><span class="hint">Así se ve:</span><div class="pad playing act-demo" style="--pad-color:#5c0d07;min-height:44px;width:140px"><div class="name">Grito</div><div class="progress" style="width:40%"></div></div></div>
     </div></div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
     $('[data-a=bg]', dlg).onclick = async () => { const f = await window.tsl.pickImage('Fondo de pantalla'); if (f) { s.background = f; dirty(); applyBackground(); draw(); } };
     $('[data-a=nobg]', dlg).onclick = () => { s.background = ''; dirty(); applyBackground(); draw(); };
     $('#bgDim', dlg).oninput = (e) => { s.bgDim = Number(e.target.value); $('#bgDimV', dlg).textContent = s.bgDim + '%'; applyBackground(); dirty(); };
     $('#bgFit', dlg).onchange = (e) => { s.bgFit = e.target.value; applyBackground(); dirty(); };
     $('#padA', dlg).oninput = (e) => { s.padAlpha = Number(e.target.value); $('#padAV', dlg).textContent = s.padAlpha + '%'; applyBackground(); dirty(); };
+    $('#actStyle', dlg).onchange = (e) => { s.activeStyle = e.target.value; applyActiveStyle(); dirty(); };
+    $('#actColor', dlg).oninput = (e) => { s.activeColor = e.target.value; applyActiveStyle(); dirty(); };
+    $('#actPulse', dlg).onchange = (e) => { s.activePulse = e.target.checked; applyActiveStyle(); dirty(); };
+    $('#actSpeed', dlg).oninput = (e) => { s.activeSpeed = Number(e.target.value); $('#actSpeedV', dlg).textContent = s.activeSpeed + ' s'; applyActiveStyle(); dirty(); };
     $('#icoS', dlg).oninput = (e) => { s.iconSize = Number(e.target.value); $('#icoSV', dlg).textContent = s.iconSize + 'px'; document.documentElement.style.setProperty('--icon-size', s.iconSize + 'px'); dirty(); };
   };
   draw();
@@ -1577,33 +1751,100 @@ async function toggleHuePanel(force) {
   if (!open) return;
   await lights.refresh().catch(() => {});
   const L = lights.list;
-  const toHex = (st) => {
-    if (!st?.xy) return '#ffd9a0';
-    const [x, y] = st.xy; const z = 1 - x - y; const Y = 1; const X = (Y / y) * x; const Z = (Y / y) * z;
-    let r = X * 1.656492 - Y * 0.354851 - Z * 0.255038, g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152, b = X * 0.051713 - Y * 0.121364 + Z * 1.011530;
-    const m = Math.max(r, g, b, 1e-6); [r, g, b] = [r, g, b].map(v => Math.max(0, v / m)).map(v => v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
-    return '#' + [r, g, b].map(v => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join('');
-  };
+  const linked = new Set(hueLinked());
   p.innerHTML = `<header><b>🎚 Luces en directo</b><button type="button" data-a="close" title="Cerrar">✕</button></header>
     ${!lights.paired ? '<div class="hint">Philips Hue no está vinculado. Pulsa 💡 Hue arriba.</div>' : `
-    <div class="hp-row all"><span>Todas</span><input type="checkbox" data-all="on" checked title="Encender / apagar todas"><input type="range" data-all="bri" min="1" max="100" value="80"><input type="color" data-all="color" value="#ff0000"></div>
-    ${L.map(l => `<div class="hp-row" data-id="${l.id}"><span title="${esc(l.name)}">${esc(l.name)}</span><input type="checkbox" data-k="on" ${l.state?.on ? 'checked' : ''}><input type="range" data-k="bri" min="1" max="100" value="${Math.round((l.state?.bri || 127) / 2.54)}"><input type="color" data-k="color" value="${toHex(l.state)}" ${l.color ? '' : 'disabled'}></div>`).join('')}
-    <div class="hp-fx"><select id="hpFx">${effectOptions('flashLong')}</select><button type="button" data-a="fx">Lanzar</button><button type="button" data-a="normal">↩ Normal</button></div>`}`;
+    <div class="hp-row all"><span>Todas</span><i></i><input type="checkbox" data-all="on" checked title="Encender / apagar todas"><input type="range" data-all="bri" min="1" max="100" value="80"><input type="color" data-all="color" value="#ff0000"></div>
+    ${L.map(l => `<div class="hp-row ${linked.has(l.id) ? 'linked' : ''}" data-id="${l.id}"><span title="${esc(l.name)}">${esc(l.name)}</span><button type="button" class="hp-link" data-k="link" title="Enlazar: lo que hagas en una luz enlazada (encender, intensidad, color o efecto) pasa en todas las enlazadas">${linked.has(l.id) ? '🔗' : '⛓'}</button><input type="checkbox" data-k="on" ${l.state?.on ? 'checked' : ''}><input type="range" data-k="bri" min="1" max="100" value="${Math.round((l.state?.bri || 127) / 2.54)}"><input type="color" data-k="color" value="${hueHex(l.state)}" ${l.color ? '' : 'disabled'}></div>`).join('')}
+    <div class="hp-fx"><select id="hpFx">${effectOptions('flashLong')}</select><select id="hpTo" title="En qué luces">${hueTargets()}</select><button type="button" data-a="fx">Lanzar</button></div>
+    <div class="hp-fx"><span class="hint" style="flex:1">🔗 = enlazadas (${linked.size}). Cambiar una cambia todas.</span><button type="button" data-a="unlink" ${linked.size ? '' : 'disabled'}>Desenlazar</button><button type="button" data-a="normal">↩ Normal</button></div>`}`;
   p.querySelector('[data-a=close]').onclick = () => toggleHuePanel(false);
   if (!lights.paired) return;
-  const send = (id, st) => lights.set(id, st);
+  // Copia en pantalla lo que se manda a las luces enlazadas.
+  const mirror = (ids, k, v) => ids.forEach(x => { const r = p.querySelector(`.hp-row[data-id="${x}"]`); if (!r) return; const el = r.querySelector(`[data-k=${k}]`); if (k === 'on') el.checked = v; else if (!el.disabled) el.value = v; if (k !== 'on') r.querySelector('[data-k=on]').checked = true; });
   p.querySelectorAll('.hp-row[data-id]').forEach(row => {
     const id = row.dataset.id;
-    row.querySelector('[data-k=on]').onchange = (e) => send(id, e.target.checked ? { on: true } : { on: false });
-    row.querySelector('[data-k=bri]').oninput = (e) => { row.querySelector('[data-k=on]').checked = true; send(id, { on: true, briPct: Number(e.target.value), transitiontime: 1 }); };
-    row.querySelector('[data-k=color]').oninput = (e) => { row.querySelector('[data-k=on]').checked = true; send(id, { on: true, color: e.target.value, transitiontime: 1 }); };
+    row.querySelector('[data-k=link]').onclick = () => { toggleHueLink(id); toggleHuePanel(true); };
+    row.querySelector('[data-k=on]').onchange = (e) => mirror(hueSet(id, e.target.checked ? { on: true } : { on: false }), 'on', e.target.checked);
+    row.querySelector('[data-k=bri]').oninput = (e) => mirror(hueSet(id, { on: true, briPct: Number(e.target.value), transitiontime: 1 }), 'bri', e.target.value);
+    row.querySelector('[data-k=color]').oninput = (e) => mirror(hueSet(id, { on: true, color: e.target.value, transitiontime: 1 }), 'color', e.target.value);
   });
   const each = (fn) => p.querySelectorAll('.hp-row[data-id]').forEach(r => fn(r.dataset.id, r));
-  p.querySelector('[data-all=on]').onchange = (e) => each((id, r) => { r.querySelector('[data-k=on]').checked = e.target.checked; send(id, { on: e.target.checked }); });
-  p.querySelector('[data-all=bri]').oninput = (e) => each((id, r) => { r.querySelector('[data-k=bri]').value = e.target.value; send(id, { on: true, briPct: Number(e.target.value), transitiontime: 1 }); });
-  p.querySelector('[data-all=color]').oninput = (e) => each((id, r) => { const c = r.querySelector('[data-k=color]'); if (!c.disabled) { c.value = e.target.value; send(id, { on: true, color: e.target.value, transitiontime: 1 }); } });
-  p.querySelector('[data-a=fx]').onclick = () => { lights.stop('panel', false); lights.start('panel', { effect: $('#hpFx').value, lights: ['all'] }); };
-  p.querySelector('[data-a=normal]').onclick = () => lights.stopAll(true);
+  p.querySelector('[data-all=on]').onchange = (e) => each((id, r) => { r.querySelector('[data-k=on]').checked = e.target.checked; lights.set(id, { on: e.target.checked }); });
+  p.querySelector('[data-all=bri]').oninput = (e) => each((id, r) => { r.querySelector('[data-k=bri]').value = e.target.value; lights.set(id, { on: true, briPct: Number(e.target.value), transitiontime: 1 }); });
+  p.querySelector('[data-all=color]').oninput = (e) => each((id, r) => { const c = r.querySelector('[data-k=color]'); if (!c.disabled) { c.value = e.target.value; lights.set(id, { on: true, color: e.target.value, transitiontime: 1 }); } });
+  p.querySelector('[data-a=fx]').onclick = () => hueEffect($('#hpFx').value, $('#hpTo').value);
+  p.querySelector('[data-a=unlink]').onclick = () => { state.project.settings.hueLinked = []; dirty(); publishState(); toggleHuePanel(true); };
+  p.querySelector('[data-a=normal]').onclick = () => normalLights();
+}
+// Color aproximado (#rrggbb) de una luz Hue a partir de su estado xy.
+function hueHex(st) {
+  if (st?.mobileColor) return st.mobileColor;
+  if (!st?.xy) return '#ffd9a0';
+  const [x, y] = st.xy; const z = 1 - x - y; const Y = 1; const X = (Y / y) * x; const Z = (Y / y) * z;
+  let r = X * 1.656492 - Y * 0.354851 - Z * 0.255038, g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152, b = X * 0.051713 - Y * 0.121364 + Z * 1.011530;
+  const m = Math.max(r, g, b, 1e-6); [r, g, b] = [r, g, b].map(v => Math.max(0, v / m)).map(v => v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+  return '#' + [r, g, b].map(v => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join('');
+}
+// ---- Luces enlazadas (candado del panel en directo, también desde el móvil) ----
+const hueLinked = () => (state.project.settings.hueLinked || []).filter(id => !lights.list.length || lights.list.some(l => l.id === id));
+const huePeers = (id) => { const l = hueLinked(); return l.includes(id) ? l : [id]; };
+function toggleHueLink(id) {
+  const l = new Set(state.project.settings.hueLinked || []); if (l.has(id)) l.delete(id); else l.add(id);
+  state.project.settings.hueLinked = [...l]; dirty(); publishState();
+}
+// Cambia una luz y, si está enlazada, todas las enlazadas. Devuelve a cuáles se ha mandado.
+function hueSet(id, st) { const ids = huePeers(id); ids.forEach(x => lights.set(x, st)); return ids; }
+function hueTargets(sel = 'all') {
+  const l = hueLinked();
+  return `<option value="all" ${sel === 'all' ? 'selected' : ''}>en todas</option>${l.length ? `<option value="linked" ${sel === 'linked' ? 'selected' : ''}>en las enlazadas 🔗 (${l.length})</option>` : ''}`
+    + lights.list.map(x => `<option value="${x.id}" ${sel === x.id ? 'selected' : ''}>en ${esc(x.name)}${l.includes(x.id) ? ' 🔗' : ''}</option>`).join('');
+}
+// Lanza un efecto en todas, en las enlazadas o en una luz (si está enlazada, en todas las enlazadas).
+function hueEffect(effect, to = 'all') {
+  if (!effect) return;
+  const ids = to === 'all' ? ['all'] : to === 'linked' ? hueLinked() : huePeers(to);
+  if (!ids.length) return;
+  lights.stop('panel', false); lights.start('panel', { effect, lights: ids });
+  status(`💡 ${lights.label(effect)} · ${lights.lightNames(ids)}`);
+}
+
+// ---------------- Botón «Luces normales» (configurable) ----------------
+// Por defecto para los efectos y deja las luces como estaban. Se puede configurar (⚙ Configuración)
+// para que, además, ponga un efecto, ambiente o color con su intensidad en las luces elegidas.
+const normalCfg = () => state.project.settings.normalLights || { mode: 'restore' };
+function normalLabel(cfg = normalCfg()) {
+  if (cfg.mode !== 'custom' || !cfg.effect) return 'Parar los efectos y dejar las luces como estaban';
+  return `${lights.label(cfg.effect)}${cfg.effect === 'color' ? ` (${cfg.color})` : ''} · ${cfg.intensity ?? 100}% · ${lights.lightNames(cfg.lights)}`;
+}
+function normalLights() {
+  const cfg = normalCfg();
+  lights.stopAll(true);
+  if (cfg.mode === 'custom' && cfg.effect) {
+    // Tras devolver las luces a como estaban, se aplica lo configurado.
+    setTimeout(() => lights.start('__normal', cfg), 700);
+    status('💡 Luces normales: ' + normalLabel(cfg));
+  } else status('💡 Luces normales');
+}
+function normalLightsDialog(onDone) {
+  const dlg = document.createElement('dialog'); dlg.className = 'modal';
+  const cfg = normalCfg();
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Botón <em>Luces normales</em></header><div class="body"><div class="form">
+    <label>Al pulsarlo</label><select id="nlMode"><option value="restore" ${cfg.mode !== 'custom' ? 'selected' : ''}>Parar los efectos y dejar las luces como estaban</option><option value="custom" ${cfg.mode === 'custom' ? 'selected' : ''}>Parar los efectos y poner esta luz:</option></select>
+    <div class="full nl-custom" style="display:contents">${hueFields({ effect: 'normal', intensity: 100, ...cfg, ...(cfg.effect ? {} : { effect: 'normal' }) })}</div>
+    <label></label><div class="hint">Elige un ambiente o efecto, o «🎨 Color fijo elegido» con el color e intensidad que quieras. Vale para el botón del panel derecho, el del panel de luces y el del móvil.</div>
+  </div></div><footer><button type="button" class="left" data-a="try">▶ Probar</button><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer></form>`;
+  document.body.appendChild(dlg);
+  const get = bindHue(dlg);
+  const sync = () => dlg.querySelectorAll('.nl-custom select, .nl-custom input, .nl-custom button').forEach(x => { x.disabled = dlg.querySelector('#nlMode').value !== 'custom'; });
+  dlg.querySelector('#nlMode').onchange = sync; sync();
+  const collect = () => { const h = get(); delete h.stopWithSound; return { mode: dlg.querySelector('#nlMode').value, ...h }; };
+  dlg.querySelector('[data-a=try]').onclick = () => { const prev = state.project.settings.normalLights; state.project.settings.normalLights = collect(); normalLights(); state.project.settings.normalLights = prev; };
+  dlg.onclose = () => {
+    if (dlg.returnValue === 'ok') { state.project.settings.normalLights = collect(); dirty(); status('✔ «Luces normales»: ' + normalLabel()); }
+    dlg.remove(); onDone?.();
+  };
+  dlg.showModal();
 }
 
 // ---------------- Configuración del proyecto, predeterminados y plantillas ----------------
@@ -1623,6 +1864,7 @@ async function configDialog() {
           <option value="off" ${s.localCopy === 'off' ? 'selected' : ''}>No copiar</option></select>
         <label></label><div class="hint">Copia los sonidos, iconos y fondos a «Escritorio › proyecto _ ${esc(state.project.name || 'nombre')}» y el proyecto pasa a usar esa copia: así los sonidos suenan al instante aunque estén en un disco lento.</div>
         <label>Al guardar</label><label class="inline"><input type="checkbox" id="cCopySave" ${s.copyOnSave !== false ? 'checked' : ''}> Copiar a la carpeta del proyecto todos sus sonidos, imágenes y fondos (y los efectos de luz que usa)</label>
+        <label>Botón «Luces normales»</label><div class="inline"><span class="hint" style="flex:1">${esc(normalLabel())}</span><button type="button" data-a="normalcfg">Configurar…</button></div>
         <label>Pantalla encendida</label><label class="inline"><input type="checkbox" id="cAwake" ${s.keepAwake !== false ? 'checked' : ''}> Evitar que el PC se suspenda durante el espectáculo</label>
       </div>
       <h4>Llevar el proyecto a otro PC</h4>
@@ -1645,6 +1887,7 @@ async function configDialog() {
     q('#cLocal').onchange = (e) => { s.localCopy = e.target.value; dirty(); if (s.localCopy !== 'off') ensureLocalCopy(); };
     q('#cCopySave').onchange = (e) => { s.copyOnSave = e.target.checked; dirty(); };
     q('#cAwake').onchange = (e) => { s.keepAwake = e.target.checked; window.tsl.keepAwake(e.target.checked); dirty(); };
+    q('[data-a=normalcfg]').onclick = () => normalLightsDialog(() => draw());
     q('[data-a=pack]').onclick = () => { dlg.close(); packProject(); };
     q('[data-a=relink]').onclick = () => { if (!state.missing.size) return draw('✔ No falta ningún sonido.'); dlg.close(); relinkDialog(); };
     q('[data-a=setdef]').onclick = async () => { await window.tsl.storeSet('predeterminado', { settings: structuredClone(s), outputs: structuredClone(state.project.outputs) }); state.defaults = { settings: structuredClone(s), outputs: structuredClone(state.project.outputs) }; draw('✔ Los proyectos nuevos usarán estos ajustes.'); };
@@ -1680,6 +1923,7 @@ async function startNew(from = null) {
   const p = from ? normalize(structuredClone(from)) : newProject();
   if (from) { p.name = 'Sin título'; for (const c of p.categories) c.id = uid(); }
   state.filePath = null; state.project = p; state.activeCat = 0; localStorage.removeItem('tsl.lastProject');
+  state.savedJson = null;
   await afterProjectChange();
 }
 
@@ -1745,7 +1989,7 @@ async function ensureLocalCopy() {
     let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
     if (changed) {
       await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs: false });
-      await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
+      markSaved(); await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
       status(`✔ ${r.copied} archivo(s) copiados a la carpeta del proyecto: ${r.dir}`);
     }
   } finally { localCopyBusy = false; }
@@ -1784,7 +2028,8 @@ async function createNewProject(from = null) {
 }
 async function relinkDialog() {
   if (!state.missing.size) return;
-  const dlg = $('#dlgCategory');
+  const dlg = $('#dlgCategory'); dlg.dataset.relink = '1';
+  dlg.addEventListener('close', () => { delete dlg.dataset.relink; }, { once: true });
   const draw = () => {
     const miss = allItems().filter(it => state.missing.has(it.id));
     if (!miss.length) { dlg.close(); status('✔ Todos los sonidos encontrados'); return; }
@@ -1967,6 +2212,9 @@ function publishState() {
   if (!state.project) return;
   // Imágenes de los botones: el PC las sirve al móvil por /img/<id> (solo estas, y con la clave).
   const imgs = {}; for (const c of state.project.categories) for (const it of c.items) if (it.icon?.startsWith('img:')) imgs[it.id] = it.icon.slice(4);
+  // Fondo de pantalla del escritorio: también en el móvil (se sirve como /img/__bg).
+  const S = state.project.settings;
+  if (S.background && /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(S.background)) imgs.__bg = S.background;
   window.tsl.remoteImages(imgs);
   const hash = (t) => { let h = 0; for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
   window.tsl.remoteState({
@@ -1977,7 +2225,22 @@ function publishState() {
         volume: it.volume, loop: !!it.loop, fadeIn: it.fadeIn, fadeOut: it.fadeOut, left: it.left, right: it.right })),
     })),
     actions: ACTIONS,
+    bg: imgs.__bg ? { v: hash(imgs.__bg), dim: Math.max(0, Math.min(95, Number(S.bgDim ?? 55))), fit: S.bgFit === 'tile' ? 'tile' : 'cover', padAlpha: Number(S.padAlpha ?? 85) } : null,
+    act: { color: /^#[0-9a-f]{6}$/i.test(S.activeColor || '') ? S.activeColor : '#2f8cff', pulse: S.activePulse !== false, classic: S.activeStyle === 'classic', speed: Number(S.activeSpeed) || 1.1 },
+    lights: lightsForRemote(),
   });
+}
+// Panel de luces en directo para el móvil: luces, enlazadas y efectos.
+function lightsForRemote() {
+  if (!lights.paired) return { paired: false };
+  const opt = (id, label, group) => ({ id, label, group });
+  return {
+    paired: true, linked: hueLinked(), normal: normalLabel(),
+    list: lights.list.map(l => ({ id: l.id, name: l.name, on: !!l.state?.on, bri: Math.round((l.state?.bri || 127) / 2.54), color: hueHex(l.state), hasColor: !!l.color, reachable: l.reachable !== false })),
+    effects: [...lights.effects.map(e => opt(e.id, e.label, e.group === 'ambient' ? 'Ambientes' : 'Efectos de terror')),
+      ...(state.project.hueEffects || []).map(e => opt('custom:' + e.id, '🎛 ' + e.name, 'Mis efectos')),
+      ...state.library.map(e => opt('lib:' + e.id, '⭐ ' + e.name, 'Mi biblioteca'))],
+  };
 }
 function publishStatus(playingItems) {
   window.tsl.remoteStatus({
@@ -2000,7 +2263,24 @@ function handleRemote(msg) {
     case 'log': console.warn('[móvil]', msg.text); status('📱 Aviso del móvil: ' + msg.text); break;
     case 'fadeAll': stopEverything(fade); break;
     case 'go': sequencer.go(); break;
-    case 'lightsNormal': lights.stopAll(true); break;
+    case 'lightsNormal': normalLights(); break;
+    // Panel de luces desde el móvil (mismas reglas que en el PC: las enlazadas cambian juntas).
+    case 'lightSet': case 'lightAll': {
+      const P = msg.st || {}; const st = {};
+      if (typeof P.on === 'boolean') st.on = P.on;
+      if (P.briPct != null) { st.on = true; st.briPct = Math.max(1, Math.min(100, Number(P.briPct) || 1)); st.transitiontime = 1; }
+      if (/^#[0-9a-f]{6}$/i.test(P.color || '')) { st.on = true; st.color = P.color; st.transitiontime = 1; }
+      if (!Object.keys(st).length) break;
+      const ids = msg.cmd === 'lightAll' ? lights.list.filter(l => !st.color || l.color).map(l => l.id) : (lights.list.some(l => l.id === msg.id) ? hueSet(msg.id, st) : []);
+      if (msg.cmd === 'lightAll') ids.forEach(x => lights.set(x, st));
+      for (const id of ids) { const l = lights.list.find(x => x.id === id); if (!l) continue; l.state ||= {}; if (st.on != null) l.state.on = st.on; if (st.briPct) l.state.bri = Math.round(st.briPct * 2.54); if (st.color) l.state.mobileColor = st.color; }
+      if (!$('#huePanel').hidden) toggleHuePanel(true);
+      break;
+    }
+    case 'lightFx': { const ok = lights.effects.some(e => e.id === msg.effect) || /^(custom|lib):[\w-]+$/.test(String(msg.effect || '')); const to = msg.to === 'all' || msg.to === 'linked' || lights.list.some(l => l.id === msg.to) ? msg.to : 'all'; if (ok) hueEffect(msg.effect, to); break; }
+    case 'lightLink': if (lights.list.some(l => l.id === msg.id)) { toggleHueLink(msg.id); if (!$('#huePanel').hidden) toggleHuePanel(true); } break;
+    case 'lightUnlink': state.project.settings.hueLinked = []; dirty(); publishState(); break;
+    case 'lightsRefresh': lights.refresh().catch(() => {}).then(() => publishState()); break;
     case 'stopPlayer': case 'fadePlayer': {
       const p = engine.players.get(Number(msg.pid)); if (!p) break;
       if (isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent))) { status('🔒 Bloqueado mientras monitorizas'); break; }
@@ -2055,6 +2335,7 @@ async function remoteDialog() {
           <label>Inicio automático</label><label class="inline"><input type="checkbox" id="rAuto" ${cfg.autostart ? 'checked' : ''}> Activar al abrir el programa</label>
           <label>Red del QR</label>${info.running && info.networks?.length ? `<select id="rHost">${info.networks.map(n => `<option value="${esc(n.address)}" ${n.address === info.host ? 'selected' : ''}>${esc(n.address)} · ${esc(n.label)}</option>`).join('')}</select>` : '<div class="fileinfo">—</div>'}
           <label>Dirección</label><div class="fileinfo">${info.running ? esc(`http://${info.host}:${info.port}/`) : '—'}</div>
+          <label>Con datos móviles</label><div class="hint">${info.networks?.some(n => /Tailscale/.test(n.label)) ? '✔ Tailscale está activo: elige su red arriba y escanea el QR. Funciona con wifi y con datos, desde cualquier sitio, sin abrir nada a Internet. Guarda ese QR como icono en la pantalla de inicio.' : 'Con datos móviles el móvil no llega al PC (la dirección es de tu wifi). Solución segura: instala <b>Tailscale</b> (gratis) en este PC y en el móvil, con la misma cuenta. Luego vuelve aquí, elige la red «Tailscale» y escanea el QR. Ver Manual (F1) › Mando móvil.'}</div>
         </div>
       </div>
       <div class="hint" style="border-left:3px solid var(--orange);padding-left:8px"><b>¿Sin wifi en el local?</b> Activa la <b>zona wifi (hotspot / compartir internet)</b> de tu móvil, conecta el PC a esa red y pulsa «Actualizar»: elige esa red en «Red del QR» y escanéalo. El móvil y el PC hablan directamente entre ellos, así que funciona aunque no haya cobertura y casi no gasta datos. En iPhone: Ajustes › Compartir internet › «Permitir a otros conectarse». En Android: Ajustes › Zona wifi / Compartir conexión. Si el móvil no conecta, en Windows abre Configuración › Red e Internet › esa wifi y márcala como <b>red privada</b> (el cortafuegos bloquea las redes públicas).</div>
@@ -2100,11 +2381,15 @@ function setupKeys() {
     if (e.ctrlKey && e.code === 'KeyM') { e.preventDefault(); return toggleMonitor(); }
     if (e.target.matches('input, select, textarea')) return;
     if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); return save(e.shiftKey); }
-    if (e.ctrlKey && e.code === 'KeyO') { e.preventDefault(); return load(); }
+    if (e.ctrlKey && e.code === 'KeyO') { e.preventDefault(); return askSaveChanges().then(ok => ok && load()); }
     if (e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); return toggleEdit(); }
     if (e.ctrlKey && e.code === 'KeyF') { e.preventDefault(); return extras.search(); }
     if (state.editing && e.ctrlKey && e.code === 'KeyZ') { e.preventDefault(); return e.shiftKey ? extras.redo() : extras.undo(); }
     if (state.editing && e.ctrlKey && e.code === 'KeyY') { e.preventDefault(); return extras.redo(); }
+    if (state.editing && e.ctrlKey && e.code === 'KeyA') { e.preventDefault(); return selectAll(); }
+    if (state.editing && e.code === 'Escape' && state.sel.size) { e.preventDefault(); return clearSel(); }
+    if (state.editing && (e.code === 'Delete') && state.sel.size) { e.preventDefault(); return deleteSelected(); }
+    if (state.editing && e.ctrlKey && (e.code === 'KeyC' || e.code === 'KeyX') && state.sel.size) { e.preventDefault(); return copyItems([...state.sel], e.code === 'KeyX'); }
     if (state.editing && e.ctrlKey && (e.code === 'KeyC' || e.code === 'KeyX')) { if (hoverItemId) { e.preventDefault(); copyItems([hoverItemId], e.code === 'KeyX'); } return; }
     if (state.editing && e.ctrlKey && e.code === 'KeyV') { e.preventDefault(); const sl = document.querySelector('.slot:hover'); return pasteItems(sl ? Number(sl.dataset.pos) : (hoverItemId && cat().layout === 'free' ? findItem(hoverItemId)?.pos : null)); }
     if (e.code === 'Escape') { e.preventDefault(); stopEverything(0); return; }
@@ -2124,7 +2409,7 @@ function setupKeys() {
 
 function toggleEdit() {
   state.editing = !state.editing;
-  if (state.editing) extras.baseline();
+  if (state.editing) extras.baseline(); else { state.sel.clear(); state.selectMode = false; }
   document.body.classList.toggle('editing', state.editing);
   $('#btnEdit').classList.toggle('on', state.editing);
   $('#btnEdit').textContent = state.editing ? 'Editando' : 'Editar';
@@ -2140,7 +2425,7 @@ async function init() {
     if (!(await askSaveChanges('¿Guardar el proyecto actual antes de crear uno nuevo?', 'Guardar y crear', 'Crear sin guardar'))) return;
     await createNewProject();
   };
-  $('#btnOpen').onclick = () => load();
+  $('#btnOpen').onclick = async () => { if (await askSaveChanges()) await load(); };
   $('#btnSave').onclick = (e) => save(e.shiftKey);
   $('#btnOutputs').onclick = editOutputs;
   $('#btnRemote').onclick = remoteDialog;
@@ -2154,7 +2439,7 @@ async function init() {
   const sideTab = (more) => { $('#tabMore').classList.toggle('on', more); $('#tabPlaying').classList.toggle('on', !more); $('#players').hidden = more; $('#morePanel').hidden = !more; if (more) extras.renderPanel(); localStorage.setItem('tsl.sideTab', more ? 'more' : 'playing'); };
   $('#tabPlaying').onclick = () => sideTab(false); $('#tabMore').onclick = () => sideTab(true);
   if (localStorage.getItem('tsl.sideTab') === 'more') sideTab(true);
-  $('#btnLights').onclick = () => { lights.stopAll(true); status('💡 Luces normales'); };
+  $('#btnLights').onclick = () => normalLights();
   $('#btnHuePanel').onclick = () => toggleHuePanel();
   state.library = (await window.tsl.storeGet('efectos')) || [];
   state.defaults = await window.tsl.storeGet('predeterminado');
@@ -2177,20 +2462,39 @@ async function init() {
   let ok = false;
   // Doble clic en un .tsl: se abre ese proyecto (antes se abría el último borrador y parecía no hacer nada).
   const asked = await window.tsl.pendingOpen();
+  // Antes de abrir otro proyecto con doble clic: si el borrador de la última sesión es de OTRO proyecto
+  // y tenía cambios sin guardar, se ofrece guardarlos (antes se perdían y el proyecto parecía vacío).
+  if (asked) await rescueOtherDraft(asked);
   if (asked) ok = await load(asked);
   const draft = ok ? null : JSON.parse(localStorage.getItem('tsl.draft') || 'null');
   if (ok) { /* ya abierto */ }
-  else if (draft?.project) { try { state.project = normalize(draft.project); state.filePath = draft.filePath; ok = true; } catch { ok = false; } }
+  else if (draft?.project) {
+    try {
+      state.project = normalize(draft.project); state.filePath = draft.filePath; ok = true;
+      // Para saber si el borrador tiene cambios sin guardar, se compara con el archivo del disco.
+      const disk = draft.filePath ? await window.tsl.openProject(draft.filePath).catch(() => null) : null;
+      state.savedJson = disk && !disk.error ? projJson(normalize(disk.data)) : null;
+    } catch { ok = false; }
+  }
   else if (state.filePath) { try { ok = await load(state.filePath); } catch { ok = false; } }
-  window.tsl.onOpenFile(async (f) => { if (await askSaveChanges()) await load(f); });
-  if (!ok) state.project = newProject();
+  window.tsl.onOpenFile(async (f) => { if (samePath(f, state.filePath) && !checkUnsaved()) return; if (await askSaveChanges()) await load(f); });
+  window.tsl.onAskClose(async () => {
+    if (!checkUnsaved()) return window.tsl.closeAnswer(true);
+    const r = await window.tsl.confirm({ message: '¿Guardar los cambios antes de salir?', detail: `Proyecto: ${state.project?.name || 'Sin título'}${state.filePath ? '\n' + state.filePath : ''}\n\nSi sales sin guardar, el archivo del proyecto se queda como estaba la última vez que guardaste.`, buttons: ['Guardar y salir', 'Cancelar', 'Salir sin guardar'] });
+    if (r === 1) return window.tsl.closeAnswer(false);
+    if (r === 0) { await save(); if (checkUnsaved()) return window.tsl.closeAnswer(false); }
+    else localStorage.removeItem('tsl.draft');
+    window.tsl.closeAnswer(true);
+  });
+  if (!ok) { state.project = newProject(); state.savedJson = projJson(state.project); }
   await afterProjectChange();
+  checkUnsaved(); renderTitle();
   const rc = remoteCfg(); if (rc.autostart) startRemote(rc);
   requestAnimationFrame(tick);
   // El mando móvil se actualiza aparte del dibujo de la ventana: así funciona aunque el PC
   // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
-  window.__tsl = { extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog }; // para pruebas automáticas
+  window.__tsl = { extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }
 init();

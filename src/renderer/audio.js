@@ -468,6 +468,8 @@ export class AudioEngine {
       },
     };
     player.buf = buf; player.volPct = Number(volPct); player.mix = mix; player.fx = fxChain;
+    // Para dibujar el fundido en la forma de onda: entrada (s) y salida automática al final.
+    player.fadeIn = fadeIn; player.autoFade = (!item.loop && Number(item.fadeOut) > 0 && item.autoFadeOut) ? Number(item.fadeOut) : 0;
     src.onended = player.onEnd = () => {
       if (motion) clearInterval(motion);
       if (player.pausedAt != null && !player.stopping) return; // pausa: el sonido sigue «vivo»
@@ -494,6 +496,8 @@ export class AudioEngine {
     return player;
   }
 
+  // Nivel actual del fundido de un sonido (0 = en silencio, 1 = a su volumen).
+  levelOf(p) { const t = p.target || 1; return Math.max(0, Math.min(1, p.gain.gain.value / t)); }
   stopPlayer(id, fade = 0) {
     const p = this.players.get(id); if (!p) return;
     const ctx = p.out.ctx; const now = ctx.currentTime;
@@ -502,13 +506,14 @@ export class AudioEngine {
     const g = p.gain.gain;
     g.cancelScheduledValues(now);
     if (fade > 0) {
+      p.fadeStop = { at: p.position(), secs: fade * (p.rate || 1), from: g.value / (p.target || 1) };
       g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(0, now + fade);
       try { p.src.stop(now + fade + 0.02); } catch {}
     } else {
       g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(0, now + 0.015);
       try { p.src.stop(now + 0.02); } catch {}
     }
-    this.onChange();
+    this.onChange(); this.onFade?.(p);
   }
   stopItem(itemId, fade = 0) { for (const p of this.playersOf(itemId)) this.stopPlayer(p.id, fade); }
   stopAll(fade = 0, except = null) {

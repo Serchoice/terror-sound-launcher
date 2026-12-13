@@ -27,7 +27,11 @@ function lanAddresses() {
 }
 
 // Nombre amable de cada red. La zona wifi del iPhone usa 172.20.10.x; la de Android suele ser 192.168.43.x u otra privada.
+// Tailscale (red privada entre tus dispositivos) usa direcciones 100.64.0.0–100.127.255.255:
+// con ella el mando funciona también con datos móviles, sin abrir nada a Internet.
+const isTailscale = (a) => /tailscale/i.test(a.name) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address);
 function netLabel(a) {
+  if (isTailscale(a)) return `Tailscale · funciona con datos móviles (${a.name})`;
   if (a.address.startsWith('172.20.10.')) return `Zona wifi de un iPhone (${a.name})`;
   if (a.address.startsWith('192.168.43.') || a.address.startsWith('192.168.137.')) return `Zona wifi de un móvil Android o del PC (${a.name})`;
   if (/^(169\.254\.)/.test(a.address)) return `Sin red (${a.name})`;
