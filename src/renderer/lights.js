@@ -13,6 +13,8 @@ export class Lights {
     this.effects = await hue().effects();
     this.kinds = Object.fromEntries(this.effects.map(e => [e.id, e.kind]));
     hue().onLog((m) => this.onLog(m));
+    // Un efecto que acaba solo o que otro sustituye deja de contar como «encendido» en su botón.
+    hue().onEnded?.((id) => { let ch = false; for (const [o, set] of this.owners) if (set.delete(id)) { ch = true; if (!set.size) this.owners.delete(o); } if (ch) this.onChange(); });
     await this.refresh();
   }
   async refresh() {
@@ -42,11 +44,11 @@ export class Lights {
     if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }
     if (r == null) return null;
     const kind = custom ? (custom.loop ? 'loop' : 'once') : this.kinds[cfg.effect];
-    if (kind === 'loop' || kind === 'once') {
+    // Bucles, efectos de una vez y colores fijos quedan a nombre de su botón: al apagarlo se paran
+    // y las luces vuelven a como estaban. Los de una vez se quitan solos al acabar (aviso hue-ended).
+    if (kind === 'loop' || kind === 'once' || kind === 'state') {
       if (!this.owners.has(owner)) this.owners.set(owner, new Set());
       this.owners.get(owner).add(r);
-      // Los efectos de una sola vez (relámpagos) se quitan solos de la lista.
-      if (kind === 'once') setTimeout(() => { this.owners.get(owner)?.delete(r); this.onChange(); }, 2500);
       this.onChange();
     }
     return r;

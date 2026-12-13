@@ -321,3 +321,61 @@ body.monitoring .pad { box-shadow: inset 0 0 0 1px rgba(255,153,0,.35); }
 .man-body kbd { background: #222; border: 1px solid #444; border-bottom-width: 2px; border-radius: 4px; padding: 0 6px; font-size: 12px; }
 .man-body mark { background: #ff9900; color: #000; border-radius: 2px; }
 @media (max-width: 800px) { .man-body { grid-template-columns: 1fr; } .man-body nav { display: none; } }
+
+/* ---------- v0.6 ---------- */
+/* Barra de edición: colocación, ordenar, pegar */
+.editbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; background: #1a1208; border-bottom: 1px solid #3a2410; font-size: 12px; }
+.editbar[hidden] { display: none; }
+.editbar .lbl { color: var(--orange); font-weight: 700; margin-left: 6px; }
+.editbar button { padding: 3px 9px; font-size: 12px; }
+.editbar .seg { display: inline-flex; }
+.editbar .seg button.on { background: var(--orange); color: #000; }
+.editbar .hint { flex: 1 1 260px; min-width: 0; }
+/* Huecos de la colocación libre */
+.grid .slot { border-radius: var(--radius); min-width: 0; }
+body.editing .grid .slot { border: 2px dashed rgba(255,255,255,.08); }
+body.editing .grid .slot:hover { border-color: rgba(255,153,0,.5); }
+.grid .slot.drag-over, .pad.add.drag-over { border-color: var(--orange) !important; background: rgba(255,153,0,.08); }
+.pad.dragging-me { opacity: .4; }
+.tab.drop-target { outline: 2px solid var(--orange); }
+/* Menú contextual */
+.ctx-menu { position: fixed; z-index: 1000; background: #151515; border: 1px solid var(--line); border-radius: 8px; padding: 4px; min-width: 190px; box-shadow: 0 8px 30px rgba(0,0,0,.6); display: flex; flex-direction: column; }
+.ctx-menu[hidden] { display: none; }
+.ctx-menu button { text-align: left; background: none; border: none; padding: 7px 10px; border-radius: 5px; width: 100%; font-size: 13px; }
+.ctx-menu button:hover:not(:disabled) { background: var(--blood); }
+.ctx-menu button small { color: var(--grey); float: right; margin-left: 12px; }
+.ctx-menu hr { border: none; border-top: 1px solid var(--line); margin: 3px 0; }
+.ctx-menu .sub { position: relative; }
+.ctx-menu .sub > span { display: block; padding: 7px 10px; font-size: 13px; cursor: default; border-radius: 5px; }
+.ctx-menu .sub:hover > span { background: #2a2a2a; }
+.ctx-menu .subm { display: none; position: absolute; left: 100%; top: 0; background: #151515; border: 1px solid var(--line); border-radius: 8px; padding: 4px; min-width: 170px; max-height: 60vh; overflow-y: auto; }
+.ctx-menu .sub:hover .subm { display: block; }
+/* Imagen propia de fondo, con el texto encima */
+.pad .bgimg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; pointer-events: none; }
+.pad.img-bg::before { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,.8), rgba(0,0,0,.05) 60%); z-index: 0; pointer-events: none; }
+.pad.img-bg .name, .pad.img-bg .meta, .pad.img-bg .progress { z-index: 1; }
+.pad.img-bg .name { text-align: left !important; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+.pad.img-bottom img.icon, .pad.img-bottom .icon { margin: 4px 0 0; }
+.pad.img-bottom { justify-content: center; }
+/* Etiquetas de canales */
+.badge.chans { background: #2a2a2a; color: var(--white); }
+.badge.video { background: #16324f; color: #cfe3ff; }
+.badge.mlock { background: var(--orange); color: #000; }
+/* Candado de Monitorizar */
+.pad.mlocked { filter: saturate(.6); cursor: not-allowed; }
+.pad.mlocked::after { content: '🔒'; position: absolute; right: 6px; bottom: 6px; font-size: 18px; z-index: 2; filter: drop-shadow(0 1px 2px #000); }
+.player.mlocked { border-left-color: var(--orange); }
+.player button:disabled { opacity: .35; }
+/* «Sonando» con forma de onda y cursor */
+.player .wave { position: relative; height: 30px; margin: 5px 0 3px; background: #000; border-radius: 4px; overflow: hidden; cursor: pointer; touch-action: none; }
+.player .wave canvas { width: 100%; height: 100%; display: block; }
+.player .wave .seg { position: absolute; top: 0; bottom: 0; background: rgba(191,25,13,.18); pointer-events: none; }
+.player .wave .head { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 4px #fff; pointer-events: none; }
+.player .ctl { gap: 4px; font-size: 11px; }
+.player .ctl input[type=range] { flex: 1; min-width: 0; width: auto; }
+.player .ctl input.rate { flex: .7; }
+/* La barra superior nunca se sale de la ventana: los botones se encogen y, si hace falta, bajan de línea. */
+.actions { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 1320px) { .actions { gap: 4px; } .actions button { padding: 6px 9px; font-size: 12px; } .topbar { gap: 10px; } }
+.man-body .two { display: flex; gap: 10px; flex-wrap: wrap; }
+.man-body .two figure { flex: 1 1 180px; max-width: 260px; }

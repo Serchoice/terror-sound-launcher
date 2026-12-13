@@ -59,3 +59,18 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **🎧 Monitorizar** (Ctrl+M): todo lo que pulses suena solo por los auriculares, sin luces, hasta que lo vuelvas a pulsar.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
+
+## Novedades v0.6
+
+- **Toggle de secuencias arreglado**: el segundo toque apaga la secuencia entera aunque ya haya hecho todos sus pasos (sonidos, secuencias que lanzó y luces). Las luces fijas (colores, intensidades, ambientes) vuelven a como estaban al apagarlas, también en los botones de luz.
+- **Mover, copiar y pegar botones** entre categorías: arrastrar a una pestaña (se abre si te quedas encima), Ctrl al soltar = copiar, clic derecho (copiar, cortar, duplicar, pegar, mover a, copiar a) y Ctrl+C / Ctrl+X / Ctrl+V.
+- **Colocación automática o libre** en modo edición (huecos donde quieras) y ordenar por nombre, tipo o color.
+- **Grupos con luces** (botones de luz creados) y **volumen propio** de cada sonido dentro del grupo.
+- **Imagen propia de fondo** con el texto encima (o pequeña encima / debajo del texto).
+- Etiquetas **ESTÉREO**, **MONO** y **🎞 VÍDEO** además de 5.1.
+- **Sonando** con forma de onda: clic o arrastrar para ir a otro momento, y velocidad/tono en directo.
+- **Candado de Monitorizar**: lo que ya sonaba para el público queda bloqueado 🔒 hasta desactivarlo.
+- **Guardar copia todo** a la carpeta del proyecto (sonidos, imágenes, fondos y efectos de luz de la biblioteca que usa).
+- **Biblioteca de efectos**: gestionar (renombrar, borrar varios, exportar) y aviso para sobrescribir si el nombre ya existe (también en importar y plantillas).
+- **Mando móvil**: el botón que suena se ilumina y «Sonando» se actualiza aunque el PC esté minimizado; menú ☰ que se cierra; control en directo de cada sonido (forma de onda, volumen, velocidad, solo, fundir, parar); **✎ Editar** botones desde el móvil; elegir la red del QR para usarlo con la **zona wifi del móvil** cuando no hay wifi.
+- Prueba: `xvfb-run -a electron --no-sandbox tests/smoke-v6.js <carpeta con estereo.wav, mono.wav, prueba-5.1.wav y video.mp4>`.

@@ -22,10 +22,17 @@ function lanAddresses() {
     }
   }
   // Prioriza redes domésticas típicas (192.168.x.x) frente a adaptadores virtuales.
-  out.sort((a, b) => (b.address.startsWith('192.168.') - a.address.startsWith('192.168.')) || (/virtual|vmware|vbox|hyper-v|wsl/i.test(a.name) - /virtual|vmware|vbox|hyper-v|wsl/i.test(b.name)));
+  out.sort((a, b) => (/^(192\.168\.|172\.20\.10\.)/.test(b.address) - /^(192\.168\.|172\.20\.10\.)/.test(a.address)) || (/virtual|vmware|vbox|hyper-v|wsl/i.test(a.name) - /virtual|vmware|vbox|hyper-v|wsl/i.test(b.name)));
   return out;
 }
 
+// Nombre amable de cada red. La zona wifi del iPhone usa 172.20.10.x; la de Android suele ser 192.168.43.x u otra privada.
+function netLabel(a) {
+  if (a.address.startsWith('172.20.10.')) return `Zona wifi de un iPhone (${a.name})`;
+  if (a.address.startsWith('192.168.43.') || a.address.startsWith('192.168.137.')) return `Zona wifi de un móvil Android o del PC (${a.name})`;
+  if (/^(169\.254\.)/.test(a.address)) return `Sin red (${a.name})`;
+  return a.name;
+}
 function safeEqual(a, b) {
   const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
@@ -67,12 +74,14 @@ class RemoteServer {
     this.server = null; this.wss = null; this.onClients(0);
   }
 
-  async info() {
+  // host: la red elegida para el QR (wifi del local, zona wifi del móvil, cable…).
+  async info(host) {
     const addrs = lanAddresses();
-    const host = addrs[0]?.address || '127.0.0.1';
+    if (!host || !addrs.some(a => a.address === host)) host = addrs[0]?.address || '127.0.0.1';
     const url = `http://${host}:${this.port}/?k=${encodeURIComponent(this.key)}`;
     const qr = await QRCode.toDataURL(url, { margin: 1, width: 360, color: { dark: '#000000', light: '#ffffff' } });
-    return { running: this.running, port: this.port, url, qr, addresses: addrs.map(a => `http://${a.address}:${this.port}/`), clients: this.clientCount() };
+    return { running: this.running, port: this.port, url, qr, host, networks: addrs.map(a => ({ address: a.address, name: a.name, label: netLabel(a) })),
+      addresses: addrs.map(a => `http://${a.address}:${this.port}/`), clients: this.clientCount() };
   }
   clientCount() { return this.wss ? [...this.wss.clients].filter(c => c.authed).length : 0; }
 

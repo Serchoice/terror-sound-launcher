@@ -89,12 +89,31 @@ function renderTitle() {
   $('#projectName').textContent = (state.project.name || 'Sin título') + (state.filePath ? ` — ${state.filePath}` : '');
 }
 async function save(saveAs = false) {
+  snapshotLibraryEffects();
   const p = await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs });
-  if (p) {
-    state.filePath = p; localStorage.setItem('tsl.lastProject', p);
-    if (!state.project.name || state.project.name === 'Sin título') state.project.name = basename(p);
-    dirty(); status('Proyecto guardado: ' + p);
+  if (!p) return;
+  state.filePath = p; localStorage.setItem('tsl.lastProject', p);
+  if (!state.project.name || state.project.name === 'Sin título') state.project.name = basename(p);
+  dirty(); status('Proyecto guardado: ' + p);
+  // Guardar = copiar a la carpeta del proyecto todo lo que use (sonidos, imágenes de botones, fondo)
+  // y enlazar el proyecto a esas copias. Se puede desactivar en ⚙ Configuración.
+  if (state.project.settings.copyOnSave === false) return;
+  const files = projectFiles();
+  if (!files.length) return;
+  const r = await window.tsl.syncProjectFiles({ projectFile: p, name: state.project.name || basename(p), files: files.map(f => ({ path: f.path, kind: f.kind })) });
+  if (!r || r.error) { status('Proyecto guardado, pero no se pudieron copiar los archivos: ' + (r?.error || '')); return; }
+  let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
+  if (changed) {
+    await window.tsl.saveProject({ filePath: p, data: state.project, saveAs: false });
+    await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
   }
+  status(`✔ Proyecto guardado: ${p}${r.copied ? ` · ${r.copied} archivo(s) copiados a ${r.dir}` : ' · todos los archivos ya estaban en su carpeta'}${r.missing?.length ? ` · ⚠ ${r.missing.length} no encontrados` : ''}`);
+}
+// Copia dentro del proyecto los efectos de luz de tu biblioteca que usa, para que viajen con él.
+function snapshotLibraryEffects() {
+  const used = new Set(); const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'effect' && typeof v === 'string' && v.startsWith('lib:')) used.add(v.slice(4)); else scan(v); } };
+  scan(state.project.categories);
+  state.project.libCopies = [...used].map(id => state.library.find(e => e.id === id) || state.project.libCopies?.find(e => e.id === id)).filter(Boolean).map(e => structuredClone(e));
 }
 async function load(path) {
   const r = await window.tsl.openProject(path);
@@ -160,16 +179,16 @@ function renderTabs() {
     t.ondblclick = () => state.editing && editCategory(i);
     t.oncontextmenu = (e) => { e.preventDefault(); if (state.editing) editCategory(i); };
     // Soltar un botón sobre una pestaña lo mueve a esa categoría (Ctrl = copia).
-    t.ondragover = (e) => { if (dragItemId) { e.preventDefault(); t.classList.add('drop-target'); } };
-    t.ondragleave = () => t.classList.remove('drop-target');
+    // Mantener un botón arrastrado encima de la pestaña la abre, para soltarlo en el sitio exacto.
+    t.ondragover = (e) => {
+      if (!dragItemId) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+      if (!t.classList.contains('drop-target')) { t.classList.add('drop-target'); clearTimeout(tabHoverT); if (i !== state.activeCat) tabHoverT = setTimeout(() => { state.activeCat = i; renderTabs(); renderGrid(); }, 700); }
+    };
+    t.ondragleave = () => { t.classList.remove('drop-target'); clearTimeout(tabHoverT); };
     t.ondrop = (e) => {
-      t.classList.remove('drop-target');
+      t.classList.remove('drop-target'); clearTimeout(tabHoverT);
       if (!dragItemId) return; e.preventDefault(); e.stopPropagation();
-      const from = cat(); const idx = from.items.findIndex(x => x.id === dragItemId);
-      if (idx < 0 || c === from) return;
-      if (e.ctrlKey) c.items.push({ ...structuredClone(from.items[idx]), id: uid() });
-      else c.items.push(from.items.splice(idx, 1)[0]);
-      dragItemId = null; dirty(); render();
+      dropItem(c, e.ctrlKey, { end: true });
     };
     el.appendChild(t);
   }
@@ -182,8 +201,13 @@ function renderTabs() {
   }
 }
 
-let dragItemId = null;
-function isActive(it) { return engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id); }
+let dragItemId = null, dragFromCat = null, hoverItemId = null, tabHoverT = 0;
+function isActive(it, depth = 0) {
+  if (!it) return false;
+  if (engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id)) return true;
+  // Una secuencia sigue «encendida» mientras suene o luzca algo que lanzó.
+  return depth < 4 && [...(sequencer.children.get(it.id) || [])].some(k => isActive(findItem(k), depth + 1));
+}
 // Icono del botón: emoji o imagen propia.
 function iconHtml(icon, cls = 'icon') {
   if (!icon) return '';
@@ -196,7 +220,9 @@ function renderGrid() {
   g.style.setProperty('--cols', s.cols); g.style.setProperty('--row-h', s.rowHeight + 'px');
   const c = cat();
   const waiting = new Set(sequencer.waiting().map(w => w.id));
-  c.items.forEach((it) => {
+  const free = c.layout === 'free';
+  renderEditBar();
+  const makePad = (it) => {
     const d = document.createElement('div');
     d.className = 'pad';
     d.dataset.id = it.id;
@@ -215,7 +241,10 @@ function renderGrid() {
     if (it.type === 'sound') {
       const info = engine.info.get(it.file);
       const out = engine.output(it.output);
+      if (VIDEO_RE.test(it.file || '')) badges.push('<span class="badge video" title="Sonido de un archivo de vídeo">🎞 VÍDEO</span>');
       if (info && info.channels > 2) badges.push(`<span class="badge surround" title="Archivo multicanal: cada canal sale por su altavoz">${layoutName(info.channels)}</span>`);
+      else if (info?.channels === 2) badges.push('<span class="badge chans" title="Archivo estéreo (2 canales)">ESTÉREO</span>');
+      else if (info?.channels === 1) badges.push('<span class="badge chans" title="Archivo mono (1 canal)">MONO</span>');
       if (it.motion && it.motion !== 'none') badges.push(`<span class="badge route" title="${esc(MOTIONS[it.motion]?.label)}">⟳ mov.</span>`);
       else if (it.route?.length && out) {
         const ok = it.route.filter(i => i < out.channels);
@@ -226,39 +255,191 @@ function renderGrid() {
       if (it.loop) badges.push('<span class="badge loop">↻</span>');
       if (state.project.outputs.length > 1 && out) badges.push(`<span class="badge">${esc(out.cfg.name)}</span>`);
     }
-    if (it.locked) badges.push('<span class="badge" title="Protegido: no le afectan Parar todo ni Fundir todo">🔒</span>');
+    if (it.locked) badges.push('<span class="badge" title="Protegido: no le afectan Parar todo ni Fundir todo">🛡</span>');
+    if (isMonitorLocked(it.id)) { d.classList.add('mlocked'); badges.push('<span class="badge mlock" title="Bloqueado mientras monitorizas: ya sonaba para el público">🔒</span>'); }
     if (it.key) badges.push(`<span class="badge key">${esc(it.key)}</span>`);
     if (it.icon) d.classList.add('has-icon');
-    d.innerHTML = `<div class="meta">${badges.join('')}</div>${iconHtml(it.icon)}<div class="name">${esc(it.name)}</div><div class="progress"></div>`;
+    // Imagen propia: de fondo con el texto encima (por defecto), o pequeña encima / debajo del texto.
+    const img = it.icon?.startsWith('img:'); const mode = img ? (it.iconMode || 'bg') : 'top';
+    if (img && mode === 'bg') d.classList.add('img-bg');
+    const ico = img && mode === 'bg' ? iconHtml(it.icon, 'bgimg') : iconHtml(it.icon);
+    d.innerHTML = mode === 'bottom'
+      ? `<div class="meta">${badges.join('')}</div><div class="name">${esc(it.name)}</div>${ico}<div class="progress"></div>`
+      : `${mode === 'bg' ? ico : ''}<div class="meta">${badges.join('')}</div>${mode === 'bg' ? '' : ico}<div class="name">${esc(it.name)}</div><div class="progress"></div>`;
+    if (mode === 'bottom') d.classList.add('img-bottom');
     d.onmousedown = (e) => {
       if (state.editing || e.button === 1) return;
       e.preventDefault();
       if (e.altKey && e.button === 0) return preview(it);
       trigger(it, e.button === 2 ? it.right : it.left);
     };
-    d.oncontextmenu = (e) => e.preventDefault();
+    d.oncontextmenu = (e) => { e.preventDefault(); if (state.editing) padMenu(e, it); };
+    d.onmouseenter = () => { hoverItemId = it.id; }; d.onmouseleave = () => { if (hoverItemId === it.id) hoverItemId = null; };
     d.onclick = () => { if (state.editing) editAny(it); };
     d.draggable = state.editing;
-    d.ondragstart = (e) => { dragItemId = it.id; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', it.id); };
-    d.ondragend = () => { dragItemId = null; };
-    d.ondragover = (e) => { if (dragItemId && dragItemId !== it.id) { e.preventDefault(); d.classList.add('drag-over'); } };
+    d.ondragstart = (e) => { dragItemId = it.id; dragFromCat = c; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', it.id); d.classList.add('dragging-me'); };
+    d.ondragend = () => { dragItemId = null; dragFromCat = null; d.classList.remove('dragging-me'); clearTimeout(tabHoverT); };
+    d.ondragover = (e) => { if (dragItemId && dragItemId !== it.id) { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; d.classList.add('drag-over'); } };
     d.ondragleave = () => d.classList.remove('drag-over');
     d.ondrop = (e) => {
       d.classList.remove('drag-over');
       if (!dragItemId) return; e.preventDefault(); e.stopPropagation();
-      const items = cat().items; const from = items.findIndex(x => x.id === dragItemId); const to = items.findIndex(x => x.id === it.id);
-      if (from < 0 || to < 0) return;
-      if (e.ctrlKey) items.splice(to, 0, { ...structuredClone(items[from]), id: uid() });
-      else { const [m] = items.splice(from, 1); items.splice(to, 0, m); }
-      dragItemId = null; dirty(); renderGrid();
+      dropItem(c, e.ctrlKey, free ? { pos: it.pos } : { before: it.id });
     };
-    g.appendChild(d);
-  });
+    return d;
+  };
+  if (free) {
+    // Colocación libre: cada botón en su casilla; los huecos se ven (y aceptan botones) en modo edición.
+    assignFreePositions(c);
+    const cols = Math.max(1, Number(s.cols) || 6);
+    const byPos = new Map(c.items.map(it => [it.pos, it]));
+    const last = c.items.reduce((m, it) => Math.max(m, it.pos), -1);
+    const cells = (Math.floor(last / cols) + 1 + (state.editing ? 1 : 0)) * cols;
+    for (let i = 0; i < cells; i++) {
+      const it = byPos.get(i);
+      if (it) { g.appendChild(makePad(it)); continue; }
+      const slot = document.createElement('div'); slot.className = 'slot'; slot.dataset.pos = i;
+      if (state.editing) {
+        slot.title = 'Hueco libre: suelta aquí un botón · clic derecho para pegar';
+        slot.ondragover = (e) => { if (dragItemId) { e.preventDefault(); slot.classList.add('drag-over'); } };
+        slot.ondragleave = () => slot.classList.remove('drag-over');
+        slot.ondrop = (e) => { slot.classList.remove('drag-over'); if (!dragItemId) return; e.preventDefault(); e.stopPropagation(); dropItem(c, e.ctrlKey, { pos: i }); };
+        slot.oncontextmenu = (e) => { e.preventDefault(); slotMenu(e, i); };
+        slot.ondblclick = () => addChooser(i);
+      }
+      g.appendChild(slot);
+    }
+  } else c.items.forEach(it => g.appendChild(makePad(it)));
   if (state.editing || c.items.length === 0) {
     const add = document.createElement('div'); add.className = 'pad add'; add.textContent = '+'; add.title = 'Añadir sonidos, un grupo o una secuencia (o arrastra archivos aquí)';
-    add.onclick = addChooser;
+    add.onclick = () => addChooser();
+    add.oncontextmenu = (e) => { e.preventDefault(); slotMenu(e, null); };
+    add.ondragover = (e) => { if (dragItemId) { e.preventDefault(); add.classList.add('drag-over'); } };
+    add.ondragleave = () => add.classList.remove('drag-over');
+    add.ondrop = (e) => { add.classList.remove('drag-over'); if (!dragItemId) return; e.preventDefault(); e.stopPropagation(); dropItem(c, e.ctrlKey, { end: true }); };
     g.appendChild(add);
   }
+}
+
+
+// ---------------- Mover, copiar y pegar botones ----------------
+// Orden de los botones de una categoría (en colocación libre, por casilla).
+function orderedItems(c) { return c.layout === 'free' ? [...c.items].sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9)) : c.items; }
+function assignFreePositions(c) {
+  const used = new Set();
+  for (const it of c.items) { if (Number.isInteger(it.pos) && it.pos >= 0 && !used.has(it.pos)) used.add(it.pos); else it.pos = null; }
+  let k = 0; for (const it of c.items) if (it.pos == null) { while (used.has(k)) k++; it.pos = k; used.add(k); }
+}
+const firstFree = (c, from = 0) => { const used = new Set(c.items.map(x => x.pos)); let k = Math.max(0, from); while (used.has(k)) k++; return k; };
+const catOf = (id) => state.project.categories.find(c => c.items.some(x => x.id === id));
+const cloneItem = (it) => ({ ...structuredClone(it), id: uid() });
+// Suelta el botón arrastrado en la categoría c: { pos } casilla, { before } delante de otro, { end } al final.
+function dropItem(c, copy, where) {
+  const from = catOf(dragItemId); const it = from?.items.find(x => x.id === dragItemId);
+  dragItemId = null; if (!it) return;
+  placeItems(c, [it], { copy, from, ...where });
+  dirty(); render();
+}
+// Coloca botones en una categoría (moviéndolos o copiándolos). Al mover conservan su identidad,
+// así las secuencias, grupos y shows que los usan siguen funcionando.
+function placeItems(c, list, { copy = false, from = null, pos = null, before = null, end = false } = {}) {
+  const placed = [];
+  for (const orig of list) {
+    let it = orig;
+    if (copy) it = cloneItem(orig);
+    else { const src = from || catOf(orig.id); if (src) { const k = src.items.indexOf(orig); if (k >= 0) src.items.splice(k, 1); } }
+    if (c.layout === 'free') {
+      assignFreePositions(c);
+      let target = pos != null ? pos + placed.length : null;
+      const occupant = target != null ? c.items.find(x => x.pos === target) : null;
+      if (target == null) target = firstFree(c);
+      else if (occupant) { if (!copy && from === c && orig.pos != null) occupant.pos = orig.pos; else occupant.pos = firstFree(c, target + 1); }
+      it.pos = target; c.items.push(it);
+    } else {
+      it.pos = null;
+      const k = before ? c.items.findIndex(x => x.id === before) : -1;
+      if (k >= 0 && !end) c.items.splice(k + placed.length, 0, it); else c.items.push(it);
+    }
+    placed.push(it);
+  }
+  return placed;
+}
+function copyItems(ids, cut = false) {
+  const list = ids.map(findItem).filter(Boolean);
+  if (!list.length) return;
+  state.clip = { items: list.map(x => structuredClone(x)), cut: cut ? list.map(x => x.id) : null };
+  status(`${cut ? '✂ Cortado' : '📋 Copiado'}: ${list.map(x => x.name).join(', ')}. Ve a otra categoría (o a un hueco) y pega con Ctrl+V o clic derecho › Pegar.`);
+  renderEditBar();
+}
+function pasteItems(pos = null) {
+  if (!state.clip?.items?.length) { status('No hay botones copiados.'); return; }
+  const c = cat();
+  if (state.clip.cut) {
+    // Cortar y pegar = mover (mismo botón, mismo id).
+    const list = state.clip.cut.map(findItem).filter(Boolean);
+    placeItems(c, list, { pos }); state.clip = null;
+    status(`✔ ${list.length} botón(es) movido(s) a «${c.name}»`);
+  } else {
+    const list = placeItems(c, state.clip.items, { copy: true, pos });
+    status(`✔ ${list.length} botón(es) pegado(s) en «${c.name}»`);
+  }
+  dirty(); render();
+}
+function sortItems(by) {
+  const c = cat(); const key = { name: (x) => x.name.toLowerCase(), type: (x) => (x.type || 'sound') + x.name.toLowerCase(), color: (x) => x.color + x.name.toLowerCase() }[by];
+  const sorted = [...orderedItems(c)].sort((a, b) => key(a).localeCompare(key(b), 'es'));
+  c.items.splice(0, c.items.length, ...sorted);
+  if (c.layout === 'free') c.items.forEach((x, i) => { x.pos = i; });
+  dirty(); render(); status('Botones ordenados');
+}
+function setLayout(mode) {
+  const c = cat();
+  if (mode === 'free' && c.layout !== 'free') { c.items.forEach((x, i) => { x.pos = i; }); }
+  if (mode === 'auto' && c.layout === 'free') { const o = orderedItems(c); c.items.splice(0, c.items.length, ...o); c.items.forEach(x => { x.pos = null; }); }
+  c.layout = mode; dirty(); render();
+  status(mode === 'free' ? 'Colocación libre: arrastra cada botón a la casilla que quieras (los huecos se quedan vacíos).' : 'Colocación automática: los botones se colocan seguidos, en orden.');
+}
+function renderEditBar() {
+  const bar = $('#editBar'); if (!bar) return;
+  bar.hidden = !state.editing; if (!state.editing) return;
+  const c = cat(); const free = c.layout === 'free'; const n = state.clip?.items?.length || 0;
+  bar.innerHTML = `<span class="lbl">Colocación</span><div class="seg"><button data-l="auto" class="${free ? '' : 'on'}" title="Los botones se colocan seguidos, en orden">Automática</button><button data-l="free" class="${free ? 'on' : ''}" title="Cada botón en la casilla que quieras, con huecos">Libre</button></div>
+    <span class="lbl">Ordenar</span><button data-s="name" title="Por nombre">A→Z</button><button data-s="type" title="Sonidos, grupos, secuencias, luces…">Tipo</button><button data-s="color">Color</button>
+    <button data-a="paste" ${n ? '' : 'disabled'} title="Ctrl+V">📋 Pegar${n ? ` (${n})` : ''}</button>
+    <span class="hint" title="Arrastra un botón para moverlo (con Ctrl, para copiarlo). Suéltalo encima de una pestaña para llevarlo a otra categoría. Clic derecho: copiar, cortar, pegar, mover a…">Arrastra = mover · Ctrl = copiar · pestaña = otra categoría · clic derecho = más</span>`;
+  bar.querySelectorAll('[data-l]').forEach(b => b.onclick = () => setLayout(b.dataset.l));
+  bar.querySelectorAll('[data-s]').forEach(b => b.onclick = () => sortItems(b.dataset.s));
+  bar.querySelector('[data-a=paste]').onclick = () => pasteItems();
+}
+// Menú contextual (clic derecho en modo edición).
+function showMenu(e, entries) {
+  const m = $('#ctxMenu');
+  m.innerHTML = entries.map((x, i) => x === '-' ? '<hr>' : x.sub ? `<div class="sub"><span>${x.label} ▸</span><div class="subm">${x.sub.map((y, j) => `<button data-i="${i}" data-j="${j}">${esc(y.label)}</button>`).join('')}</div></div>` : `<button data-i="${i}" ${x.disabled ? 'disabled' : ''} class="${x.danger ? 'danger' : ''}">${x.label}</button>`).join('');
+  m.hidden = false;
+  const W = innerWidth, H = innerHeight; const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, W - r.width - 8) + 'px'; m.style.top = Math.min(e.clientY, H - r.height - 8) + 'px';
+  m.querySelectorAll('button').forEach(b => b.onclick = () => { m.hidden = true; const x = entries[Number(b.dataset.i)]; (b.dataset.j != null ? x.sub[Number(b.dataset.j)].run : x.run)(); });
+  const close = (ev) => { if (!m.contains(ev.target)) { m.hidden = true; document.removeEventListener('mousedown', close, true); } };
+  setTimeout(() => document.addEventListener('mousedown', close, true), 0);
+}
+function padMenu(e, it) {
+  const others = state.project.categories.filter(c => !c.items.includes(it));
+  showMenu(e, [
+    { label: '✎ Editar…', run: () => editAny(it) },
+    { label: '📋 Copiar <small>Ctrl+C</small>', run: () => copyItems([it.id]) },
+    { label: '✂ Cortar <small>Ctrl+X</small>', run: () => copyItems([it.id], true) },
+    { label: '⧉ Duplicar aquí', run: () => { placeItems(cat(), [it], { copy: true, before: it.id, pos: cat().layout === 'free' ? it.pos + 1 : null }); dirty(); render(); } },
+    { label: '📥 Pegar aquí', disabled: !state.clip, run: () => pasteItems(cat().layout === 'free' ? it.pos : null) },
+    '-',
+    { label: '➜ Mover a', sub: others.map(c => ({ label: (c.hidden ? '🔒 ' : '') + c.name, run: () => { placeItems(c, [it]); dirty(); render(); status(`✔ «${it.name}» movido a «${c.name}»`); } })) },
+    { label: '⧉ Copiar a', sub: others.map(c => ({ label: (c.hidden ? '🔒 ' : '') + c.name, run: () => { placeItems(c, [it], { copy: true }); dirty(); render(); status(`✔ Copia de «${it.name}» en «${c.name}»`); } })) },
+  ].filter(x => !x.sub || x.sub.length));
+}
+function slotMenu(e, pos) {
+  showMenu(e, [
+    { label: '📥 Pegar aquí', disabled: !state.clip, run: () => pasteItems(pos) },
+    { label: '+ Añadir botón aquí…', run: () => addChooser(pos) },
+  ]);
 }
 
 function renderPlayers() {
@@ -278,18 +459,51 @@ function renderPlayers() {
     el.appendChild(d);
   }
   for (const p of list) {
-    const d = document.createElement('div'); d.className = 'player' + (engine.soloId === p.id ? ' solo' : '') + (p.preview ? ' preview' : ''); d.dataset.pid = p.id;
+    const locked = isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent));
+    const d = document.createElement('div'); d.className = 'player' + (engine.soloId === p.id ? ' solo' : '') + (p.preview ? ' preview' : '') + (locked ? ' mlocked' : ''); d.dataset.pid = p.id;
     d.style.setProperty('--pc', p.item.color === '#000000' ? '#bf190d' : p.item.color);
-    d.innerHTML = `<div class="row"><span class="t">${p.preview ? '🎧 ' : ''}${esc(p.item.name)}</span><span class="time"></span>
+    d.innerHTML = `<div class="row"><span class="t">${locked ? '<span title="Bloqueado mientras monitorizas">🔒</span> ' : ''}${p.preview ? '🎧 ' : ''}${esc(p.item.name)}</span><span class="time"></span>
       <button data-a="solo" title="Solo: silencia los demás mientras está activo">S</button>
-      <button data-a="fade" title="Fundir y parar">Fade</button><button data-a="stop" class="danger" title="Parar">■</button></div>
-      <div class="pbar"><i></i></div><input type="range" min="0" max="150" value="${p.item.volume ?? 100}" title="Volumen de este reproductor">`;
+      <button data-a="fade" title="Fundir y parar" ${locked ? 'disabled' : ''}>Fade</button><button data-a="stop" class="danger" title="Parar" ${locked ? 'disabled' : ''}>■</button></div>
+      <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto"><canvas></canvas><i class="seg"></i><i class="head"></i></div>
+      <div class="row ctl"><span title="Volumen">🔊</span><input type="range" data-a="vol" min="0" max="150" value="${Math.round(p.volPct ?? p.item.volume ?? 100)}" title="Volumen de este reproductor"><span title="Velocidad y tono">⏩</span><input type="range" data-a="rate" min="50" max="200" value="${Math.round(p.rate * 100)}" title="Velocidad y tono (doble clic = normal)" class="rate"></div>`;
     d.querySelector('[data-a=solo]').onclick = () => engine.solo(p.id);
     d.querySelector('[data-a=fade]').onclick = () => engine.stopPlayer(p.id, Number(p.item.fadeOut) || state.project.settings.defaultFade);
     d.querySelector('[data-a=stop]').onclick = () => engine.stopPlayer(p.id, 0);
-    d.querySelector('input').oninput = (e) => engine.setPlayerVolume(p.id, e.target.value);
+    d.querySelector('[data-a=vol]').oninput = (e) => engine.setPlayerVolume(p.id, e.target.value);
+    const rate = d.querySelector('[data-a=rate]');
+    rate.oninput = () => engine.setPlayerRate(p.id, rate.value / 100);
+    rate.ondblclick = () => { rate.value = 100; engine.setPlayerRate(p.id, 1); };
+    drawWave(d.querySelector('.wave'), p);
     el.appendChild(d);
   }
+}
+function renderPlayersValues() {
+  for (const p of engine.players.values()) {
+    const row = document.querySelector(`.player[data-pid="${p.id}"]`); if (!row) continue;
+    const v = row.querySelector('[data-a=vol]'), r = row.querySelector('[data-a=rate]');
+    if (v && document.activeElement !== v) v.value = Math.round(p.volPct ?? 100);
+    if (r && document.activeElement !== r) r.value = Math.round(p.rate * 100);
+  }
+}
+// Forma de onda de cada sonido en «Sonando»: clic o arrastrar = llevar el sonido a ese punto.
+function fileDuration(p) { return engine.info.get(p.item.file)?.duration || p.end || p.duration || 1; }
+function waveFrac(p, pos) { return Math.max(0, Math.min(1, (p.offset + pos) / fileDuration(p))); }
+async function drawWave(box, p) {
+  const total = fileDuration(p);
+  const seg = box.querySelector('.seg'); seg.style.left = (p.offset / total * 100) + '%'; seg.style.width = (p.duration / total * 100) + '%';
+  const seekAt = (e) => {
+    const r = box.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total;
+    engine.seek(p.id, t - p.offset);
+  };
+  box.onpointerdown = (e) => { if (p.stopping) return; box.setPointerCapture(e.pointerId); seekAt(e); box.onpointermove = (ev) => { if (ev.buttons) seekAt(ev); }; };
+  box.onpointerup = () => { box.onpointermove = null; };
+  const peaks = await engine.peaks(p.item.file, 200);
+  const cv = box.querySelector('canvas'); if (!peaks || !cv.isConnected) return;
+  const w = cv.width = cv.clientWidth * devicePixelRatio || 400, h = cv.height = cv.clientHeight * devicePixelRatio || 40;
+  const g = cv.getContext('2d'); g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(255,153,0,.75)';
+  const bw = w / peaks.length;
+  peaks.forEach((v, i) => { const bh = Math.max(1, v * h * 0.95); g.fillRect(i * bw, (h - bh) / 2, Math.max(1, bw - 0.5), bh); });
 }
 
 function renderGo() {
@@ -309,31 +523,38 @@ function renderMeters() {
 }
 
 // Bucle de animación: progreso de botones, reproductores y medidores.
-let lastStatus = 0;
-function tick(ts) {
+// Qué botones están encendidos (y su progreso 0–1): lo usan la rejilla y el mando móvil.
+function computePlaying() {
   const playingItems = new Map();
   for (const p of engine.players.values()) {
     const pos = p.position();
     const prog = p.duration ? pos / p.duration : 0;
     if (!p.stopping) { playingItems.set(p.item.id, prog); if (p.parent) playingItems.set(p.parent, Math.max(prog, playingItems.get(p.parent) || 0)); }
+  }
+  for (const r of sequencer.runs.values()) {
+    if (r.show) { const t = r.clock ? r.clock() : 0; const d = Math.max(r.duration || 0, (r.from || 0) + (r.master?.duration || 0)) || 1; playingItems.set(r.seq.id, Math.min(1, t / d)); continue; }
+    const n = r.seq.steps?.length || 0;
+    playingItems.set(r.seq.id, n ? r.idx / n : 0);
+  }
+  // Botones encendidos sin sonido (luces fijas, secuencias que ya lanzaron todo pero siguen sonando o luciendo).
+  for (const it of allItems()) if (!playingItems.has(it.id) && (lights.isRunning(it.id) || (it.type === 'sequence' && isActive(it)))) playingItems.set(it.id, 1);
+  return playingItems;
+}
+function tick() {
+  const playingItems = computePlaying();
+  for (const p of engine.players.values()) {
     const row = document.querySelector(`.player[data-pid="${p.id}"]`);
-    if (row) {
-      row.querySelector('.time').textContent = p.item.loop ? `↻ ${fmt(pos)}` : `-${fmt(p.duration - pos)}`;
-      row.querySelector('.pbar i').style.width = (prog * 100) + '%';
-      row.classList.toggle('stopping', p.stopping);
-    }
+    if (!row) continue;
+    const pos = p.position(); const prog = p.duration ? pos / p.duration : 0;
+    row.querySelector('.time').textContent = p.item.loop ? `↻ ${fmt(pos)}` : `-${fmt(p.duration - pos)}`;
+    const head = row.querySelector('.wave .head'); if (head) head.style.left = (waveFrac(p, pos) * 100) + '%';
+    row.classList.toggle('stopping', p.stopping);
   }
   for (const r of sequencer.runs.values()) {
     const row = document.querySelector(`.player[data-seq="${r.seq.id}"] .seqstep`);
-    if (r.show) {
-      const t = r.clock ? r.clock() : 0; const d = Math.max(r.duration || 0, (r.from || 0) + (r.master?.duration || 0)) || 1;
-      playingItems.set(r.seq.id, Math.min(1, t / d));
-      if (row) row.textContent = `${fmt(t)} / ${fmt(d)}`;
-      continue;
-    }
-    const n = r.seq.steps?.length || 0;
-    playingItems.set(r.seq.id, n ? r.idx / n : 0);
-    if (row) row.textContent = r.waitingGo ? 'espera GO' : `paso ${Math.min(r.idx + 1, n)}/${n}`;
+    if (!row) continue;
+    if (r.show) { const t = r.clock ? r.clock() : 0; const d = Math.max(r.duration || 0, (r.from || 0) + (r.master?.duration || 0)) || 1; row.textContent = `${fmt(t)} / ${fmt(d)}`; }
+    else { const n = r.seq.steps?.length || 0; row.textContent = r.waitingGo ? 'espera GO' : `paso ${Math.min(r.idx + 1, n)}/${n}`; }
   }
   for (const pad of document.querySelectorAll('.pad[data-id]')) {
     const v = playingItems.get(pad.dataset.id);
@@ -344,15 +565,14 @@ function tick(ts) {
     const o = engine.outputs.get(m.dataset.out);
     if (o) m.querySelector('i').style.width = Math.min(100, o.level() * 100) + '%';
   }
-  if (state.remoteClients > 0 && ts - lastStatus > 250) { lastStatus = ts; publishStatus(playingItems); }
   requestAnimationFrame(tick);
 }
 
 // ---------------- Lanzar ----------------
 async function playItem(it, opts = {}) {
   if (it.type === 'group') return sequencer.playGroup(it, opts);
-  if (it.type === 'sequence') { if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
-  if (it.type === 'show') { if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
+  if (it.type === 'sequence') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
+  if (it.type === 'show') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
   if (it.type === 'light') { if (!state.monitor) await lights.start(opts.parent || it.id, it.hue); return []; }
   // Monitorizar: todo lo que se lance suena solo por la salida de preescucha (auriculares).
   if (state.monitor && engine.previewOutput() && !opts.outputId) opts = { ...opts, outputId: engine.previewOutput().cfg.id, monitor: true };
@@ -370,17 +590,25 @@ function stopItem(id, fade = 0) {
   const it = findItem(id);
   if (it?.type === 'sequence' || it?.type === 'show') sequencer.stop(id, true, fade || state.project.settings.defaultFade);
   else if (it?.type === 'light') lights.stop(id);
+  else if (it?.type === 'group') { engine.stopItem(id, fade); lights.stop(id); }
   else { engine.stopItem(id, fade); if (it?.hue?.effect && it.hue.stopWithSound) lights.stop(id); }
 }
 function stopEverything(fade = 0, exceptSeq = null) {
-  for (const [id, run] of [...sequencer.runs]) if (id !== exceptSeq && !run.seq.locked) sequencer.stop(id, false);
-  engine.stopAll(fade);
+  // Monitorizando: lo que ya sonaba para el público está bloqueado (🔒) y no se para.
+  const ml = (id) => isMonitorLocked(id);
+  for (const [id, run] of [...sequencer.runs]) if (id !== exceptSeq && !run.seq.locked && !ml(id)) sequencer.stop(id, false);
+  if (state.monitor) { for (const p of [...engine.players.values()]) if (!p.stopping && !p.item.locked && !ml(p.item.id) && !(p.parent && ml(p.parent))) engine.stopPlayer(p.id, fade); }
+  else engine.stopAll(fade);
   // Parar todo a mano también para los efectos de luz (salvo los protegidos) y las deja como estaban.
-  if (!exceptSeq) for (const owner of [...lights.owners.keys()]) if (!findItem(owner)?.locked) lights.stop(owner);
+  if (!exceptSeq) for (const owner of [...lights.owners.keys()]) if (!findItem(owner)?.locked && !ml(owner)) lights.stop(owner);
 }
+// ---------------- Candado de Monitorizar ----------------
+// Al activar Monitorizar, lo que ya sonaba (o lucía) para el público queda bloqueado hasta desactivarlo.
+const isMonitorLocked = (id) => !!(state.monitor && state.monitorLocked?.has(id));
 
 async function trigger(it, action) {
   engine.resumeAll();
+  if (isMonitorLocked(it.id)) { status(`🔒 «${it.name}» está bloqueado mientras monitorizas: ya sonaba para el público. Desactiva Monitorizar para tocarlo.`); return; }
   const fade = Number(it.fadeOut) || state.project.settings.defaultFade;
   const fadeIn = Number(it.fadeIn) || state.project.settings.defaultFade;
   const playing = isActive(it);
@@ -392,7 +620,7 @@ async function trigger(it, action) {
     return lights.start(it.id, it.hue);
   }
   if (it.type === 'sequence' && it.pressMode === 'step') {
-    if (['stop', 'fadeout'].includes(action)) { sequencer.resetSteps(it.id); return engine.stopItem(it.id, action === 'fadeout' ? fade : 0); }
+    if (['stop', 'fadeout'].includes(action)) { sequencer.resetSteps(it.id); return sequencer.stop(it.id, true, action === 'fadeout' ? fade : 0.05); }
     if (action === 'restart') sequencer.resetSteps(it.id);
     return sequencer.stepPress(it);
   }
@@ -449,7 +677,7 @@ const lights = new Lights({
   onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
   onLog: (m) => status(m),
 });
-lights.customOf = (ref) => { const [pre, id] = String(ref).split(':'); return (pre === 'lib' ? state.library : state.project?.hueEffects || []).find(e => e.id === id); };
+lights.customOf = (ref) => { const [pre, id] = String(ref).split(':'); return pre === 'lib' ? (state.library.find(e => e.id === id) || state.project?.libCopies?.find(e => e.id === id)) : (state.project?.hueEffects || []).find(e => e.id === id); };
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
   stopAll: (fade, except) => stopEverything(fade, except),
@@ -464,10 +692,11 @@ const sequencer = new Sequencer({
 engine.onChange = () => renderPlayers();
 
 // ---------------- Añadir ----------------
-async function addFiles(files) {
+async function addFiles(files, pos = null) {
   if (!files?.length) return;
   const c = cat();
-  for (const f of files) c.items.push(newItem(f));
+  if (c.layout === 'free') { assignFreePositions(c); placeItems(c, files.map(f => newItem(f)), { copy: false, pos }); }
+  else for (const f of files) c.items.push(newItem(f));
   dirty(); await checkMissing(); render();
   status(`${files.length} sonido(s) añadidos a «${c.name}»`);
   engine.preload(c.items).then(renderGrid);
@@ -479,7 +708,8 @@ async function importFolder() {
   dirty(); await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
   status(`Categoría «${r.name}» creada con ${r.files.length} sonidos`);
 }
-function addChooser() {
+function addChooser(pos = null) {
+  const put = (x) => { if (pos != null && cat().layout === 'free' && !cat().items.some(y => y.pos === pos)) x.pos = pos; cat().items.push(x); return x; };
   const dlg = $('#dlgCategory');
   dlg.innerHTML = `<form method="dialog" class="dlg"><header>Añadir <em>botón</em></header><div class="body chooser">
     <button value="sound"><b>🔊 Sonidos</b><span>Uno o varios archivos (WAV 5.1, MP3, OGG, FLAC…). También puedes arrastrarlos a la rejilla.</span></button>
@@ -490,14 +720,15 @@ function addChooser() {
   </div><footer><button value="cancel">Cancelar</button></footer></form>`;
   dlg.onclose = async () => {
     const v = dlg.returnValue;
-    if (v === 'sound') { addFiles(await window.tsl.pickAudio()); }
-    if (v === 'group') { const g = newGroup(); cat().items.push(g); dirty(); render(); editGroup(g, true); }
-    if (v === 'sequence') { const s = newSequence(); cat().items.push(s); dirty(); render(); editSequence(s, true); }
-    if (v === 'show') { const s = newShow(); cat().items.push(s); dirty(); render(); editShow(s, true); }
-    if (v === 'light') { const s = newLight(); cat().items.push(s); dirty(); render(); editLight(s, true); }
+    if (v === 'sound') { addFiles(await window.tsl.pickAudio(), pos); }
+    if (v === 'group') { const g = put(newGroup()); dirty(); render(); editGroup(g, true); }
+    if (v === 'sequence') { const s = put(newSequence()); dirty(); render(); editSequence(s, true); }
+    if (v === 'show') { const s = put(newShow()); dirty(); render(); editShow(s, true); }
+    if (v === 'light') { const s = put(newLight()); dirty(); render(); editLight(s, true); }
   };
   dlg.returnValue = ''; dlg.showModal();
 }
+const VIDEO_RE = /\.(mp4|mkv|vob|mpg|mpeg|m2ts|ts|avi|mov|wmv|m4v)$/i;
 const AUDIO_RE = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus|webm|ac3|eac3|vob|dts|mkv|mka|mp4|mpg|mpeg|m2ts|ts|wma)$/i;
 function setupDrop() {
   const wrap = $('#gridWrap'); let n = 0;
@@ -541,6 +772,10 @@ const commonFields = (it) => `
   <label>Nombre</label><input type="text" name="name" value="${esc(it.name)}">
   <label>Color</label>${swatches(it.color)}
   <label>Icono</label><div class="iconpick"><div class="inline"><span class="icon-prev">${iconHtml(it.icon) || '—'}</span><button type="button" data-a="iconemo">Emojis…</button><button type="button" data-a="iconimg">Imagen propia…</button><button type="button" data-a="noicon">Sin icono</button></div><div class="emojis" hidden>${ICONS.map(e => `<i data-e="${e}">${e}</i>`).join('')}</div></div>
+  <label>Imagen propia</label><select name="iconMode" title="Solo para iconos de imagen">
+    <option value="bg" ${(it.iconMode || 'bg') === 'bg' ? 'selected' : ''}>De fondo, con el texto encima</option>
+    <option value="top" ${it.iconMode === 'top' ? 'selected' : ''}>Pequeña, encima del texto</option>
+    <option value="bottom" ${it.iconMode === 'bottom' ? 'selected' : ''}>Pequeña, debajo del texto</option></select>
   <label>Clic izquierdo</label><select name="left">${actOpts(it.left)}</select>
   <label>Clic derecho</label><select name="right">${actOpts(it.right)}</select>
   <label>Tecla</label><div class="inline"><span class="keycap">${esc(it.key) || 'ninguna'}</span><button type="button" data-a="nokey">Quitar</button><span class="hint">Mayús + tecla = acción del clic derecho</span></div>
@@ -616,6 +851,7 @@ function bindCommon(dlg, it, collect, isNew) {
     dlg.returnValue = 'dup'; dlg.close(); dirty(); render();
   };
   dlg.addEventListener('close', () => {
+    if (dlg.returnValue === 'ok' && dlg.querySelector('[name=iconMode]')) it.iconMode = dlg.querySelector('[name=iconMode]').value;
     if (isNew && dlg.returnValue === 'cancel') { const items = cat().items; const i = items.indexOf(it); if (i >= 0) items.splice(i, 1); dirty(); render(); }
   }, { once: true });
 }
@@ -708,6 +944,8 @@ function editItem(it) {
 function editGroup(it, isNew = false) {
   const dlg = $('#dlgItem');
   let children = [...(it.children || [])];
+  const childVol = { ...(it.childVol || {}) };
+  let glights = [...(it.lightIds || [])];
   dlg.innerHTML = `<form method="dialog" class="dlg">
     <header>Editar <em>grupo</em></header>
     <div class="body"><div class="form">
@@ -717,18 +955,27 @@ function editGroup(it, isNew = false) {
       <h4 class="full">Sonidos del grupo</h4>
       <div class="full inline"><select id="addChild" style="flex:1">${itemOptions('', { exclude: it.id, types: ['sound', 'group'], empty: '— elige un sonido para añadirlo —' })}</select><select id="addCat" style="width:200px"><option value="">+ Toda una categoría…</option>${state.project.categories.map((c, i) => `<option value="${i}">${esc((c.hidden ? '🔒 ' : '') + c.name)}</option>`).join('')}</select></div>
       <div class="full list" id="kids"></div>
+      <div class="full hint">Volumen: vacío = el del propio botón; escribe un número (0–150) para que en este grupo suene a otro volumen.</div>
+      <h4 class="full">💡 Luces del grupo</h4>
+      <div class="full hint">Se encienden cada vez que lanzas el grupo y se apagan con él (las luces vuelven a como estaban). Elige botones de luz que ya hayas creado.</div>
+      <div class="full inline"><select id="addLight" style="flex:1">${itemOptions('', { types: ['light'], empty: '— elige un botón de luz para añadirlo —' })}</select></div>
+      <div class="full list" id="glights"></div>
     </div></div>${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key;
   bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
   const getIcon = bindIcon(dlg, it);
   const draw = () => {
-    $('#kids', dlg).innerHTML = children.length ? children.map((id, i) => { const x = findItem(id); return `<div class="li"><span>${i + 1}. ${esc(x?.name || '(eliminado)')}</span><button type="button" data-up="${i}">↑</button><button type="button" data-rm="${i}">✕</button></div>`; }).join('')
+    $('#kids', dlg).innerHTML = children.length ? children.map((id, i) => { const x = findItem(id); return `<div class="li"><span>${i + 1}. ${esc(x?.name || '(eliminado)')}</span>${x?.type === 'sound' ? `<input type="number" data-vol="${esc(id)}" min="0" max="150" placeholder="${x.volume ?? 100}" value="${childVol[id] ?? ''}" title="Volumen en este grupo (vacío = el del botón: ${x.volume ?? 100} %)" style="width:68px">%` : ''}<button type="button" data-up="${i}">↑</button><button type="button" data-rm="${i}">✕</button></div>`; }).join('')
       : '<div class="hint">Añade sonidos con el desplegable. Truco: guárdalos en una categoría oculta para que no ocupen la rejilla.</div>';
+    $('#kids', dlg).querySelectorAll('[data-vol]').forEach(inp => inp.oninput = () => { if (inp.value === '') delete childVol[inp.dataset.vol]; else childVol[inp.dataset.vol] = Math.max(0, Math.min(150, Number(inp.value))); });
+    $('#glights', dlg).innerHTML = glights.map((id, i) => `<div class="li"><span>💡 ${esc(findItem(id)?.name || '(eliminado)')}</span><button type="button" data-lrm="${i}">✕</button></div>`).join('') || '<div class="hint">Sin luces.</div>';
+    $('#glights', dlg).querySelectorAll('[data-lrm]').forEach(b => b.onclick = () => { glights.splice(Number(b.dataset.lrm), 1); draw(); });
     $('#kids', dlg).querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { children.splice(Number(b.dataset.rm), 1); draw(); });
     $('#kids', dlg).querySelectorAll('[data-up]').forEach(b => b.onclick = () => { const i = Number(b.dataset.up); if (i > 0) { [children[i - 1], children[i]] = [children[i], children[i - 1]]; draw(); } });
   };
   $('#addChild', dlg).onchange = (e) => { if (e.target.value) { children.push(e.target.value); e.target.value = ''; draw(); } };
+  $('#addLight', dlg).onchange = (e) => { if (e.target.value && !glights.includes(e.target.value)) glights.push(e.target.value); e.target.value = ''; draw(); };
   $('#addCat', dlg).onchange = (e) => {
     const c = state.project.categories[Number(e.target.value)]; e.target.value = '';
     if (!c) return;
@@ -737,10 +984,11 @@ function editGroup(it, isNew = false) {
   };
   draw();
   const collect = () => ({ ...it, name: f.name.value.trim() || 'Grupo', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked,
-    mode: f.mode.value, delayMin: Number(f.delayMin.value) || 0, delayMax: Number(f.delayMax.value) || 0, children: [...children], icon: getIcon() });
+    mode: f.mode.value, delayMin: Number(f.delayMin.value) || 0, delayMax: Number(f.delayMax.value) || 0, children: [...children], icon: getIcon(),
+    childVol: Object.fromEntries(Object.entries(childVol).filter(([k]) => children.includes(k))), lightIds: [...glights] });
   dlg.querySelector('[data-a=test]').onclick = () => { const g = collect(); g.id = 'preview'; engine.stopItem('preview'); sequencer.playGroup(g, { parent: 'preview' }); };
   bindCommon(dlg, it, collect, isNew);
-  dlg.onclose = () => { engine.stopItem('preview'); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
+  dlg.onclose = () => { engine.stopItem('preview'); lights.stop('preview'); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
   dlg.returnValue = ''; dlg.showModal();
 }
 
@@ -1123,7 +1371,7 @@ function effectsDialog(onDone) {
           <b>Ejemplos completos</b>${Object.keys(FX_EXAMPLES).map(k => `<code data-ex="${esc(k)}">${esc(k)}</code>`).join('')}</div></div>
         <div class="inline"><button type="button" data-a="test">▶ Probar</button><button type="button" data-a="stop">■ Parar</button>
           ${where(cur) === proj ? '<button type="button" data-a="tolib">⭐ Guardar en mi biblioteca</button>' : '<button type="button" data-a="toproj">Copiar a este proyecto</button>'}</div>` : '<div class="hint">Pulsa «+ Nuevo» para crear tu primer efecto.</div>'}
-    </div><footer><button type="button" class="left" data-a="imp">⬇ Importar…</button><button type="button" data-a="exp" ${cur ? '' : 'disabled'}>⬆ Exportar este</button><button type="button" data-a="expall">⬆ Exportar biblioteca</button><button value="ok" class="danger">Cerrar</button></footer></form>`;
+    </div><footer><button type="button" class="left" data-a="imp">⬇ Importar…</button><button type="button" data-a="exp" ${cur ? '' : 'disabled'}>⬆ Exportar este</button><button type="button" data-a="manage">📚 Gestionar mi biblioteca…</button><button type="button" data-a="expall">⬆ Exportar biblioteca</button><button value="ok" class="danger">Cerrar</button></footer></form>`;
     const q = (x) => dlg.querySelector(x);
     q('#fxSel').onchange = (e) => { saveCur(); const [pre, id] = e.target.value.split(':'); cur = (pre === 'lib' ? state.library : proj).find(x => x.id === id) || null; draw(); };
     q('[data-a=new]').onclick = () => { saveCur(); cur = { id: uid(), name: 'Efecto ' + (proj.length + 1), text: 'rojo 100% en 1 s\nespera 0,5 s\napaga en 1 s\nespera 0,5-2 s\nbucle' }; proj.push(cur); compile(); draw(); };
@@ -1136,12 +1384,23 @@ function effectsDialog(onDone) {
       const d = await window.tsl.importJson({ title: 'Efectos de luz', ext: 'tslfx' }); if (!d) return;
       const list = d.error ? null : (d.effects || (d.steps ? [d] : null));
       if (!list) { status(d.error || 'Ese archivo no tiene efectos de luz.'); return; }
-      for (const e of list) state.library.push({ ...e, id: uid() });
-      saveLibrary(); cur = state.library[state.library.length - 1]; status(`⬇ ${list.length} efecto(s) añadidos a tu biblioteca`); draw();
+      const clash = list.filter(e => state.library.some(x => x.name.trim().toLowerCase() === String(e.name || '').trim().toLowerCase()));
+      let mode = 'copy';
+      if (clash.length) {
+        const r = await window.tsl.confirm({ message: `${clash.length} efecto(s) ya existen en tu biblioteca con el mismo nombre`, detail: clash.map(e => '· ' + e.name).join('\n') + '\n\n¿Sobrescribirlos o añadirlos como copias?', buttons: ['Sobrescribir', 'Cancelar', 'Añadir como copias'] });
+        if (r === 1) return; mode = r === 0 ? 'over' : 'copy';
+      }
+      for (const e of list) {
+        const same = state.library.find(x => x.name.trim().toLowerCase() === String(e.name || '').trim().toLowerCase());
+        if (same && mode === 'over') Object.assign(same, { ...e, id: same.id });
+        else state.library.push({ ...e, id: uid(), name: same ? uniqueName(e.name, state.library) : e.name });
+      }
+      saveLibrary(); cur = state.library[state.library.length - 1]; status(`⬇ ${list.length} efecto(s) importados a tu biblioteca`); draw();
     };
     const exp = (effects, name) => window.tsl.exportJson({ title: 'Efectos de luz', name, ext: 'tslfx', data: { format: 'tsl-effects', version: 1, author: 'Sergio Moral', effects: effects.map(({ id, ...e }) => e) } }).then(f => f && status('⬆ Exportado: ' + f));
     q('[data-a=exp]').onclick = () => { saveCur(); exp([cur], cur.name + '.tslfx'); };
     q('[data-a=expall]').onclick = () => { saveCur(); exp(state.library.length ? state.library : proj, 'Mis efectos.tslfx'); };
+    q('[data-a=manage]').onclick = () => { saveCur(); manageLibrary(() => { cur = proj.includes(cur) || state.library.includes(cur) ? cur : (proj[0] || state.library[0] || null); draw(); }); };
     if (!cur) return;
     const ta = q('#fxText');
     ta.oninput = () => {
@@ -1158,7 +1417,18 @@ function effectsDialog(onDone) {
     q('#fxName').oninput = () => { cur.name = q('#fxName').value; persist(); };
     q('[data-a=test]').onclick = () => { compile(); lights.stop('fxtest', true); const v = q('#fxLights').value; lights.start('fxtest', { effect: (where(cur) === proj ? 'custom:' : 'lib:') + cur.id, lights: v === 'all' ? ['all'] : v.split(',') }); };
     q('[data-a=stop]').onclick = () => lights.stop('fxtest', true);
-    q('[data-a=tolib]')?.addEventListener('click', () => { saveCur(); state.library.push({ ...structuredClone(cur), id: uid() }); saveLibrary(); status(`⭐ «${cur.name}» guardado en tu biblioteca: ya sale en todos tus proyectos`); draw(); });
+    q('[data-a=tolib]')?.addEventListener('click', async () => {
+      saveCur();
+      // Mismo nombre que uno de tu biblioteca: pregunta si sobrescribirlo.
+      const same = state.library.find(e => e.name.trim().toLowerCase() === cur.name.trim().toLowerCase());
+      if (same) {
+        const r = await window.tsl.confirm({ message: `Ya tienes «${same.name}» en tu biblioteca. ¿Quieres sobrescribirlo?`, detail: 'Sobrescribir cambia ese efecto en todos tus proyectos (los botones que lo usan siguen funcionando). «Guardar como copia» lo añade con otro nombre.', buttons: ['Sobrescribir', 'Cancelar', 'Guardar como copia'] });
+        if (r === 1) return;
+        if (r === 0) { Object.assign(same, { ...structuredClone(cur), id: same.id, name: same.name }); saveLibrary(); status(`⭐ «${same.name}» sobrescrito en tu biblioteca`); return draw(); }
+        state.library.push({ ...structuredClone(cur), id: uid(), name: uniqueName(cur.name, state.library) });
+      } else state.library.push({ ...structuredClone(cur), id: uid() });
+      saveLibrary(); status(`⭐ «${cur.name}» guardado en tu biblioteca: ya sale en todos tus proyectos`); draw();
+    });
     q('[data-a=toproj]')?.addEventListener('click', () => { saveCur(); const c = { ...structuredClone(cur), id: uid() }; proj.push(c); cur = c; dirty(); draw(); });
     dlg.querySelectorAll('[data-ins]').forEach(c => c.onclick = () => { ta.value = ta.value.replace(/\s*$/, '') + (ta.value.trim() ? '\n' : '') + c.dataset.ins; ta.oninput(); ta.focus(); });
     dlg.querySelectorAll('[data-ex]').forEach(c => c.onclick = () => { ta.value = FX_EXAMPLES[c.dataset.ex]; ta.oninput(); });
@@ -1176,6 +1446,32 @@ function effectsDialog(onDone) {
   draw();
   dlg.onclose = () => { saveCur(); lights.stop('fxtest', true); onDone?.(); render(); };
   dlg.returnValue = ''; dlg.showModal();
+}
+const uniqueName = (name, list) => { let k = 2, n = `${name} (${k})`; while (list.some(x => x.name.toLowerCase() === n.toLowerCase())) n = `${name} (${++k})`; return n; };
+// Tu biblioteca de efectos de luz: ver, renombrar, borrar (uno o varios) y exportar.
+function manageLibrary(onBack) {
+  const dlg = $('#dlgCategory');
+  const usedBy = (id) => allItems().filter(it => JSON.stringify(it).includes('lib:' + id)).map(it => it.name);
+  const draw = () => {
+    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>📚 Mi <em>biblioteca</em> de efectos</header><div class="body">
+      <div class="hint">Tus efectos guardados, disponibles en todos tus proyectos. Marca los que quieras borrar o exportar. Los efectos de fábrica no se pueden borrar.</div>
+      <div class="list">${state.library.map((e, i) => { const u = usedBy(e.id); return `<div class="li"><label class="inline" style="flex:1"><input type="checkbox" data-ck="${i}"> 🎛 <input type="text" data-rn="${i}" value="${esc(e.name)}" style="flex:1"></label>${u.length ? `<i class="hint" title="${esc(u.join(', '))}">en uso (${u.length})</i>` : ''}<button type="button" data-x="${i}" title="Exportar">⬆</button><button type="button" class="danger" data-del="${i}" title="Borrar">✕</button></div>`; }).join('') || '<div class="hint">Tu biblioteca está vacía. Guarda efectos con «⭐ Guardar en mi biblioteca».</div>'}</div>
+    </div><footer><button type="button" class="left danger" data-a="delsel">Borrar marcados</button><button type="button" data-a="expsel">⬆ Exportar marcados</button><button type="button" data-a="back">← Volver</button></footer></form>`;
+    const ask = async (list) => {
+      const u = list.flatMap(e => usedBy(e.id));
+      return await window.tsl.confirm({ message: list.length === 1 ? `¿Borrar «${list[0].name}» de tu biblioteca?` : `¿Borrar ${list.length} efectos de tu biblioteca?`, detail: u.length ? `Lo usan en este proyecto: ${[...new Set(u)].join(', ')}. Esos botones seguirán funcionando con la copia guardada en el proyecto.` : 'No se puede deshacer (si lo exportaste antes, puedes volver a importarlo).' }) === 0;
+    };
+    const remove = (list) => { snapshotLibraryEffects(); state.library = state.library.filter(e => !list.includes(e)); saveLibrary(); dirty(); draw(); status(`🗑 ${list.length} efecto(s) borrados de tu biblioteca`); };
+    dlg.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const e = state.library[Number(b.dataset.del)]; if (await ask([e])) remove([e]); });
+    dlg.querySelectorAll('[data-rn]').forEach(inp => inp.onchange = () => { const e = state.library[Number(inp.dataset.rn)]; const n = inp.value.trim(); if (n) { e.name = n; saveLibrary(); } });
+    const marked = () => [...dlg.querySelectorAll('[data-ck]:checked')].map(c => state.library[Number(c.dataset.ck)]);
+    const exp = (effects, name) => window.tsl.exportJson({ title: 'Efectos de luz', name, ext: 'tslfx', data: { format: 'tsl-effects', version: 1, author: 'Sergio Moral', effects: effects.map(({ id, ...e }) => e) } }).then(f => f && status('⬆ Exportado: ' + f));
+    dlg.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const e = state.library[Number(b.dataset.x)]; exp([e], e.name + '.tslfx'); });
+    dlg.querySelector('[data-a=delsel]').onclick = async () => { const l = marked(); if (!l.length) return status('Marca primero los efectos que quieras borrar.'); if (await ask(l)) remove(l); };
+    dlg.querySelector('[data-a=expsel]').onclick = () => { const l = marked(); if (!l.length) return status('Marca primero los efectos que quieras exportar.'); exp(l, l.length === 1 ? l[0].name + '.tslfx' : 'Mis efectos.tslfx'); };
+    dlg.querySelector('[data-a=back]').onclick = () => onBack();
+  };
+  draw();
 }
 const FX_EXAMPLES = {
   'Sirena lejana': 'rojo 100% en 0,5 s\nespera 0,6 s\nrojo 10% en 0,5 s\nespera 0,6 s\nbucle',
@@ -1237,6 +1533,7 @@ async function configDialog() {
           <option value="always" ${s.localCopy === 'always' ? 'selected' : ''}>Siempre: copiar todo a la carpeta del escritorio</option>
           <option value="off" ${s.localCopy === 'off' ? 'selected' : ''}>No copiar</option></select>
         <label></label><div class="hint">Copia los sonidos, iconos y fondos a «Escritorio › proyecto _ ${esc(state.project.name || 'nombre')}» y el proyecto pasa a usar esa copia: así los sonidos suenan al instante aunque estén en un disco lento.</div>
+        <label>Al guardar</label><label class="inline"><input type="checkbox" id="cCopySave" ${s.copyOnSave !== false ? 'checked' : ''}> Copiar a la carpeta del proyecto todos sus sonidos, imágenes y fondos (y los efectos de luz que usa)</label>
         <label>Pantalla encendida</label><label class="inline"><input type="checkbox" id="cAwake" ${s.keepAwake !== false ? 'checked' : ''}> Evitar que el PC se suspenda durante el espectáculo</label>
       </div>
       <h4>Llevar el proyecto a otro PC</h4>
@@ -1257,6 +1554,7 @@ async function configDialog() {
     q('#cCols').onchange = (e) => { s.cols = Math.max(1, Math.min(16, Number(e.target.value) || 6)); dirty(); renderGrid(); };
     q('#cRowH').onchange = (e) => { s.rowHeight = Math.max(40, Math.min(240, Number(e.target.value) || 92)); dirty(); renderGrid(); };
     q('#cLocal').onchange = (e) => { s.localCopy = e.target.value; dirty(); if (s.localCopy !== 'off') ensureLocalCopy(); };
+    q('#cCopySave').onchange = (e) => { s.copyOnSave = e.target.checked; dirty(); };
     q('#cAwake').onchange = (e) => { s.keepAwake = e.target.checked; window.tsl.keepAwake(e.target.checked); dirty(); };
     q('[data-a=pack]').onclick = () => { dlg.close(); packProject(); };
     q('[data-a=relink]').onclick = () => { if (!state.missing.size) return draw('✔ No falta ningún sonido.'); dlg.close(); relinkDialog(); };
@@ -1265,7 +1563,13 @@ async function configDialog() {
     q('[data-a=savet]').onclick = async () => {
       const p = structuredClone(state.project);
       if (q('#tOnly').checked) { p.categories = [{ id: uid(), name: 'Sonidos', color: '#bf190d', items: [] }]; }
-      templates.push({ name: state.project.name || 'Plantilla', date: new Date().toLocaleDateString('es-ES'), project: p }); await saveT(); draw('✔ Plantilla guardada.');
+      const t = { name: state.project.name || 'Plantilla', date: new Date().toLocaleDateString('es-ES'), project: p };
+      const k = templates.findIndex(x => x.name.trim().toLowerCase() === t.name.trim().toLowerCase());
+      if (k >= 0) {
+        const r = await window.tsl.confirm({ message: `Ya tienes una plantilla «${templates[k].name}». ¿Quieres sobrescribirla?`, buttons: ['Sobrescribir', 'Cancelar', 'Guardar como copia'] });
+        if (r === 1) return; if (r === 0) templates[k] = t; else templates.push({ ...t, name: uniqueName(t.name, templates) });
+      } else templates.push(t);
+      await saveT(); draw('✔ Plantilla guardada.');
     };
     q('[data-a=impt]').onclick = async () => {
       const d = await window.tsl.importJson({ title: 'Plantilla de proyecto', ext: 'tsltpl' }); if (!d) return;
@@ -1295,6 +1599,13 @@ function toggleMonitor(force) {
   const on = force ?? !state.monitor;
   if (on && !engine.previewOutput()) { status('Para monitorizar, añade en «Salidas» una salida con el rol «Preescucha (auriculares)».'); editOutputs(); return; }
   state.monitor = on;
+  state.monitorLocked = new Set();
+  if (on) {
+    for (const it of allItems()) if (isActive(it)) state.monitorLocked.add(it.id);
+    for (const p of engine.players.values()) if (!p.stopping) { state.monitorLocked.add(p.item.id); if (p.parent) state.monitorLocked.add(p.parent); }
+    for (const id of sequencer.runs.keys()) state.monitorLocked.add(id);
+  }
+  $('#players').dataset.ids = ''; renderPlayers(); renderGrid();
   document.body.classList.toggle('monitoring', on);
   $('#btnMonitor').classList.toggle('on', on);
   $('#btnMonitor').innerHTML = on ? '🎧 MONITORIZANDO <small>solo tú lo oyes · pulsa para volver</small>' : '🎧 Monitorizar <small>escuchar solo por auriculares</small>';
@@ -1527,15 +1838,22 @@ function publishState() {
     master: state.project.settings.masterVolume,
     categories: state.project.categories.filter(c => !c.hidden).map(c => ({
       name: c.name, color: c.color,
-      items: c.items.map(it => ({ id: it.id, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : (it.key || '') })),
+      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : (it.key || ''),
+        volume: it.volume, loop: !!it.loop, fadeIn: it.fadeIn, fadeOut: it.fadeOut, left: it.left, right: it.right })),
     })),
+    actions: ACTIONS,
   });
 }
 function publishStatus(playingItems) {
   window.tsl.remoteStatus({
     playing: [...playingItems].map(([id, progress]) => ({ id, progress })),
     waiting: sequencer.waiting(),
-    players: [...engine.players.values()].filter(p => !p.stopping && !p.preview).map(p => ({ pid: p.id, name: p.item.name, color: p.item.color, loop: !!p.item.loop, remaining: p.duration - p.position() })),
+    players: [...engine.players.values()].filter(p => !p.stopping && (!p.preview || p.monitor)).map(p => {
+      const pos = p.position();
+      return { pid: p.id, key: p.item.file, name: p.item.name, color: p.item.color, loop: !!p.item.loop, remaining: (p.duration - pos) / (p.rate || 1), pos, duration: p.duration,
+        offset: p.offset, total: fileDuration(p), vol: p.volPct ?? 100, rate: p.rate, monitor: !!p.monitor, locked: !!(isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent))) };
+    }),
+    locked: state.monitor ? [...(state.monitorLocked || [])] : [],
   });
 }
 function handleRemote(msg) {
@@ -1546,8 +1864,32 @@ function handleRemote(msg) {
     case 'fadeAll': stopEverything(fade); break;
     case 'go': sequencer.go(); break;
     case 'lightsNormal': lights.stopAll(true); break;
-    case 'stopPlayer': engine.stopPlayer(msg.pid, 0); break;
-    case 'fadePlayer': { const p = engine.players.get(msg.pid); engine.stopPlayer(msg.pid, Number(p?.item.fadeOut) || fade); break; }
+    case 'stopPlayer': case 'fadePlayer': {
+      const p = engine.players.get(Number(msg.pid)); if (!p) break;
+      if (isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent))) { status('🔒 Bloqueado mientras monitorizas'); break; }
+      engine.stopPlayer(p.id, msg.cmd === 'stopPlayer' ? 0 : (Number(p.item.fadeOut) || fade)); break;
+    }
+    case 'playerVol': engine.setPlayerVolume(Number(msg.pid), Math.max(0, Math.min(150, Number(msg.value) || 0))); renderPlayersValues(); break;
+    case 'playerRate': engine.setPlayerRate(Number(msg.pid), Number(msg.value) || 1); renderPlayersValues(); break;
+    case 'seek': engine.seek(Number(msg.pid), Number(msg.pos) || 0); break;
+    case 'solo': engine.solo(Number(msg.pid)); break;
+    case 'peaks': { const p = engine.players.get(Number(msg.pid)); if (p) engine.peaks(p.item.file, 160).then(pk => pk && window.tsl.remoteSend({ type: 'peaks', key: p.item.file, peaks: pk.map(v => Math.round(v * 100) / 100) })); break; }
+    case 'editItem': {
+      // Edición desde el móvil: solo campos seguros (nada de rutas de archivos).
+      const it = findItem(msg.id); if (!it || !msg.patch) break;
+      const P = msg.patch; const num = (v, a, b) => Math.max(a, Math.min(b, Number(v) || 0));
+      if (typeof P.name === 'string' && P.name.trim()) it.name = P.name.trim().slice(0, 80);
+      if (/^#[0-9a-f]{6}$/i.test(P.color || '')) it.color = P.color;
+      if (ACTIONS[P.left]) it.left = P.left;
+      if (ACTIONS[P.right]) it.right = P.right;
+      if (it.type === 'sound') {
+        if (P.volume != null) it.volume = num(P.volume, 0, 150);
+        if (P.loop != null) it.loop = !!P.loop;
+        if (P.fadeIn != null) it.fadeIn = num(P.fadeIn, 0, 600);
+        if (P.fadeOut != null) it.fadeOut = num(P.fadeOut, 0, 600);
+      }
+      dirty(); render(); status(`📱 «${it.name}» editado desde el móvil (pulsa Guardar para conservarlo)`); break;
+    }
     case 'master': {
       const v = Math.max(0, Math.min(100, Number(msg.value) || 0));
       state.project.settings.masterVolume = v; $('#masterVol').value = v; $('#masterVal').textContent = v + '%'; engine.setMasterVolume(v); dirty(); break;
@@ -1564,7 +1906,7 @@ async function remoteDialog() {
   const dlg = $('#dlgOutputs');
   const cfg = remoteCfg();
   const draw = async () => {
-    const info = await window.tsl.remoteInfo();
+    const info = await window.tsl.remoteInfo(cfg.host);
     dlg.innerHTML = `<form method="dialog" class="dlg"><header>Mando <em>móvil</em> (Android e iPhone)</header><div class="body">
       <div class="remote-grid">
         <div class="qr">${info.running ? `<img src="${info.qr}" alt="Código QR"><div class="hint">Escanéalo con la cámara del móvil</div>` : '<div class="qr-off">Servidor parado</div>'}</div>
@@ -1573,17 +1915,21 @@ async function remoteDialog() {
           <label>Puerto</label><input type="number" id="rPort" min="1024" max="65535" value="${cfg.port}">
           <label>Clave</label><div class="inline"><input type="text" id="rKey" value="${esc(cfg.key)}" style="width:140px"><button type="button" data-a="newkey">Nueva</button></div>
           <label>Inicio automático</label><label class="inline"><input type="checkbox" id="rAuto" ${cfg.autostart ? 'checked' : ''}> Activar al abrir el programa</label>
-          <label>Direcciones</label><div class="fileinfo">${info.running ? info.addresses.map(esc).join('<br>') : '—'}</div>
+          <label>Red del QR</label>${info.running && info.networks?.length ? `<select id="rHost">${info.networks.map(n => `<option value="${esc(n.address)}" ${n.address === info.host ? 'selected' : ''}>${esc(n.address)} · ${esc(n.label)}</option>`).join('')}</select>` : '<div class="fileinfo">—</div>'}
+          <label>Dirección</label><div class="fileinfo">${info.running ? esc(`http://${info.host}:${info.port}/`) : '—'}</div>
         </div>
       </div>
-      <div class="hint">1) El móvil y el PC deben estar en la <b>misma wifi</b>. 2) La primera vez, Windows pedirá permiso en el cortafuegos: marca «Redes privadas» y acepta.
+      <div class="hint" style="border-left:3px solid var(--orange);padding-left:8px"><b>¿Sin wifi en el local?</b> Activa la <b>zona wifi (hotspot / compartir internet)</b> de tu móvil, conecta el PC a esa red y pulsa «Actualizar»: elige esa red en «Red del QR» y escanéalo. El móvil y el PC hablan directamente entre ellos, así que funciona aunque no haya cobertura y casi no gasta datos. En iPhone: Ajustes › Compartir internet › «Permitir a otros conectarse». En Android: Ajustes › Zona wifi / Compartir conexión. Si el móvil no conecta, en Windows abre Configuración › Red e Internet › esa wifi y márcala como <b>red privada</b> (el cortafuegos bloquea las redes públicas).</div>
+      <div class="hint">1) El móvil y el PC deben estar en la <b>misma red</b> (la wifi del local o la zona wifi del móvil). 2) La primera vez, Windows pedirá permiso en el cortafuegos: marca «Redes privadas» y acepta.
       3) Escanea el QR (o abre la dirección y escribe la clave). 4) Para tenerlo como app: en iPhone, Safari → Compartir → «Añadir a pantalla de inicio»; en Android, Chrome → ⋮ → «Instalar app».
       En el móvil: toque = acción principal, mantener pulsado = acción secundaria, y botones PARAR, FUNDIR y GO siempre a mano.</div>
-    </div><footer>${info.running ? '<button type="button" class="left" data-a="stop">Detener servidor</button>' : '<button type="button" class="left danger" data-a="start">Activar mando</button>'}<button value="ok">Cerrar</button></footer></form>`;
-    const save = () => { cfg.port = Number($('#rPort', dlg).value) || 8090; cfg.key = $('#rKey', dlg).value.trim(); cfg.autostart = $('#rAuto', dlg).checked; localStorage.setItem('tsl.remote', JSON.stringify(cfg)); };
+    </div><footer>${info.running ? '<button type="button" class="left" data-a="stop">Detener servidor</button><button type="button" data-a="refresh">↻ Actualizar redes</button>' : '<button type="button" class="left danger" data-a="start">Activar mando</button>'}<button value="ok">Cerrar</button></footer></form>`;
+    const save = () => { cfg.host = $('#rHost', dlg)?.value || cfg.host; cfg.port = Number($('#rPort', dlg).value) || 8090; cfg.key = $('#rKey', dlg).value.trim(); cfg.autostart = $('#rAuto', dlg).checked; localStorage.setItem('tsl.remote', JSON.stringify(cfg)); };
     $('#rAuto', dlg).onchange = save;
+    $('#rHost', dlg)?.addEventListener('change', (e) => { cfg.host = e.target.value; save(); draw(); });
     dlg.querySelector('[data-a=newkey]').onclick = () => { $('#rKey', dlg).value = String(Math.floor(100000 + Math.random() * 900000)); save(); };
     dlg.querySelector('[data-a=start]')?.addEventListener('click', async () => { save(); if (cfg.key.length < 4) { status('La clave debe tener al menos 4 caracteres.'); return; } await startRemote(cfg); draw(); });
+    dlg.querySelector('[data-a=refresh]')?.addEventListener('click', () => draw());
     dlg.querySelector('[data-a=stop]')?.addEventListener('click', async () => { await window.tsl.remoteStop(); $('#btnRemote').classList.remove('on'); draw(); });
   };
   await draw();
@@ -1618,6 +1964,8 @@ function setupKeys() {
     if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); return save(e.shiftKey); }
     if (e.ctrlKey && e.code === 'KeyO') { e.preventDefault(); return load(); }
     if (e.ctrlKey && e.code === 'KeyE') { e.preventDefault(); return toggleEdit(); }
+    if (state.editing && e.ctrlKey && (e.code === 'KeyC' || e.code === 'KeyX')) { if (hoverItemId) { e.preventDefault(); copyItems([hoverItemId], e.code === 'KeyX'); } return; }
+    if (state.editing && e.ctrlKey && e.code === 'KeyV') { e.preventDefault(); const sl = document.querySelector('.slot:hover'); return pasteItems(sl ? Number(sl.dataset.pos) : (hoverItemId && cat().layout === 'free' ? findItem(hoverItemId)?.pos : null)); }
     if (e.code === 'Escape') { e.preventDefault(); stopEverything(0); return; }
     if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) sequencer.go(); return; }
     if (e.code === 'Tab') {
@@ -1638,7 +1986,7 @@ function toggleEdit() {
   $('#btnEdit').classList.toggle('on', state.editing);
   $('#btnEdit').textContent = state.editing ? 'Editando' : 'Editar';
   if (!state.editing && cat().hidden) state.activeCat = Math.max(0, state.project.categories.findIndex(c => !c.hidden));
-  status(state.editing ? 'Modo edición: pulsa un botón para editarlo, arrástralo para moverlo (Ctrl = duplicar), suelta sonidos para añadirlos.' : 'Modo directo');
+  status(state.editing ? 'Modo edición: pulsa un botón para editarlo, arrástralo para moverlo (Ctrl = copiar) o suéltalo en una pestaña; clic derecho = copiar, cortar, pegar y mover a otra categoría.' : 'Modo directo');
   render();
 }
 
@@ -1687,6 +2035,9 @@ async function init() {
   await afterProjectChange();
   const rc = remoteCfg(); if (rc.autostart) startRemote(rc);
   requestAnimationFrame(tick);
-  window.__tsl = { engine, state, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, render }; // para pruebas automáticas
+  // El mando móvil se actualiza aparte del dibujo de la ventana: así funciona aunque el PC
+  // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
+  setInterval(() => { if (state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
+  window.__tsl = { engine, state, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog }; // para pruebas automáticas
 }
 init();

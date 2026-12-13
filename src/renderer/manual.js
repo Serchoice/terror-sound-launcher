@@ -9,7 +9,7 @@ export const SECTIONS = [
     ${img('principal.png', 'Pantalla principal: barra superior, pestañas de categorías, rejilla de botones y panel de directo a la derecha')}
     <ul><li><b>Barra superior</b>: Editar (el primero, para tenerlo a mano), Nuevo, Abrir, Guardar, Salidas, Tarjeta, Hue, Aspecto, Mando, Configuración y Manual.</li>
     <li><b>Pestañas</b>: categorías para ordenar los botones (por escenas, salas, tipo de sonido…).</li>
-    <li><b>Panel derecho</b>: PARAR TODO, FUNDIR TODO, Monitorizar, Luces normales, Panel de luces, GO, modo al pulsar, volumen general y lo que está sonando.</li></ul>
+    <li><b>Panel derecho</b>: PARAR TODO, FUNDIR TODO, Monitorizar, Luces normales, Panel de luces, GO, modo al pulsar, volumen general y lo que está sonando (con su forma de onda).</li></ul>
     <p>La ventana se ajusta siempre a tu monitor: nunca se sale de la pantalla.</p>` },
   { id: 'anadir', title: 'Añadir sonidos y botones', html: `
     <p>Pulsa ${k('Editar')} y después la casilla <b>+</b> de la rejilla, o arrastra archivos desde el Explorador a la rejilla.</p>
@@ -18,7 +18,21 @@ export const SECTIONS = [
     <li><b>Secuencia</b>: pasos uno tras otro o a la vez, con esperas, GO, luces y más.</li>
     <li><b>Show</b>: una línea de tiempo con eventos en segundos exactos.</li>
     <li><b>Luz Philips Hue</b>: un botón que lanza un efecto de luz.</li></ul>
-    <p>«+ Desde carpeta» crea una categoría con todos los sonidos de una carpeta. En modo edición puedes arrastrar los botones para moverlos (con ${k('Ctrl')} se duplican).</p>` },
+    <p>«+ Desde carpeta» crea una categoría con todos los sonidos de una carpeta.</p>
+    <p>Cada botón de sonido lleva una etiqueta con lo que es su archivo: <b>5.1</b> (o 7.1), <b>ESTÉREO</b>, <b>MONO</b> y <b>🎞 VÍDEO</b> si el sonido sale de un archivo de vídeo.</p>` },
+  { id: 'colocar', title: 'Mover, copiar y colocar botones', html: `
+    ${img('libre.png', 'Modo edición con la barra de colocación y la colocación libre (huecos)')}
+    <p>En modo edición aparece una barra encima de la rejilla:</p>
+    <ul><li><b>Colocación Automática</b>: los botones van seguidos, en orden. Arrastra uno encima de otro para cambiarlo de sitio.</li>
+    <li><b>Colocación Libre</b>: cada botón va en la casilla que quieras y los huecos se quedan vacíos. Arrastra un botón a un hueco para ponerlo ahí, o encima de otro para intercambiarlos.</li>
+    <li><b>Ordenar</b>: A→Z, por tipo o por color, de un golpe.</li></ul>
+    <p><b>Llevar botones a otra categoría (carpeta)</b>:</p>
+    <ul><li>Arrastra el botón y suéltalo encima de la pestaña. Si lo mantienes un momento encima, la pestaña se abre y puedes soltarlo en el sitio exacto.</li>
+    <li>Con ${k('Ctrl')} pulsado al soltar, se <b>copia</b> en vez de moverse.</li>
+    <li><b>Clic derecho</b> en un botón: Editar, Copiar, Cortar, Duplicar, Pegar aquí, <b>Mover a ▸</b> y <b>Copiar a ▸</b> cualquier categoría.</li>
+    <li>Atajos: ${k('Ctrl')}+${k('C')} copia y ${k('Ctrl')}+${k('X')} corta el botón que tienes debajo del ratón; ${k('Ctrl')}+${k('V')} pega en la categoría abierta (o en el hueco bajo el ratón). También con el botón 📋 Pegar de la barra.</li></ul>
+    ${img('menu.png', 'Clic derecho en modo edición: copiar, cortar, mover a otra categoría…')}
+    <p>Al <b>mover</b> o <b>cortar y pegar</b>, el botón sigue siendo el mismo: las secuencias, grupos y shows que lo usan siguen funcionando. Al <b>copiar</b> se crea un botón nuevo e independiente.</p>` },
   { id: 'sonido', title: 'Opciones de un sonido', html: `
     <p>En modo edición, haz clic en un botón para abrir sus opciones:</p>
     ${img('sonido.png', 'Opciones de un sonido, con la luz Hue que se lanza a la vez')}
@@ -46,9 +60,15 @@ export const SECTIONS = [
     <li><b>GO</b> (${k('Intro')}): avanza la secuencia que está esperando.</li>
     <li><b>Al pulsar</b>: Normal, Fade in (todo entra con fundido) o Crossfade (funde lo que suena y entra lo nuevo).</li>
     <li><b>🎧 Monitorizar</b> (${k('Ctrl')}+${k('M')}): mientras está activo, todo lo que pulses suena <b>solo por tus auriculares</b> y las luces no se disparan. Vuelve a pulsarlo para volver al público. Necesita una salida con el rol «Preescucha».</li>
-    <li><b>Sonando</b>: cada reproductor tiene Solo (S), Fade, Parar y su volumen.</li></ul>` },
+    <li><b>Candado al monitorizar</b>: al activar Monitorizar, todo lo que ya estaba sonando o luciendo para el público queda <b>bloqueado 🔒</b>: no se puede lanzar ni parar (ni siquiera con Parar todo) hasta que desactives Monitorizar. Así no tocas el show por error mientras pruebas algo por los auriculares.</li>
+    <li><b>Sonando</b>: cada sonido muestra su <b>forma de onda</b>. Haz clic o arrastra sobre ella para llevar el sonido a ese momento. Debajo tienes su volumen 🔊 y su velocidad y tono ⏩ (doble clic = normal), además de Solo (S), Fade y Parar.</li></ul>
+    ${img('monitor.png', 'Monitorizando: lo que ya sonaba queda con candado')}` },
   { id: 'grupos', title: 'Grupos', html: `
-    <p>Un grupo lanza sonidos de una lista: <b>Aleatorio</b> (nunca el mismo dos veces seguidas), <b>Barajado</b> (no repite hasta que suenen todos), <b>En orden</b> o <b>Simultáneo</b> (todos a la vez, cada uno con su retraso aleatorio). Truco: guarda los sonidos en una categoría oculta para que no ocupen la rejilla.</p>` },
+    <p>Un grupo lanza sonidos de una lista: <b>Aleatorio</b> (nunca el mismo dos veces seguidas), <b>Barajado</b> (no repite hasta que suenen todos), <b>En orden</b> o <b>Simultáneo</b> (todos a la vez, cada uno con su retraso aleatorio). Truco: guarda los sonidos en una categoría oculta para que no ocupen la rejilla.</p>
+    ${img('grupo.png', 'Grupo con volumen propio para cada sonido y luces del grupo')}
+    <ul><li><b>Volumen de cada sonido</b>: déjalo vacío para usar el del propio botón, o escribe otro (0–150 %) solo para este grupo.</li>
+    <li><b>💡 Luces del grupo</b>: elige botones de luz que ya hayas creado. Se encienden cada vez que lanzas el grupo y se apagan con él, y las luces vuelven a como estaban.</li></ul>
+    <p>¿Grupo o secuencia? El grupo es lo más rápido para «un sonido al azar con su luz». Para controlar el orden, los tiempos y el GO, usa una secuencia.</p>` },
   { id: 'secuencias', title: 'Secuencias (cues y multiacciones)', html: `
     ${img('paso.png', 'Pasos de una secuencia con sus opciones')}
     <p>Cada paso espera un tiempo (fijo o al azar entre mín. y máx.) y hace una acción: lanzar, lanzar con fade, parar, fundir, fundir todo, parar todo, luz Hue, parar luces, volumen general, ir a una categoría o solo esperar.</p>
@@ -57,7 +77,8 @@ export const SECTIONS = [
     <li><b>A la vez que el anterior</b>: sale junto con el paso de arriba (varios botones y luces a la vez).</li>
     <li><b>⋯ Más opciones</b>: probabilidad (%), repetir N veces, volumen propio, saltar si ya suena, desactivar y nota.</li>
     <li><b>Al pulsar: paso a paso</b>: cada pulsación hace el siguiente paso, como una multiacción alterna del Stream Deck.</li>
-    <li><b>Repetir</b>: una vez, N veces o en bucle hasta que la pares.</li></ul>
+    <li><b>Repetir</b>: una vez, N veces o en bucle hasta que la pares.</li>
+    <li><b>Toggle y Toggle con fundido</b>: el primer toque lanza la secuencia; el segundo la apaga <b>entera</b>, aunque ya haya hecho todos sus pasos: para sus sonidos (con fundido si es «toggle con fundido»), las secuencias que lanzó y sus luces. Si la secuencia encendió un color, una intensidad o un efecto, <b>las luces vuelven a como estaban antes</b>.</li></ul>
     <p>Plantillas: sonido a intervalos aleatorios, susto con GO y trueno + relámpago.</p>` },
   { id: 'show', title: 'Show: línea de tiempo', html: `
     ${img('show.png', 'Editor de show: forma de onda, cabezal y eventos')}
@@ -85,34 +106,47 @@ export const SECTIONS = [
     <tr><td><code>morado 100% al azar</code> · <code>por turnos</code></td><td>Una luz al azar / una cada vez</td></tr>
     <tr><td><code>relámpago</code> · <code>parpadeo 8</code> · <code>latido</code></td><td>Atajos</td></tr>
     <tr><td><code>bucle</code> · <code>repetir 3</code></td><td>Repite el efecto entero</td></tr></table>
-    <p><b>⭐ Guardar en mi biblioteca</b> lo deja disponible en todos tus proyectos. <b>Exportar / Importar</b> crea archivos <code>.tslfx</code> para pasar efectos a otras personas.</p>` },
+    <p><b>⭐ Guardar en mi biblioteca</b> lo deja disponible en todos tus proyectos. Si ya tienes uno con el mismo nombre, el programa te pregunta si quieres <b>sobrescribirlo</b> o guardarlo como copia (lo mismo al importar). <b>Exportar / Importar</b> crea archivos <code>.tslfx</code> para pasar efectos a otras personas.</p>
+    ${img('biblioteca.png', 'Gestionar mi biblioteca: renombrar, borrar y exportar tus efectos')}
+    <p><b>📚 Gestionar mi biblioteca</b> te enseña todos tus efectos guardados: cámbiales el nombre, bórralos (uno o varios marcados) o expórtalos. Te avisa si algún botón del proyecto lo usa. Los efectos que usa un proyecto se guardan también dentro de él, así que aunque los borres de tu biblioteca esos botones siguen funcionando.</p>
+    <p><b>Botones de luz con Toggle</b>: un color fijo (rojo sangre, cine azul…) se queda encendido hasta que vuelves a pulsar el botón; entonces las luces vuelven a como estaban. Un relámpago encima de un color fijo vuelve a ese color al acabar.</p>` },
   { id: 'panel', title: 'Panel de luces en directo', html: `
     ${img('panel.png', 'Panel de luces: interruptor, brillo y color de cada luz')}
     <p><b>🎚 Panel</b> abre un control flotante: interruptor, brillo y color de cada luz o de todas a la vez, y un desplegable para lanzar cualquier efecto a mano.</p>` },
   { id: 'aspecto', title: 'Iconos y fondo de pantalla', html: `
-    <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia (un PNG con transparencia queda genial). En <b>🖼 Aspecto</b>: fondo de pantalla, oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>` },
+    ${img('imagen.png', 'Botón con imagen propia de fondo y el texto encima')}
+    <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia. Con <b>Imagen propia</b> eliges cómo se ve: <b>de fondo, con el texto encima</b> (por defecto), pequeña encima del texto o pequeña debajo del texto. En <b>🖼 Aspecto</b>: fondo de pantalla, oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>` },
   { id: 'mando', title: 'Mando desde el móvil', html: `
-    ${img('mando.png', 'Código QR para conectar el móvil')}
-    <p>En <b>📱 Mando</b> enciendes el servidor y escaneas el QR con el móvil (Android o iPhone, en la misma WiFi). Tienes los botones, PARAR, FUNDIR, GO, volumen, luces normales y lo que está sonando. Toque = acción principal; mantener pulsado = secundaria. Se puede instalar como app desde el navegador del móvil.</p>` },
+    <p>En <b>📱 Mando</b> enciendes el servidor y escaneas el QR con el móvil (Android o iPhone). Tienes los botones, PARAR, FUNDIR, GO, volumen, luces normales y lo que está sonando. Toque = acción principal; mantener pulsado = secundaria. Se puede instalar como app desde el navegador del móvil.</p>
+    <div class="two">${img('movil.png', 'Mando: el botón que suena se ilumina')}${img('movil-directo.png', 'Sonido en directo: forma de onda, volumen y velocidad')}${img('movil-editar.png', 'Editar un botón desde el móvil')}</div>
+    <ul><li>El botón que está sonando se <b>ilumina</b> y la lista «Sonando» muestra lo que suena ahora, aunque el PC tenga la ventana minimizada.</li>
+    <li><b>Toca un sonido de «Sonando»</b> para controlarlo en directo: forma de onda (toca o arrastra para ir a otro momento), volumen, velocidad y tono, Solo, Fundir y Parar.</li>
+    <li><b>✎ Editar</b> (arriba): toca un botón para cambiar su nombre, color, volumen, bucle, fundidos y lo que hace al tocar y al mantener pulsado. Pulsa Guardar en el PC para conservarlo.</li>
+    <li>El menú <b>☰</b> se cierra con ✕, tocando fuera o con ☰ otra vez.</li></ul>
+    <h4>Sin wifi: con la zona wifi del móvil</h4>
+    <p>Si en el local no hay wifi, activa la <b>zona wifi</b> de tu móvil (iPhone: Ajustes › Compartir internet; Android: Ajustes › Zona wifi / Compartir conexión) y conecta el PC a esa red. En 📱 Mando pulsa «↻ Actualizar redes», elige esa red en <b>Red del QR</b> y escanéalo. El móvil y el PC hablan directamente entre ellos: funciona aunque no haya cobertura y casi no gasta datos. Si no conecta, marca esa wifi como <b>red privada</b> en Windows.</p>
+    ${img('mando.png', 'Código QR y red elegida para el QR')}` },
   { id: 'config', title: 'Configuración, predeterminados y plantillas', html: `
     <p>En <b>⚙ Configuración</b>:</p>
-    <ul><li><b>Este proyecto</b>: nombre, fundido por defecto, rejilla, copia local y pantalla encendida.</li>
+    <ul><li><b>Este proyecto</b>: nombre, fundido por defecto, rejilla, copia local, <b>copiar al guardar</b> y pantalla encendida.</li>
     <li><b>Proyectos nuevos</b>: «Usar los ajustes de este proyecto en los nuevos» guarda salidas, fundido, rejilla, montaje de tarjeta, fondo, etc. como punto de partida.</li>
-    <li><b>Plantillas</b>: guarda un proyecto como plantilla (con o sin botones), crea proyectos nuevos desde ella y expórtala o impórtala (<code>.tsltpl</code>).</li></ul>` },
+    <li><b>Plantillas</b>: guarda un proyecto como plantilla (con o sin botones), crea proyectos nuevos desde ella y expórtala o impórtala (<code>.tsltpl</code>). Si ya hay una con el mismo nombre, te pregunta si sobrescribirla.</li></ul>` },
   { id: 'otropc', title: 'Llevar el proyecto a otro PC y copia local', html: `
-    <ul><li><b>📦 Compilar proyecto</b> (en Configuración): crea una carpeta con el proyecto y una copia de todos los sonidos, iconos, fondo y efectos de luz. Cópiala al otro PC y ábrela con <b>Abrir</b>.</li>
+    <ul><li><b>Guardar lo copia todo</b>: cada vez que pulsas <b>Guardar</b>, el programa copia a la carpeta del proyecto (la carpeta donde está el archivo <code>.tsl</code>) todos los sonidos, imágenes de botones y fondos que estén fuera de ella, en las subcarpetas <code>sonidos</code> e <code>imagenes</code>, y el proyecto pasa a usar esas copias. Los que ya están no se vuelven a copiar, así que es rápido. Los efectos de luz de tu biblioteca que usa también se guardan dentro del proyecto. Si el proyecto está suelto en el Escritorio, Documentos o Descargas, los archivos van a una subcarpeta «(nombre) - archivos». Se puede desactivar en ⚙ Configuración.</li>
+    <li><b>📦 Compilar proyecto</b> (en Configuración): crea una carpeta con el proyecto y una copia de todos los sonidos, iconos, fondo y efectos de luz. Cópiala al otro PC y ábrela con <b>Abrir</b>.</li>
     <li><b>Sonidos no encontrados</b>: si falta algún archivo, el programa te pregunta dónde está. «Buscar en una carpeta» enlaza de golpe todos los que tengan el mismo nombre.</li>
     <li><b>Copia local automática</b>: si el proyecto usa sonidos de un disco externo o USB, se copian a <b>Escritorio › proyecto _ (nombre)</b> y el proyecto pasa a usar y guardarse en esa carpeta. Así suenan al instante y sin cortes. Se puede cambiar o desactivar en Configuración.</li></ul>` },
   { id: 'teclas', title: 'Atajos de teclado', html: `
     <table><tr><td>${k('Esc')}</td><td>Parar todo</td></tr><tr><td>${k('F')}</td><td>Fundir todo</td></tr><tr><td>${k('Intro')}</td><td>GO</td></tr>
     <tr><td>${k('Tab')} / ${k('Mayús')}+${k('Tab')}</td><td>Siguiente / anterior categoría</td></tr><tr><td>${k('Ctrl')}+${k('E')}</td><td>Modo edición</td></tr>
-    <tr><td>${k('Ctrl')}+${k('S')} / ${k('Ctrl')}+${k('O')}</td><td>Guardar / Abrir</td></tr><tr><td>${k('Ctrl')}+${k('M')}</td><td>Monitorizar por auriculares</td></tr>
+    <tr><td>${k('Ctrl')}+${k('S')} / ${k('Ctrl')}+${k('O')}</td><td>Guardar / Abrir</td></tr><tr><td>${k('Ctrl')}+${k('C')} / ${k('X')} / ${k('V')}</td><td>Copiar / cortar / pegar botones (modo edición)</td></tr><tr><td>${k('Ctrl')}+${k('M')}</td><td>Monitorizar por auriculares</td></tr>
     <tr><td>${k('F1')}</td><td>Este manual</td></tr><tr><td>${k('Alt')}+clic</td><td>Preescucha de un sonido</td></tr><tr><td>Tecla del botón / ${k('Mayús')}+tecla</td><td>Acción izquierda / derecha</td></tr></table>` },
   { id: 'problemas', title: 'Problemas frecuentes', html: `
     <ul><li><b>El 5.1 sale en estéreo</b>: la tarjeta no está en 5.1 en Windows o Creative App. Mira «Tarjeta de sonido».</li>
     <li><b>Por óptico solo se oyen dos altavoces</b>: falta Dolby Digital Live en Creative App.</li>
     <li><b>Un sonido tarda en sonar</b>: está en un disco lento; deja activada la copia local.</li>
     <li><b>Las luces no responden</b>: el PC y el puente tienen que estar en la misma red; vuelve a vincular en 💡 Hue.</li>
-    <li><b>El móvil no conecta</b>: misma WiFi, y permite el programa en el cortafuegos de Windows la primera vez.</li></ul>` },
+    <li><b>El móvil no conecta</b>: misma red (wifi del local o zona wifi del móvil), elige la red correcta en «Red del QR» y permite el programa en el cortafuegos de Windows la primera vez (la wifi tiene que ser «privada»).</li>
+    <li><b>Un botón no responde y tiene un candado 🔒</b>: estás monitorizando y ya sonaba para el público. Desactiva Monitorizar.</li></ul>` },
   { id: 'acerca', title: 'Acerca de', html: `<p><b>Terror Sound Launcher</b> · © Sergio Moral. Todos los derechos reservados. Incluye FFmpeg (licencia GPL) como programa aparte para leer formatos de cine y DVD.</p>` },
 ];

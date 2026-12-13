@@ -66,6 +66,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       autoplayPolicy: 'no-user-gesture-required',
+      backgroundThrottling: false, // el mando móvil y las secuencias siguen al día con la ventana minimizada
     },
   });
   win.setMenuBarVisibility(false);
@@ -175,6 +176,7 @@ ipcMain.handle('media-cache', (_e, op) => { if (op === 'clear') converter.clear(
 // ---------- Philips Hue ----------
 const hue = new HueBridge();
 hue.onLog = (m) => { if (win && !win.isDestroyed()) win.webContents.send('hue-log', m); };
+hue.onEnded = (id) => { if (win && !win.isDestroyed()) win.webContents.send('hue-ended', id); };
 const huePath = () => path.join(app.getPath('userData'), 'hue.json');
 function loadHue() { try { hue.configure(JSON.parse(fs.readFileSync(huePath(), 'utf8'))); } catch {} }
 function saveHue() { try { fs.writeFileSync(huePath(), JSON.stringify({ ip: hue.cfg.ip, username: hue.cfg.username, rate: hue.cfg.rate })); } catch {} }
@@ -309,21 +311,41 @@ ipcMain.handle('pack-project', async (_e, { name, files, dir, ask, onlyPaths }) 
       if (ask) { const r = await dialog.showOpenDialog(win, { title: 'Dónde crear la carpeta del proyecto compilado', defaultPath: base, properties: ['openDirectory', 'createDirectory'] }); if (r.canceled) return null; base = r.filePaths[0]; }
       dir = path.join(base, `${safeName(name)} (compilado)`);
     }
-    const only = onlyPaths ? new Set(onlyPaths) : null;
-    const done = new Map(); const used = new Set(); const map = []; const missing = []; let copied = 0;
-    for (const f of files) {
-      if (only && !only.has(f.path)) { map.push(null); continue; }
-      if (done.has(f.path)) { map.push(done.get(f.path)); continue; }
-      if (!f.path || !fs.existsSync(f.path)) { missing.push(path.basename(String(f.path))); map.push(null); continue; }
-      const sub = path.join(dir, f.kind === 'imagenes' ? 'imagenes' : 'sonidos'); fs.mkdirSync(sub, { recursive: true });
-      const ext = path.extname(f.path); const stem = path.basename(f.path, ext);
-      let target = path.join(sub, stem + ext); let k = 2;
-      while (used.has(target.toLowerCase()) || (fs.existsSync(target) && fs.statSync(target).size !== fs.statSync(f.path).size)) target = path.join(sub, `${stem} (${k++})${ext}`);
-      used.add(target.toLowerCase());
-      if (!fs.existsSync(target)) { await fs.promises.copyFile(f.path, target); copied++; }
-      done.set(f.path, target); map.push(target);
-    }
-    return { dir, map, copied, missing, projectFile: path.join(dir, safeName(name) + '.tsl') };
+    const r = await copyFilesInto(dir, files, onlyPaths ? new Set(onlyPaths) : null);
+    return { dir, ...r, projectFile: path.join(dir, safeName(name) + '.tsl') };
+  } catch (e) { return { error: e.message }; }
+});
+// Copia archivos a <dir>/sonidos e <dir>/imagenes (sin duplicar los que ya están). map[i] = nueva ruta.
+async function copyFilesInto(dir, files, only = null) {
+  const done = new Map(); const used = new Set(); const map = []; const missing = []; let copied = 0;
+  for (const f of files) {
+    if (only && !only.has(f.path)) { map.push(null); continue; }
+    if (done.has(f.path)) { map.push(done.get(f.path)); continue; }
+    if (!f.path || !fs.existsSync(f.path)) { missing.push(path.basename(String(f.path))); map.push(null); continue; }
+    const sub = path.join(dir, f.kind === 'imagenes' ? 'imagenes' : 'sonidos'); fs.mkdirSync(sub, { recursive: true });
+    const ext = path.extname(f.path); const stem = path.basename(f.path, ext);
+    let target = path.join(sub, stem + ext); let k = 2;
+    while (used.has(target.toLowerCase()) || (fs.existsSync(target) && fs.statSync(target).size !== fs.statSync(f.path).size)) target = path.join(sub, `${stem} (${k++})${ext}`);
+    used.add(target.toLowerCase());
+    if (!fs.existsSync(target)) { await fs.promises.copyFile(f.path, target); copied++; }
+    done.set(f.path, target); map.push(target);
+  }
+  return { map, copied, missing };
+}
+// Al pulsar Guardar: copia a la carpeta del proyecto todo lo que esté fuera de ella (sonidos, iconos, fondos).
+// Si el proyecto está guardado suelto en el Escritorio, Documentos, Descargas o la raíz de un disco,
+// los archivos van a una subcarpeta «<nombre> - archivos» para no llenar esa carpeta.
+ipcMain.handle('sync-project-files', async (_e, { projectFile, name, files }) => {
+  try {
+    const pdir = path.dirname(projectFile);
+    const generic = ['desktop', 'documents', 'downloads', 'home', 'music', 'videos'].map(k => { try { return path.resolve(app.getPath(k)).toLowerCase(); } catch { return ''; } });
+    const abs = path.resolve(pdir); const isGeneric = generic.includes(abs.toLowerCase()) || abs === path.parse(abs).root;
+    const dir = isGeneric ? path.join(pdir, `${safeName(name)} - archivos`) : pdir;
+    const inside = (f) => { const rel = path.relative(pdir, path.resolve(f)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
+    const outside = files.filter(f => f.path && fs.existsSync(f.path) && !inside(f.path)).map(f => f.path);
+    if (!outside.length) return { dir, map: files.map(() => null), copied: 0, missing: files.filter(f => f.path && !fs.existsSync(f.path)).map(f => path.basename(f.path)) };
+    const r = await copyFilesInto(dir, files, new Set(outside));
+    return { dir, ...r };
   } catch (e) { return { error: e.message }; }
 });
 // Busca archivos por nombre dentro de una carpeta (y sus subcarpetas).
@@ -348,9 +370,10 @@ ipcMain.handle('remote-start', async (_e, opts) => {
   }
 });
 ipcMain.handle('remote-stop', async () => { await remote.stop(); return { running: false }; });
-ipcMain.handle('remote-info', async () => (remote.running ? remote.info() : { running: false }));
+ipcMain.handle('remote-info', async (_e, host) => (remote.running ? remote.info(host) : { running: false }));
 ipcMain.on('remote-state', (_e, st) => remote.setState(st));
 ipcMain.on('remote-status', (_e, st) => remote.setStatus(st));
+ipcMain.on('remote-send', (_e, msg) => remote.broadcast(msg));
 
 // Evita que el PC apague la pantalla o se suspenda durante el espectáculo.
 ipcMain.handle('keep-awake', (_e, on) => {
