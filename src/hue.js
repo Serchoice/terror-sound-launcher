@@ -182,6 +182,58 @@ const EFFECTS = {
     let a = true;
     while (!fx.cancelled()) { fx.lights.forEach((l, i) => fx.set({ on: true, bri: 220, xy: (i % 2 === 0) === a ? C.green : C.purple, transitiontime: 8 }, [l])); a = !a; await fx.sleep(1200 / fx.speed); }
   } },
+  // ---------- Ambientes (no terror) ----------
+  fireplace: { group: 'ambient', label: '🔥 Chimenea', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(90, 170)), xy: pick([C.fire, C.orange, [0.6, 0.38]]), transitiontime: Math.round(rnd(2, 5)) }); await fx.sleep(rnd(300, 700) / fx.speed); }
+  } },
+  candleSoft: { group: 'ambient', label: '🕯 Vela tranquila', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(70, 120)), xy: [0.56, 0.4], transitiontime: Math.round(rnd(3, 8)) }); await fx.sleep(rnd(400, 1200) / fx.speed); }
+  } },
+  cinema: { group: 'ambient', label: '🎬 Cine (azul al 35 %)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 89, xy: [0.17, 0.12], transitiontime: 30 }); } },
+  desert: { group: 'ambient', label: '🏜 Desierto (calor ámbar)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(170, 230)), xy: pick([[0.52, 0.42], [0.5, 0.43], [0.55, 0.41]]), transitiontime: 40 }); await fx.sleep(4500 / fx.speed); }
+  } },
+  spring: { group: 'ambient', label: '🌸 Primavera', kind: 'loop', async run(fx) {
+    const cols = [[0.38, 0.5], [0.42, 0.46], [0.4, 0.3], [0.33, 0.45]];
+    while (!fx.cancelled()) { fx.lights.forEach(l => fx.set({ on: true, bri: Math.round(rnd(150, 210)), xy: pick(cols), transitiontime: 50 }, [l])); await fx.sleep(6000 / fx.speed); }
+  } },
+  sunrise: { group: 'ambient', label: '🌅 Amanecer (1 minuto)', kind: 'state', async run(fx) {
+    fx.set({ on: true, bri: 1, xy: [0.67, 0.32], transitiontime: 0 }); await fx.sleep(600);
+    const stages = [[60, [0.64, 0.34]], [140, [0.58, 0.39]], [210, [0.5, 0.42]], [254, [0.4, 0.4]]];
+    for (const [b, xy] of stages) { if (fx.cancelled()) return; fx.set({ bri: b, xy, transitiontime: Math.round(150 / fx.speed) }); await fx.sleep(15000 / fx.speed); }
+  } },
+  sunset: { group: 'ambient', label: '🌇 Anochecer (1 minuto)', kind: 'state', async run(fx) {
+    const stages = [[200, [0.5, 0.42]], [130, [0.6, 0.37]], [60, [0.5, 0.25]], [15, [0.2, 0.12]]];
+    fx.set({ on: true, transitiontime: 0 });
+    for (const [b, xy] of stages) { if (fx.cancelled()) return; fx.set({ bri: b, xy, transitiontime: Math.round(150 / fx.speed) }); await fx.sleep(15000 / fx.speed); }
+  } },
+  cloudy: { group: 'ambient', label: '☁ Nublado', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(80, 150)), xy: [0.3, 0.31], transitiontime: 60 }); await fx.sleep(rnd(6000, 10000) / fx.speed); }
+  } },
+  stormAmb: { group: 'ambient', label: '⛈ Tormenta de verano (relámpagos sueltos)', kind: 'loop', async run(fx) {
+    fx.set({ on: true, bri: 60, xy: [0.25, 0.25], transitiontime: 20 }); await fx.sleep(2000);
+    while (!fx.cancelled()) {
+      await fx.sleep(rnd(12000, 40000) / fx.speed); if (fx.cancelled()) break;
+      await (Math.random() < 0.7 ? EFFECTS.flashShort : EFFECTS.flashLong).run(fx);
+      fx.set({ on: true, bri: 60, xy: [0.25, 0.25], transitiontime: 10 });
+    }
+  } },
+  forest: { group: 'ambient', label: '🌲 Bosque', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.lights.forEach(l => fx.set({ on: true, bri: Math.round(rnd(70, 130)), xy: pick([[0.33, 0.55], [0.38, 0.52], [0.3, 0.5]]), transitiontime: 40 }, [l])); await fx.sleep(5000 / fx.speed); }
+  } },
+  sea: { group: 'ambient', label: '🌊 Mar (olas azules)', kind: 'loop', async run(fx) {
+    let i = 0;
+    while (!fx.cancelled()) { fx.lights.forEach((l, k) => fx.set({ on: true, bri: (i + k) % 2 ? 200 : 90, xy: (i + k) % 2 ? [0.16, 0.2] : [0.17, 0.08], transitiontime: 30 }, [l])); i++; await fx.sleep(3200 / fx.speed); }
+  } },
+  aurora: { group: 'ambient', label: '🌌 Aurora boreal', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.lights.forEach(l => fx.set({ on: true, bri: Math.round(rnd(90, 200)), xy: pick([C.green, [0.2, 0.5], C.purple, [0.17, 0.3]]), transitiontime: 50 }, [l])); await fx.sleep(5500 / fx.speed); }
+  } },
+  night: { group: 'ambient', label: '🌙 Noche (azul oscuro)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 30, xy: [0.16, 0.08], transitiontime: 30 }); } },
+  romantic: { group: 'ambient', label: '💗 Romántico (rosa suave)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 90, xy: [0.45, 0.25], transitiontime: 30 }); } },
+  reading: { group: 'ambient', label: '📖 Luz de lectura', kind: 'state', async run(fx) { fx.set({ on: true, bri: 254, xy: [0.37, 0.37], transitiontime: 10 }); } },
+  party: { group: 'ambient', label: '🎉 Fiesta (colores)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.lights.forEach(l => fx.set({ on: true, bri: 254, xy: pick([C.red, C.green, C.blue, C.purple, C.orange, [0.45, 0.25]]), transitiontime: 2 }, [l])); await fx.sleep(600 / fx.speed); }
+  } },
   restore: { label: '↩ Restaurar las luces como estaban', kind: 'restore', async run() {} },
 };
 // ---------- Efectos propios (los pasos los crea el usuario) ----------
@@ -218,7 +270,7 @@ function customEffect(c) {
     },
   };
 }
-const effectList = () => Object.entries(EFFECTS).map(([id, e]) => ({ id, label: e.label, kind: e.kind }));
+const effectList = () => Object.entries(EFFECTS).map(([id, e]) => ({ id, label: e.label, kind: e.kind, group: e.group || 'terror' }));
 
 class HueBridge {
   constructor(cfg = {}) {

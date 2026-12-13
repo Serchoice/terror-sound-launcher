@@ -145,6 +145,34 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('#dlgItem').close(); document.querySelector('#btnEdit').click()`);
       await js(`document.querySelector('#btnLook').click()`); await wait(500); await shot('v03-aspecto.png');
       await js(`document.querySelector('#dlgOutputs').close()`);
+      // v0.5: monitorizar, compilar, copia local, editor con sugerencias, manual, configuración
+      results.monitor = await js(`(async () => {
+        const t = window.__tsl; const p = t.state.project;
+        p.outputs.push({ id: 'pv', name: 'Auriculares', deviceId: 'default', volume: 100, role: 'preview' });
+        await t.engine.setOutputs(p.outputs);
+        document.querySelector('#btnMonitor').click();
+        await t.trigger(t.findItem('x0'), 'toggle'); await new Promise(r => setTimeout(r, 300));
+        const pl = [...t.engine.players.values()].find(q => q.item.id === 'x0');
+        const r = { monitor: t.state.monitor, toPreview: pl?.out.cfg.id === 'pv', lightBlocked: await t.trigger(t.findItem('rojo'), 'toggle') === undefined && !t.lights.isRunning('rojo') };
+        document.querySelector('#btnMonitor').click(); t.engine.stopAll(0); return { ...r, off: !t.state.monitor };
+      })()`);
+      await shot('v05-principal.png');
+      results.pack = await js(`(async () => {
+        const t = window.__tsl; const r = await window.tsl.packProject({ name: 'Prueba', files: [{ path: ${S('estereo.wav')}, kind: 'sonidos' }, { path: ${S('estereo.wav')}, kind: 'sonidos' }, { path: '/no/existe.wav', kind: 'sonidos' }], dir: '/tmp/tsltest/pack' });
+        return { map: r.map, copied: r.copied, missing: r.missing };
+      })()`);
+      results.localPlan = await js(`window.tsl.localCopyPlan({ name: 'Prueba', files: [${S('estereo.wav')}], mode: 'always' })`);
+      results.localPlanExt = await js(`window.tsl.localCopyPlan({ name: 'Prueba', files: [${S('estereo.wav')}], mode: 'external' })`);
+      await js(`(() => { const p = window.__tsl.state.project; p.hueEffects.push({ id: 'fx2', name: 'Mi tormenta', text: 'luz roja al 50 por ciento fundido de 2 segundos\\nrjo 100%\\nesperar medio segundo\\napgaa\\nbucle' }); })()`);
+      await js(`document.querySelector('#btnHue').click()`); await wait(500); await js(`document.querySelector('[data-a=fxed]').click()`); await wait(400);
+      await js(`(() => { const s = document.querySelector('#fxSel'); s.value = 'custom:fx2'; s.onchange({ target: s }); })()`); await wait(400);
+      results.fxLines = await js(`[...document.querySelectorAll('#fxLines div')].map(d => d.textContent)`);
+      await shot('v05-efectos.png'); await js(`document.querySelector('#dlgCategory').close()`);
+      await js(`document.querySelector('#btnConfig').click()`); await wait(500); await shot('v05-config.png'); await js(`document.querySelector('#dlgOutputs').close()`);
+      await js(`document.querySelector('#btnManual').click()`); await wait(800); await shot('v05-manual.png');
+      await js(`(() => { const q = document.querySelector('#manQ'); q.value = 'relámpago'; q.oninput(); })()`); await wait(300);
+      results.manualSearch = await js(`({ sections: document.querySelectorAll('#manArt section').length, marks: document.querySelectorAll('#manArt mark').length })`);
+      await shot('v05-manual-buscar.png'); await js(`document.querySelector('#manual [data-a=close]').click()`);
       results.mainOverflow = await js(`document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight`);
       console.log('SMOKE3', JSON.stringify(results, null, 1));
     } catch (e) { console.log('SMOKE-ERR', e.stack || e); }

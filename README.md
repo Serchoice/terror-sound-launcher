@@ -49,3 +49,13 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Panel de luces en directo** (🎚 Panel): encender o apagar, brillo y color de cada luz o de todas, y lanzar efectos a mano.
 - **Opciones por paso** (ideas de las multiacciones de Stream Deck): probabilidad, repetir N veces, volumen propio, saltar si ya suena, desactivar y nota. Acciones nuevas: «Volumen general a…» (con fundido) e «Ir a la categoría…».
 - **Secuencia paso a paso**: cada pulsación del botón hace el siguiente paso y vuelve a empezar al final.
+
+## Novedades v0.5
+
+- **Editar** es el primer botón de la barra. **📖 Manual** (F1): manual completo a pantalla completa, con buscador y capturas.
+- **16 ambientes de luz** (no de terror): chimenea, vela tranquila, cine (azul al 35 %), desierto, primavera, amanecer, anochecer, nublado, tormenta de verano, bosque, mar, aurora, noche, romántico, lectura y fiesta.
+- **Mis efectos**: acepta frases más libres («luz roja al 50 por ciento fundido de 2 segundos»), enseña cómo las entiende y sugiere la palabra correcta si hay un error. Chuleta de ejemplos al lado. **Biblioteca personal** (en todos los proyectos) con importar y exportar (`.tslfx`).
+- **⚙ Configuración**: ajustes del proyecto, ajustes por defecto de los proyectos nuevos y plantillas con importar y exportar (`.tsltpl`).
+- **🎧 Monitorizar** (Ctrl+M): todo lo que pulses suena solo por los auriculares, sin luces, hasta que lo vuelvas a pulsar.
+- **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
+- **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.

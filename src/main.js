@@ -277,6 +277,66 @@ ipcMain.handle('confirm', async (_e, { message, detail, buttons }) => {
   return r.response;
 });
 
+// ---------- Datos del usuario comunes a todos los proyectos ----------
+const STORES = { efectos: 'biblioteca-efectos.json', plantillas: 'plantillas.json', predeterminado: 'proyecto-predeterminado.json' };
+const storePath = (n) => path.join(app.getPath('userData'), STORES[n]);
+ipcMain.handle('store-get', (_e, n) => { if (!STORES[n]) return null; try { return JSON.parse(fs.readFileSync(storePath(n), 'utf8')); } catch { return null; } });
+ipcMain.handle('store-set', (_e, n, data) => { if (!STORES[n]) return false; fs.writeFileSync(storePath(n), JSON.stringify(data, null, 2)); return true; });
+ipcMain.handle('export-json', async (_e, { title, name, ext, data }) => {
+  const r = await dialog.showSaveDialog(win, { title, defaultPath: name, filters: [{ name: title, extensions: [ext] }] });
+  if (r.canceled) return null; fs.writeFileSync(r.filePath, JSON.stringify(data, null, 2)); return r.filePath;
+});
+ipcMain.handle('import-json', async (_e, { title, ext }) => {
+  const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters: [{ name: title, extensions: [ext, 'json'] }] });
+  if (r.canceled) return null; try { return JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch (e) { return { error: 'Archivo no válido: ' + e.message }; }
+});
+
+// ---------- Compilar proyecto / copia local ----------
+const os = require('os');
+const driveOf = (p) => (process.platform === 'win32' ? path.parse(path.resolve(p)).root.toUpperCase() : (p.startsWith('/media/') || p.startsWith('/mnt/') || p.startsWith('/Volumes/') ? p.split('/').slice(0, 3).join('/') : '/'));
+const safeName = (n) => String(n || 'Proyecto').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'Proyecto';
+ipcMain.handle('local-copy-plan', (_e, { name, files, mode }) => {
+  const dir = path.join(app.getPath('desktop'), `proyecto _ ${safeName(name)}`);
+  const home = driveOf(app.getPath('desktop'));
+  const paths = [...new Set(files)].filter(f => f && fs.existsSync(f) && !path.resolve(f).startsWith(dir + path.sep) && (mode === 'always' || driveOf(f) !== home));
+  return { needed: paths.length > 0, count: paths.length, dir, paths };
+});
+// Copia los archivos a <dir>/sonidos e <dir>/imagenes. Devuelve la nueva ruta de cada uno (map[i]).
+ipcMain.handle('pack-project', async (_e, { name, files, dir, ask, onlyPaths }) => {
+  try {
+    if (!dir) {
+      let base = app.getPath('desktop');
+      if (ask) { const r = await dialog.showOpenDialog(win, { title: 'Dónde crear la carpeta del proyecto compilado', defaultPath: base, properties: ['openDirectory', 'createDirectory'] }); if (r.canceled) return null; base = r.filePaths[0]; }
+      dir = path.join(base, `${safeName(name)} (compilado)`);
+    }
+    const only = onlyPaths ? new Set(onlyPaths) : null;
+    const done = new Map(); const used = new Set(); const map = []; const missing = []; let copied = 0;
+    for (const f of files) {
+      if (only && !only.has(f.path)) { map.push(null); continue; }
+      if (done.has(f.path)) { map.push(done.get(f.path)); continue; }
+      if (!f.path || !fs.existsSync(f.path)) { missing.push(path.basename(String(f.path))); map.push(null); continue; }
+      const sub = path.join(dir, f.kind === 'imagenes' ? 'imagenes' : 'sonidos'); fs.mkdirSync(sub, { recursive: true });
+      const ext = path.extname(f.path); const stem = path.basename(f.path, ext);
+      let target = path.join(sub, stem + ext); let k = 2;
+      while (used.has(target.toLowerCase()) || (fs.existsSync(target) && fs.statSync(target).size !== fs.statSync(f.path).size)) target = path.join(sub, `${stem} (${k++})${ext}`);
+      used.add(target.toLowerCase());
+      if (!fs.existsSync(target)) { await fs.promises.copyFile(f.path, target); copied++; }
+      done.set(f.path, target); map.push(target);
+    }
+    return { dir, map, copied, missing, projectFile: path.join(dir, safeName(name) + '.tsl') };
+  } catch (e) { return { error: e.message }; }
+});
+// Busca archivos por nombre dentro de una carpeta (y sus subcarpetas).
+ipcMain.handle('find-files', async (_e, names) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Carpeta donde están los sonidos', properties: ['openDirectory'] });
+  if (r.canceled) return null;
+  const want = new Set(names.map(n => n.toLowerCase())); const found = {};
+  const walk = (d, depth) => { if (depth > 6) return; let list = []; try { list = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of list) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, depth + 1); else if (want.has(e.name.toLowerCase())) { const orig = names.find(n => n.toLowerCase() === e.name.toLowerCase()); if (!found[orig]) found[orig] = p; } } };
+  walk(r.filePaths[0], 0);
+  return found;
+});
+
 ipcMain.handle('app-info', () => ({ version: app.getVersion() }));
 
 // ---------- Mando móvil ----------

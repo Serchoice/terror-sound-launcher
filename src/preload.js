@@ -48,4 +48,11 @@ contextBridge.exposeInMainWorld('tsl', {
     pickShortcut: () => ipcRenderer.invoke('pick-shortcut'),
   },
   platform: process.platform,
+  packProject: (o) => ipcRenderer.invoke('pack-project', o),
+  localCopyPlan: (o) => ipcRenderer.invoke('local-copy-plan', o),
+  findFiles: (names) => ipcRenderer.invoke('find-files', names),
+  storeGet: (n) => ipcRenderer.invoke('store-get', n),
+  storeSet: (n, d) => ipcRenderer.invoke('store-set', n, d),
+  exportJson: (o) => ipcRenderer.invoke('export-json', o),
+  importJson: (o) => ipcRenderer.invoke('import-json', o),
 });

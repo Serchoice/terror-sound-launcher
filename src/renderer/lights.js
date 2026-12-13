@@ -23,7 +23,7 @@ export class Lights {
     } else { this.list = []; this.groups = []; }
     this.onChange();
   }
-  label(effect) { if (String(effect).startsWith('custom:')) return '🎛 ' + (this.customOf(effect.slice(7))?.name || 'Efecto propio'); return this.effects.find(e => e.id === effect)?.label || effect; }
+  label(effect) { if (/^(custom|lib):/.test(String(effect))) return '🎛 ' + (this.customOf(effect)?.name || 'Efecto propio'); return this.effects.find(e => e.id === effect)?.label || effect; }
   lightNames(ids) {
     if (!ids?.length || ids.includes('all')) return 'todas las luces';
     return ids.map(id => this.list.find(l => l.id === id)?.name || ('luz ' + id)).join(', ');
@@ -34,8 +34,9 @@ export class Lights {
   async start(owner, cfg) {
     if (!cfg?.effect) return null;
     if (!this.paired) { this.onLog('Philips Hue no está vinculado (botón 💡 Hue).'); return null; }
-    const custom = String(cfg.effect).startsWith('custom:') ? this.customOf(cfg.effect.slice(7)) : null;
-    if (String(cfg.effect).startsWith('custom:') && !custom) { this.onLog('Efecto propio no encontrado.'); return null; }
+    const isCustom = /^(custom|lib):/.test(String(cfg.effect));
+    const custom = isCustom ? this.customOf(cfg.effect) : null;
+    if (isCustom && !custom) { this.onLog('Efecto propio no encontrado.'); return null; }
     const r = await hue().start({ effect: cfg.effect, lights: cfg.lights?.length ? cfg.lights : ['all'], color: cfg.color || null, speed: Number(cfg.speed) || 1,
       intensity: Number(cfg.intensity) || 100, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
     if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }

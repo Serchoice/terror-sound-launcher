@@ -3,7 +3,7 @@
 import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } from './audio.js';
 import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget } from './sequencer.js';
 import { Lights } from './lights.js';
-import { parseEffectText, stepsToText, HELP as EFFECT_HELP } from './hue-text.js';
+import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,17 +39,23 @@ let state = {
   editing: false,
   launchMode: 'normal',
   missing: new Set(),
+  library: [],    // efectos de luz guardados para todos los proyectos
+  monitor: false, // todo suena solo por los auriculares
   remoteClients: 0,
 };
 
 function newProject() {
-  return {
+  const d = state.defaults;
+  const p = {
     format: 'terror-sound-launcher', version: 2, name: 'Sin título', owner: 'Sergio Moral',
     settings: { masterVolume: 100, defaultFade: 2, cols: 6, rowHeight: 92, keepAwake: true },
     outputs: [{ id: 'out1', name: 'Principal', deviceId: 'default', volume: 100, role: 'main' }],
     categories: [{ id: uid(), name: 'Sonidos', color: '#bf190d', items: [] }],
     hueEffects: [],
   };
+  if (d?.settings) p.settings = { ...p.settings, ...structuredClone(d.settings), masterVolume: d.settings.masterVolume ?? 100 };
+  if (d?.outputs?.length) p.outputs = structuredClone(d.outputs);
+  return p;
 }
 function baseItem(p = state.project) {
   return {
@@ -128,6 +134,7 @@ async function afterProjectChange() {
   render(); dirty(); renderMeters();
   engine.preload(cat().items).then(renderGrid);
   autoAudioProfile();
+  if (state.missing.size) relinkDialog(); else ensureLocalCopy();
 }
 async function checkMissing() {
   state.missing.clear();
@@ -346,10 +353,12 @@ async function playItem(it, opts = {}) {
   if (it.type === 'group') return sequencer.playGroup(it, opts);
   if (it.type === 'sequence') { if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
   if (it.type === 'show') { if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
-  if (it.type === 'light') { await lights.start(opts.parent || it.id, it.hue); return []; }
+  if (it.type === 'light') { if (!state.monitor) await lights.start(opts.parent || it.id, it.hue); return []; }
+  // Monitorizar: todo lo que se lance suena solo por la salida de preescucha (auriculares).
+  if (state.monitor && engine.previewOutput() && !opts.outputId) opts = { ...opts, outputId: engine.previewOutput().cfg.id, monitor: true };
   if (!it.file || state.missing.has(it.id)) { status('No se encuentra el archivo: ' + it.file); return []; }
   // Sonido con luz: el efecto Hue arranca a la vez que el sonido.
-  if (it.hue?.effect && !opts.outputId) {
+  if (it.hue?.effect && !opts.outputId && !state.monitor) {
     const owner = opts.parent || it.id;
     lights.start(owner, it.hue);
     if (it.hue.stopWithSound) opts = { ...opts, onEnd: () => setTimeout(() => { if (!engine.isPlaying(it.id)) lights.stop(owner); }, 0) };
@@ -378,6 +387,7 @@ async function trigger(it, action) {
   if (it.type === 'light') {
     if (['stop', 'fadeout'].includes(action) || (playing && ['toggle', 'toggleFade'].includes(action))) return lights.stop(it.id);
     if (action === 'restart') lights.stop(it.id, false);
+    if (state.monitor) { status('🎧 Monitorizando: las luces no se disparan'); return; }
     status(`💡 ${it.name}`);
     return lights.start(it.id, it.hue);
   }
@@ -439,11 +449,11 @@ const lights = new Lights({
   onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
   onLog: (m) => status(m),
 });
-lights.customOf = (id) => state.project?.hueEffects?.find(e => e.id === id);
+lights.customOf = (ref) => { const [pre, id] = String(ref).split(':'); return (pre === 'lib' ? state.library : state.project?.hueEffects || []).find(e => e.id === id); };
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
   stopAll: (fade, except) => stopEverything(fade, except),
-  light: (owner, st) => lights.start(owner, st),
+  light: (owner, st) => state.monitor ? null : lights.start(owner, st),
   extra: (owner, st) => {
     if (st.action === 'master') fadeMaster(Number(st.value ?? 50), Number(st.fade) || 0);
     if (st.action === 'tab') { const i = state.project.categories.findIndex(c => c.id === st.tab); if (i >= 0) { state.activeCat = i; render(); } }
@@ -552,8 +562,10 @@ function bindIcon(dlg, it) {
 }
 // ---------- Campos de luz Hue (botón de luz, sonido con luz, pasos y eventos) ----------
 const effectOptions = (sel, empty) => (empty ? `<option value="">${empty}</option>` : '')
-  + `<optgroup label="Efectos de terror">${lights.effects.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`
-  + ((state.project.hueEffects || []).length ? `<optgroup label="Mis efectos">${state.project.hueEffects.map(e => `<option value="custom:${e.id}" ${'custom:' + e.id === sel ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`).join('')}</optgroup>` : '');
+  + `<optgroup label="Efectos de terror">${lights.effects.filter(e => e.group !== 'ambient').map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`
+  + `<optgroup label="Ambientes">${lights.effects.filter(e => e.group === 'ambient').map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`
+  + ((state.project.hueEffects || []).length ? `<optgroup label="Mis efectos (este proyecto)">${state.project.hueEffects.map(e => `<option value="custom:${e.id}" ${'custom:' + e.id === sel ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`).join('')}</optgroup>` : '')
+  + (state.library.length ? `<optgroup label="Mi biblioteca">${state.library.map(e => `<option value="lib:${e.id}" ${'lib:' + e.id === sel ? 'selected' : ''}>⭐ ${esc(e.name)}</option>`).join('')}</optgroup>` : '');
 function lightsSelectOptions(selIds) {
   const sel = (selIds?.length ? selIds : ['all']).join(',');
   let html = `<option value="all" ${sel === 'all' ? 'selected' : ''}>Todas las luces</option>`;
@@ -1089,43 +1101,75 @@ function appearanceDialog() {
 }
 
 // ---------------- Mis efectos de luz (editor) ----------------
+// Efectos del proyecto (custom:ID) y de la biblioteca personal, comunes a todos los proyectos (lib:ID).
+let libSaveT = 0;
+const saveLibrary = () => { clearTimeout(libSaveT); libSaveT = setTimeout(() => window.tsl.storeSet('efectos', state.library), 300); };
 function effectsDialog(onDone) {
   const dlg = $('#dlgCategory');
-  const list = state.project.hueEffects;
-  let cur = list[0] || null;
-  const draw = (msg = '') => {
-    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>🎛 Mis <em>efectos</em> de luz</header><div class="body">
-      <div class="hint">Crea tus propios efectos escribiendo órdenes sencillas en español. Funciona gratis y sin internet: el programa entiende un lenguaje propio, no usa ninguna IA de pago.</div>
-      <div class="inline"><select id="fxSel" style="flex:1">${list.map(e => `<option value="${e.id}" ${cur && e.id === cur.id ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`).join('') || '<option value="">(todavía no hay efectos)</option>'}</select>
+  const proj = state.project.hueEffects;
+  let cur = proj[0] || state.library[0] || null;
+  const where = (e) => proj.includes(e) ? proj : state.library;
+  const draw = () => {
+    const opt = (e, pre) => `<option value="${pre}:${e.id}" ${cur === e ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`;
+    dlg.innerHTML = `<form method="dialog" class="dlg wide fxdlg"><header>🎛 Mis <em>efectos</em> de luz</header><div class="body">
+      <div class="hint">Escribe órdenes sencillas en español, una por línea. Es gratis y sin internet: el programa entiende su propio lenguaje y, si te equivocas, te sugiere cómo escribirlo. Haz clic en cualquier ejemplo de la derecha para añadirlo.</div>
+      <div class="inline"><select id="fxSel" style="flex:1">${proj.length ? `<optgroup label="Este proyecto">${proj.map(e => opt(e, 'custom')).join('')}</optgroup>` : ''}${state.library.length ? `<optgroup label="Mi biblioteca (todos los proyectos)">${state.library.map(e => opt(e, 'lib')).join('')}</optgroup>` : ''}${!proj.length && !state.library.length ? '<option value="">(todavía no hay efectos)</option>' : ''}</select>
         <button type="button" data-a="new">+ Nuevo</button><button type="button" data-a="dup" ${cur ? '' : 'disabled'}>Duplicar</button><button type="button" class="danger" data-a="del" ${cur ? '' : 'disabled'}>Borrar</button></div>
       ${cur ? `<div class="form"><label>Nombre</label><input type="text" id="fxName" value="${esc(cur.name)}">
+        <label>Guardado en</label><div class="hint">${where(cur) === proj ? 'Este proyecto' : '⭐ Tu biblioteca: disponible en todos tus proyectos'}</div>
         <label>Luces de prueba</label><select id="fxLights">${lightsSelectOptions(['all'])}</select></div>
-        <div class="fx-cols"><textarea id="fxText" rows="12" spellcheck="false">${esc(cur.text ?? stepsToText(cur))}</textarea><pre class="hint fx-help">${esc(EFFECT_HELP)}</pre></div>
-        <div id="fxMsg" class="hint">${esc(msg)}</div>
+        <div class="fx-cols"><div><textarea id="fxText" rows="13" spellcheck="false">${esc(cur.text ?? stepsToText(cur))}</textarea><div id="fxLines" class="fx-lines"></div></div>
+          <div class="fx-side">${EXAMPLES.map(([t, ex]) => `<b>${esc(t)}</b>${ex.map(x => `<code data-ins="${esc(x)}" title="Añadir">${esc(x)}</code>`).join('')}`).join('')}
+          <b>Ejemplos completos</b>${Object.keys(FX_EXAMPLES).map(k => `<code data-ex="${esc(k)}">${esc(k)}</code>`).join('')}</div></div>
         <div class="inline"><button type="button" data-a="test">▶ Probar</button><button type="button" data-a="stop">■ Parar</button>
-          <span class="hint">Ejemplos:</span>${Object.keys(FX_EXAMPLES).map(k => `<button type="button" data-ex="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : '<div class="hint">Pulsa «+ Nuevo» para crear tu primer efecto.</div>'}
-    </div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
+          ${where(cur) === proj ? '<button type="button" data-a="tolib">⭐ Guardar en mi biblioteca</button>' : '<button type="button" data-a="toproj">Copiar a este proyecto</button>'}</div>` : '<div class="hint">Pulsa «+ Nuevo» para crear tu primer efecto.</div>'}
+    </div><footer><button type="button" class="left" data-a="imp">⬇ Importar…</button><button type="button" data-a="exp" ${cur ? '' : 'disabled'}>⬆ Exportar este</button><button type="button" data-a="expall">⬆ Exportar biblioteca</button><button value="ok" class="danger">Cerrar</button></footer></form>`;
     const q = (x) => dlg.querySelector(x);
-    q('#fxSel').onchange = (e) => { saveCur(); cur = list.find(x => x.id === e.target.value) || null; draw(); };
-    q('[data-a=new]').onclick = () => { saveCur(); cur = { id: uid(), name: 'Efecto ' + (list.length + 1), text: 'rojo 100%\nespera 0,3 s\napaga\nespera 0,2-0,8 s\nbucle' }; list.push(cur); compile(); dirty(); draw(); };
-    q('[data-a=dup]').onclick = () => { saveCur(); cur = { ...structuredClone(cur), id: uid(), name: cur.name + ' (copia)' }; list.push(cur); dirty(); draw(); };
+    q('#fxSel').onchange = (e) => { saveCur(); const [pre, id] = e.target.value.split(':'); cur = (pre === 'lib' ? state.library : proj).find(x => x.id === id) || null; draw(); };
+    q('[data-a=new]').onclick = () => { saveCur(); cur = { id: uid(), name: 'Efecto ' + (proj.length + 1), text: 'rojo 100% en 1 s\nespera 0,5 s\napaga en 1 s\nespera 0,5-2 s\nbucle' }; proj.push(cur); compile(); draw(); };
+    q('[data-a=dup]').onclick = () => { saveCur(); const c = { ...structuredClone(cur), id: uid(), name: cur.name + ' (copia)' }; where(cur).push(c); cur = c; persist(); draw(); };
     q('[data-a=del]').onclick = async () => {
       if (await window.tsl.confirm({ message: `¿Borrar «${cur.name}»?`, detail: 'Los botones que lo usen se quedarán sin luz.' }) !== 0) return;
-      list.splice(list.indexOf(cur), 1); cur = list[0] || null; dirty(); draw();
+      const l = where(cur); l.splice(l.indexOf(cur), 1); persist(); cur = proj[0] || state.library[0] || null; draw();
     };
+    q('[data-a=imp]').onclick = async () => {
+      const d = await window.tsl.importJson({ title: 'Efectos de luz', ext: 'tslfx' }); if (!d) return;
+      const list = d.error ? null : (d.effects || (d.steps ? [d] : null));
+      if (!list) { status(d.error || 'Ese archivo no tiene efectos de luz.'); return; }
+      for (const e of list) state.library.push({ ...e, id: uid() });
+      saveLibrary(); cur = state.library[state.library.length - 1]; status(`⬇ ${list.length} efecto(s) añadidos a tu biblioteca`); draw();
+    };
+    const exp = (effects, name) => window.tsl.exportJson({ title: 'Efectos de luz', name, ext: 'tslfx', data: { format: 'tsl-effects', version: 1, author: 'Sergio Moral', effects: effects.map(({ id, ...e }) => e) } }).then(f => f && status('⬆ Exportado: ' + f));
+    q('[data-a=exp]').onclick = () => { saveCur(); exp([cur], cur.name + '.tslfx'); };
+    q('[data-a=expall]').onclick = () => { saveCur(); exp(state.library.length ? state.library : proj, 'Mis efectos.tslfx'); };
     if (!cur) return;
-    q('#fxText').oninput = () => { const r = compile(); q('#fxMsg').textContent = r.errors.length ? '⚠ ' + r.errors.join(' · ') : `✔ ${cur.steps.length} pasos${cur.loop ? ', en bucle' : cur.repeat > 1 ? `, se repite ${cur.repeat} veces` : ''}`; q('#fxMsg').style.color = r.errors.length ? 'var(--orange)' : ''; };
-    q('#fxName').oninput = () => { cur.name = q('#fxName').value; dirty(); };
-    q('[data-a=test]').onclick = () => { compile(); lights.stop('fxtest', true); const v = q('#fxLights').value; lights.start('fxtest', { effect: 'custom:' + cur.id, lights: v === 'all' ? ['all'] : v.split(',') }); };
+    const ta = q('#fxText');
+    ta.oninput = () => {
+      const r = compile();
+      q('#fxLines').innerHTML = `<div class="${r.errors.length ? 'bad' : 'good'}">${r.errors.length ? '⚠ Revisa las líneas marcadas' : `✔ ${cur.steps.length} pasos${cur.loop ? ', en bucle' : cur.repeat > 1 ? `, se repite ${cur.repeat} veces` : ''}`}</div>`
+        + (r.info || []).filter(x => !x.ok || x.as).map(x => x.ok
+          ? `<div class="good">Línea ${x.n}: entendido como <code data-fix="${x.n}" data-to="${esc(x.as)}">${esc(x.as)}</code></div>`
+          : `<div class="bad">${esc(x.msg)}. Ejemplos: <code>rojo 80% en 2 s</code> · <code>espera 0,5 s</code> · <code>apaga en 3 s</code></div>`).join('');
+      q('#fxLines').querySelectorAll('[data-fix]').forEach(c => c.onclick = () => {
+        const lines = ta.value.split('\n'); let k = 0;
+        ta.value = lines.map(l => (l.trim() && !l.trim().startsWith('//') && ++k === Number(c.dataset.fix)) ? c.dataset.to : l).join('\n'); ta.oninput();
+      });
+    };
+    q('#fxName').oninput = () => { cur.name = q('#fxName').value; persist(); };
+    q('[data-a=test]').onclick = () => { compile(); lights.stop('fxtest', true); const v = q('#fxLights').value; lights.start('fxtest', { effect: (where(cur) === proj ? 'custom:' : 'lib:') + cur.id, lights: v === 'all' ? ['all'] : v.split(',') }); };
     q('[data-a=stop]').onclick = () => lights.stop('fxtest', true);
-    dlg.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => { q('#fxText').value = FX_EXAMPLES[b.dataset.ex]; q('#fxText').oninput(); });
-    q('#fxText').oninput();
+    q('[data-a=tolib]')?.addEventListener('click', () => { saveCur(); state.library.push({ ...structuredClone(cur), id: uid() }); saveLibrary(); status(`⭐ «${cur.name}» guardado en tu biblioteca: ya sale en todos tus proyectos`); draw(); });
+    q('[data-a=toproj]')?.addEventListener('click', () => { saveCur(); const c = { ...structuredClone(cur), id: uid() }; proj.push(c); cur = c; dirty(); draw(); });
+    dlg.querySelectorAll('[data-ins]').forEach(c => c.onclick = () => { ta.value = ta.value.replace(/\s*$/, '') + (ta.value.trim() ? '\n' : '') + c.dataset.ins; ta.oninput(); ta.focus(); });
+    dlg.querySelectorAll('[data-ex]').forEach(c => c.onclick = () => { ta.value = FX_EXAMPLES[c.dataset.ex]; ta.oninput(); });
+    ta.oninput();
   };
+  const persist = () => { if (cur && state.library.includes(cur)) saveLibrary(); dirty(); };
   const compile = () => {
     if (!cur) return { errors: [] };
     const txt = dlg.querySelector('#fxText')?.value ?? cur.text ?? '';
     const r = parseEffectText(txt);
-    Object.assign(cur, { text: txt, steps: r.steps, loop: r.loop, repeat: r.repeat }); dirty();
+    Object.assign(cur, { text: txt, steps: r.steps, loop: r.loop, repeat: r.repeat }); persist();
     return r;
   };
   const saveCur = () => { if (cur && dlg.querySelector('#fxText')) compile(); };
@@ -1176,6 +1220,197 @@ async function toggleHuePanel(force) {
   p.querySelector('[data-a=fx]').onclick = () => { lights.stop('panel', false); lights.start('panel', { effect: $('#hpFx').value, lights: ['all'] }); };
   p.querySelector('[data-a=normal]').onclick = () => lights.stopAll(true);
 }
+
+// ---------------- Configuración del proyecto, predeterminados y plantillas ----------------
+async function configDialog() {
+  const dlg = $('#dlgOutputs'); const s = state.project.settings;
+  let templates = (await window.tsl.storeGet('plantillas')) || [];
+  const saveT = () => window.tsl.storeSet('plantillas', templates);
+  const draw = (msg = '') => {
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>⚙ <em>Configuración</em></header><div class="body">
+      <h4>Este proyecto</h4><div class="form">
+        <label>Nombre</label><input type="text" id="cName" value="${esc(state.project.name)}">
+        <label>Fundido por defecto (s)</label><input type="number" id="cFade" min="0" step="0.1" value="${s.defaultFade}">
+        <label>Columnas · alto de botón</label><div class="inline"><input type="number" id="cCols" min="1" max="16" value="${s.cols}" style="width:70px"> columnas · <input type="number" id="cRowH" min="40" max="240" value="${s.rowHeight}" style="width:80px"> px</div>
+        <label>Copia local</label><select id="cLocal">
+          <option value="external" ${(s.localCopy || 'external') === 'external' ? 'selected' : ''}>Automática si hay sonidos en discos externos o USB (recomendado)</option>
+          <option value="always" ${s.localCopy === 'always' ? 'selected' : ''}>Siempre: copiar todo a la carpeta del escritorio</option>
+          <option value="off" ${s.localCopy === 'off' ? 'selected' : ''}>No copiar</option></select>
+        <label></label><div class="hint">Copia los sonidos, iconos y fondos a «Escritorio › proyecto _ ${esc(state.project.name || 'nombre')}» y el proyecto pasa a usar esa copia: así los sonidos suenan al instante aunque estén en un disco lento.</div>
+        <label>Pantalla encendida</label><label class="inline"><input type="checkbox" id="cAwake" ${s.keepAwake !== false ? 'checked' : ''}> Evitar que el PC se suspenda durante el espectáculo</label>
+      </div>
+      <h4>Llevar el proyecto a otro PC</h4>
+      <div class="hint">«Compilar» crea una carpeta con el proyecto y una copia de todos sus sonidos, iconos, fondo y efectos de luz. En el otro PC se abre con «Abrir». Si allí falta algún sonido, el programa te pregunta dónde está y lo vuelve a enlazar.</div>
+      <div class="inline"><button type="button" data-a="pack">📦 Compilar proyecto…</button><button type="button" data-a="relink">🔗 Buscar sonidos no encontrados (${state.missing.size})</button></div>
+      <h4>Proyectos nuevos</h4>
+      <div class="hint">Los proyectos nuevos empiezan con estos ajustes: salidas de audio, fundido, rejilla, montaje de la tarjeta, fondo, iconos y copia local.</div>
+      <div class="inline"><button type="button" data-a="setdef">Usar los ajustes de este proyecto en los nuevos</button><button type="button" data-a="resetdef">Volver a los de fábrica</button></div>
+      <h4>Plantillas</h4>
+      <div class="hint">Una plantilla es un proyecto de partida (con sus botones, categorías y efectos). Se puede pasar a otras personas.</div>
+      <div class="list">${templates.map((t, i) => `<div class="li"><span>📁 ${esc(t.name)} <i class="hint">${esc(t.date || '')}</i></span><button type="button" data-use="${i}">Nuevo desde esta</button><button type="button" data-exp="${i}">⬆</button><button type="button" data-rm="${i}">✕</button></div>`).join('') || '<div class="hint">Sin plantillas todavía.</div>'}</div>
+      <div class="inline"><button type="button" data-a="savet">+ Guardar este proyecto como plantilla</button><label class="inline"><input type="checkbox" id="tOnly"> solo ajustes (sin botones)</label><button type="button" data-a="impt">⬇ Importar plantilla…</button></div>
+      <div class="hint" style="color:var(--orange)">${esc(msg)}</div>
+    </div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
+    const q = (x) => dlg.querySelector(x);
+    q('#cName').oninput = (e) => { state.project.name = e.target.value; dirty(); };
+    q('#cFade').onchange = (e) => { s.defaultFade = Number(e.target.value) || 0; dirty(); };
+    q('#cCols').onchange = (e) => { s.cols = Math.max(1, Math.min(16, Number(e.target.value) || 6)); dirty(); renderGrid(); };
+    q('#cRowH').onchange = (e) => { s.rowHeight = Math.max(40, Math.min(240, Number(e.target.value) || 92)); dirty(); renderGrid(); };
+    q('#cLocal').onchange = (e) => { s.localCopy = e.target.value; dirty(); if (s.localCopy !== 'off') ensureLocalCopy(); };
+    q('#cAwake').onchange = (e) => { s.keepAwake = e.target.checked; window.tsl.keepAwake(e.target.checked); dirty(); };
+    q('[data-a=pack]').onclick = () => { dlg.close(); packProject(); };
+    q('[data-a=relink]').onclick = () => { if (!state.missing.size) return draw('✔ No falta ningún sonido.'); dlg.close(); relinkDialog(); };
+    q('[data-a=setdef]').onclick = async () => { await window.tsl.storeSet('predeterminado', { settings: structuredClone(s), outputs: structuredClone(state.project.outputs) }); state.defaults = { settings: structuredClone(s), outputs: structuredClone(state.project.outputs) }; draw('✔ Los proyectos nuevos usarán estos ajustes.'); };
+    q('[data-a=resetdef]').onclick = async () => { await window.tsl.storeSet('predeterminado', null); state.defaults = null; draw('✔ Ajustes de fábrica para los proyectos nuevos.'); };
+    q('[data-a=savet]').onclick = async () => {
+      const p = structuredClone(state.project);
+      if (q('#tOnly').checked) { p.categories = [{ id: uid(), name: 'Sonidos', color: '#bf190d', items: [] }]; }
+      templates.push({ name: state.project.name || 'Plantilla', date: new Date().toLocaleDateString('es-ES'), project: p }); await saveT(); draw('✔ Plantilla guardada.');
+    };
+    q('[data-a=impt]').onclick = async () => {
+      const d = await window.tsl.importJson({ title: 'Plantilla de proyecto', ext: 'tsltpl' }); if (!d) return;
+      if (d.error || !d.project) return draw(d.error || 'Ese archivo no es una plantilla.');
+      templates.push({ name: d.name || 'Plantilla importada', date: d.date || '', project: d.project }); await saveT(); draw('✔ Plantilla importada.');
+    };
+    dlg.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => {
+      if (await window.tsl.confirm({ message: 'Crear un proyecto nuevo desde esta plantilla?', detail: 'Guarda antes el actual si tiene cambios.' }) !== 0) return;
+      dlg.close(); await startNew(templates[Number(b.dataset.use)].project);
+    });
+    dlg.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => { const t = templates[Number(b.dataset.exp)]; window.tsl.exportJson({ title: 'Plantilla de proyecto', name: t.name + '.tsltpl', ext: 'tsltpl', data: { format: 'tsl-template', ...t } }); });
+    dlg.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { templates.splice(Number(b.dataset.rm), 1); await saveT(); draw(); });
+  };
+  draw();
+  dlg.onclose = () => { renderTitle(); render(); };
+  dlg.returnValue = ''; dlg.showModal();
+}
+async function startNew(from = null) {
+  const p = from ? normalize(structuredClone(from)) : newProject();
+  if (from) { p.name = 'Sin título'; for (const c of p.categories) c.id = uid(); }
+  state.filePath = null; state.project = p; state.activeCat = 0; localStorage.removeItem('tsl.lastProject');
+  await afterProjectChange();
+}
+
+// ---------------- Monitorizar por auriculares ----------------
+function toggleMonitor(force) {
+  const on = force ?? !state.monitor;
+  if (on && !engine.previewOutput()) { status('Para monitorizar, añade en «Salidas» una salida con el rol «Preescucha (auriculares)».'); editOutputs(); return; }
+  state.monitor = on;
+  document.body.classList.toggle('monitoring', on);
+  $('#btnMonitor').classList.toggle('on', on);
+  $('#btnMonitor').innerHTML = on ? '🎧 MONITORIZANDO <small>solo tú lo oyes · pulsa para volver</small>' : '🎧 Monitorizar <small>escuchar solo por auriculares</small>';
+  status(on ? '🎧 Monitorizando: lo que pulses suena solo en tus auriculares (las luces no se disparan).' : 'Monitorización desactivada: todo vuelve a sonar para el público.');
+}
+
+// ---------------- Compilar / copia local / reenlazar ----------------
+// Archivos que usa el proyecto: sonidos, iconos de imagen y fondo.
+function projectFiles(p = state.project) {
+  const files = [];
+  for (const c of p.categories) for (const it of c.items) {
+    if (it.file) files.push({ kind: 'sonidos', path: it.file, set: (v) => { it.file = v; } });
+    if (it.icon?.startsWith('img:')) files.push({ kind: 'imagenes', path: it.icon.slice(4), set: (v) => { it.icon = 'img:' + v; } });
+  }
+  if (p.settings.background) files.push({ kind: 'imagenes', path: p.settings.background, set: (v) => { p.settings.background = v; } });
+  return files;
+}
+// Los efectos de la biblioteca que usa el proyecto se guardan dentro de él (para otro PC).
+function embedLibraryEffects(p) {
+  const used = new Set(); const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'effect' && typeof v === 'string' && v.startsWith('lib:')) used.add(v.slice(4)); else scan(v); } };
+  scan(p.categories);
+  for (const id of used) { const e = state.library.find(x => x.id === id); if (e && !p.hueEffects.some(x => x.id === id)) p.hueEffects.push(structuredClone(e)); }
+  const fix = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'effect' && typeof v === 'string' && v.startsWith('lib:') && p.hueEffects.some(x => x.id === v.slice(4))) o[k] = 'custom:' + v.slice(4); else fix(v); } };
+  fix(p.categories);
+}
+async function packProject() {
+  const p = structuredClone(state.project); embedLibraryEffects(p);
+  const files = projectFiles(p);
+  status('Compilando el proyecto…');
+  const r = await window.tsl.packProject({ name: state.project.name || 'Proyecto', files: files.map(f => ({ path: f.path, kind: f.kind })), ask: true });
+  if (!r || r.error) { if (r?.error) status('No se pudo compilar: ' + r.error); return; }
+  files.forEach((f, i) => { if (r.map[i]) f.set(r.map[i]); });
+  const saved = await window.tsl.saveProject({ filePath: r.projectFile, data: p, saveAs: false });
+  status(`📦 Proyecto compilado en ${r.dir} (${r.copied} archivos${r.missing.length ? `, ${r.missing.length} no encontrados` : ''}). Llévate esa carpeta y ábrela con «Abrir».`);
+  await window.tsl.confirm({ message: 'Proyecto compilado', detail: `Carpeta: ${r.dir}\n\nCópiala entera al otro PC (USB, nube…) y abre «${saved?.split(/[\\/]/).pop()}» con el botón Abrir.${r.missing.length ? `\n\nNo se encontraron ${r.missing.length} archivo(s): ${r.missing.slice(0, 5).join(', ')}` : ''}`, buttons: ['Entendido'] });
+}
+let localCopyBusy = false;
+async function ensureLocalCopy() {
+  const s = state.project.settings; const mode = s.localCopy || 'external';
+  if (mode === 'off' || localCopyBusy) return;
+  const files = projectFiles();
+  if (!files.length) return;
+  const r0 = await window.tsl.localCopyPlan({ name: state.project.name || 'Proyecto', files: files.map(f => f.path), mode });
+  if (!r0?.needed) return;
+  localCopyBusy = true; status(`Copiando ${r0.count} archivo(s) a ${r0.dir} para que suenen sin esperas…`);
+  try {
+    const r = await window.tsl.packProject({ name: state.project.name || 'Proyecto', files: files.map(f => ({ path: f.path, kind: f.kind })), dir: r0.dir, onlyPaths: r0.paths });
+    if (!r || r.error) { status('Copia local: ' + (r?.error || 'cancelada')); return; }
+    let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
+    if (changed) {
+      const saved = await window.tsl.saveProject({ filePath: r.projectFile, data: state.project, saveAs: false });
+      if (saved) { state.filePath = saved; localStorage.setItem('tsl.lastProject', saved); }
+      await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
+      status(`✔ Copia local lista: ${changed} archivo(s) en ${r.dir}. El proyecto se guarda ahora ahí.`);
+    }
+  } finally { localCopyBusy = false; }
+}
+async function relinkDialog() {
+  if (!state.missing.size) return;
+  const dlg = $('#dlgCategory');
+  const draw = () => {
+    const miss = allItems().filter(it => state.missing.has(it.id));
+    if (!miss.length) { dlg.close(); status('✔ Todos los sonidos encontrados'); return; }
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>🔗 Sonidos <em>no encontrados</em></header><div class="body">
+      <div class="hint">Estos botones apuntan a archivos que no están en este PC. Indica dónde están: con «Buscar en una carpeta» se enlazan todos los que tengan el mismo nombre de archivo.</div>
+      <div class="list">${miss.map(it => `<div class="li"><span>${esc(it.name)} <i class="hint">${esc(String(it.file).split(/[\\/]/).pop())}</i></span><button type="button" data-one="${it.id}">Buscar…</button></div>`).join('')}</div>
+    </div><footer><button type="button" class="left" data-a="folder">📂 Buscar en una carpeta…</button><button value="cancel">Más tarde</button></footer></form>`;
+    dlg.querySelectorAll('[data-one]').forEach(b => b.onclick = async () => {
+      const it = findItem(b.dataset.one); const f = (await window.tsl.pickAudio())[0]; if (!f) return;
+      const oldName = String(it.file).split(/[\\/]/).pop();
+      for (const x of allItems()) if (x.file === it.file) { engine.forget(x.file); x.file = f; }
+      dirty(); await checkMissing(); render(); status(`🔗 «${oldName}» enlazado`); draw();
+    });
+    dlg.querySelector('[data-a=folder]').onclick = async () => {
+      const names = [...new Set(miss.map(it => String(it.file).split(/[\\/]/).pop()))];
+      const found = await window.tsl.findFiles(names); if (!found) return;
+      let n = 0; for (const it of miss) { const nm = String(it.file).split(/[\\/]/).pop(); if (found[nm]) { engine.forget(it.file); it.file = found[nm]; n++; } }
+      dirty(); await checkMissing(); render(); status(`🔗 ${n} sonido(s) enlazados`); draw();
+    };
+  };
+  draw(); dlg.returnValue = ''; if (!dlg.open) dlg.showModal();
+}
+
+// ---------------- Manual con buscador ----------------
+let manualMod = null;
+async function openManual(query = '') {
+  manualMod ||= await import('./manual.js');
+  const el = $('#manual'); el.hidden = false;
+  const S = manualMod.SECTIONS;
+  el.innerHTML = `<header><b>📖 Manual · Terror Sound Launcher</b><input type="search" id="manQ" placeholder="Buscar en el manual (p. ej. «relámpago», «5.1», «móvil»)" value="${esc(query)}"><button type="button" data-a="about">Acerca de</button><button type="button" data-a="close">Cerrar (Esc)</button></header>
+    <div class="man-body"><nav id="manToc"></nav><article id="manArt"></article></div>`;
+  const art = $('#manArt', el), toc = $('#manToc', el), q = $('#manQ', el);
+  const strip = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const show = () => {
+    const words = norm(q.value.trim()).split(/\s+/).filter(Boolean);
+    const hits = S.filter(s => !words.length || words.every(w => norm(s.title + ' ' + strip(s.html)).includes(w)));
+    toc.innerHTML = hits.map(s => `<a href="#" data-go="${s.id}">${esc(s.title)}</a>`).join('') || '<div class="hint">Sin resultados</div>';
+    art.innerHTML = hits.map(s => `<section id="man-${s.id}"><h2>${esc(s.title)}</h2>${s.html}</section>`).join('') || `<p class="hint">No hay nada sobre «${esc(q.value)}». Prueba con otra palabra.</p>`;
+    if (words.length) {
+      const walker = document.createTreeWalker(art, NodeFilter.SHOW_TEXT); const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+      for (const n of nodes) {
+        const t = n.nodeValue; const nt = norm(t); let idx = -1, len = 0;
+        for (const w of words) { const i = nt.indexOf(w); if (i >= 0 && (idx < 0 || i < idx)) { idx = i; len = w.length; } }
+        if (idx < 0) continue;
+        const m = document.createElement('mark'); m.textContent = t.slice(idx, idx + len);
+        const after = n.splitText(idx); after.nodeValue = after.nodeValue.slice(len); n.parentNode.insertBefore(m, after);
+      }
+    }
+    toc.querySelectorAll('[data-go]').forEach(a => a.onclick = (e) => { e.preventDefault(); $('#man-' + a.dataset.go, art)?.scrollIntoView({ behavior: 'smooth' }); });
+  };
+  q.oninput = show; show(); q.focus();
+  $('[data-a=close]', el).onclick = closeManual;
+  $('[data-a=about]', el).onclick = () => { closeManual(); about(); };
+}
+function closeManual() { $('#manual').hidden = true; }
 
 function normKey(e) {
   let k = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.code.startsWith('Numpad') ? 'Num' + e.code.slice(6) : e.code;
@@ -1375,7 +1610,10 @@ async function about() {
 // ---------------- Teclado ----------------
 function setupKeys() {
   window.addEventListener('keydown', (e) => {
+    if (e.code === 'F1') { e.preventDefault(); return $('#manual').hidden ? openManual() : closeManual(); }
+    if (!$('#manual').hidden) { if (e.code === 'Escape') { e.preventDefault(); closeManual(); } return; }
     if (document.querySelector('dialog[open]')) return;
+    if (e.ctrlKey && e.code === 'KeyM') { e.preventDefault(); return toggleMonitor(); }
     if (e.target.matches('input, select, textarea')) return;
     if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); return save(e.shiftKey); }
     if (e.ctrlKey && e.code === 'KeyO') { e.preventDefault(); return load(); }
@@ -1408,8 +1646,8 @@ function toggleEdit() {
 async function init() {
   $('#ver').textContent = 'v' + (await window.tsl.appInfo()).version;
   $('#btnNew').onclick = async () => {
-    if (await window.tsl.confirm({ message: '¿Crear un proyecto nuevo?', detail: 'Guarda antes el actual si tiene cambios.' }) !== 0) return;
-    state.filePath = null; state.project = newProject(); state.activeCat = 0; localStorage.removeItem('tsl.lastProject'); await afterProjectChange();
+    if (await window.tsl.confirm({ message: '¿Crear un proyecto nuevo?', detail: 'Guarda antes el actual si tiene cambios. Para empezar desde una plantilla, usa ⚙ Configuración › Plantillas.' }) !== 0) return;
+    await startNew();
   };
   $('#btnOpen').onclick = () => load();
   $('#btnSave').onclick = (e) => save(e.shiftKey);
@@ -1418,12 +1656,16 @@ async function init() {
   $('#btnHue').onclick = hueDialog;
   $('#btnCard').onclick = () => audioProfileDialog();
   $('#btnLook').onclick = appearanceDialog;
+  $('#btnConfig').onclick = configDialog;
+  $('#btnMonitor').onclick = () => toggleMonitor();
+  $('#btnManual').onclick = () => openManual();
   $('#btnLights').onclick = () => { lights.stopAll(true); status('💡 Luces normales'); };
   $('#btnHuePanel').onclick = () => toggleHuePanel();
+  state.library = (await window.tsl.storeGet('efectos')) || [];
+  state.defaults = await window.tsl.storeGet('predeterminado');
   lights.init().catch(e => console.warn('Hue', e));
   window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
   $('#btnEdit').onclick = toggleEdit;
-  $('#btnAbout').onclick = about;
   $('#btnStopAll').onclick = () => stopEverything(0);
   $('#btnFadeAll').onclick = () => stopEverything(state.project.settings.defaultFade);
   $('#btnGo').onclick = () => sequencer.go();
