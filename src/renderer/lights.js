@@ -1,0 +1,55 @@
+// Philips Hue en la interfaz: efectos que lanzan los botones, secuencias y shows.
+// © Sergio Moral. Todos los derechos reservados.
+const hue = () => window.tsl.hue;
+
+export class Lights {
+  constructor({ onChange = () => {}, onLog = () => {} } = {}) {
+    this.effects = []; this.kinds = {}; this.paired = false; this.list = []; this.groups = [];
+    this.owners = new Map(); // dueño (botón / secuencia / show) -> Set(runId)
+    this.onChange = onChange; this.onLog = onLog;
+  }
+  async init() {
+    this.effects = await hue().effects();
+    this.kinds = Object.fromEntries(this.effects.map(e => [e.id, e.kind]));
+    hue().onLog((m) => this.onLog(m));
+    await this.refresh();
+  }
+  async refresh() {
+    const st = await hue().status(); this.paired = st.paired; this.ip = st.ip;
+    if (this.paired) {
+      const r = await hue().lights();
+      if (!r.error) { this.list = r.lights; this.groups = r.groups; } else this.onLog('Hue: ' + r.error);
+    } else { this.list = []; this.groups = []; }
+    this.onChange();
+  }
+  label(effect) { return this.effects.find(e => e.id === effect)?.label || effect; }
+  lightNames(ids) {
+    if (!ids?.length || ids.includes('all')) return 'todas las luces';
+    return ids.map(id => this.list.find(l => l.id === id)?.name || ('luz ' + id)).join(', ');
+  }
+  isRunning(owner) { return (this.owners.get(owner)?.size || 0) > 0; }
+
+  // cfg: { effect, lights, color, speed }
+  async start(owner, cfg) {
+    if (!cfg?.effect) return null;
+    if (!this.paired) { this.onLog('Philips Hue no está vinculado (botón 💡 Hue).'); return null; }
+    const r = await hue().start({ effect: cfg.effect, lights: cfg.lights?.length ? cfg.lights : ['all'], color: cfg.color || null, speed: Number(cfg.speed) || 1 });
+    if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }
+    if (r == null) return null;
+    const kind = this.kinds[cfg.effect];
+    if (kind === 'loop' || kind === 'once') {
+      if (!this.owners.has(owner)) this.owners.set(owner, new Set());
+      this.owners.get(owner).add(r);
+      // Los efectos de una sola vez (relámpagos) se quitan solos de la lista.
+      if (kind === 'once') setTimeout(() => { this.owners.get(owner)?.delete(r); this.onChange(); }, 2500);
+      this.onChange();
+    }
+    return r;
+  }
+  stop(owner, restore = true) {
+    const set = this.owners.get(owner); if (!set) return;
+    for (const id of set) hue().stop(id, restore);
+    this.owners.delete(owner); this.onChange();
+  }
+  stopAll(restore = true) { hue().stopAll(restore); this.owners.clear(); this.onChange(); }
+}

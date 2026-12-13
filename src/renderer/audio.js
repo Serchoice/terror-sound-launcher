@@ -147,6 +147,60 @@ class Output {
   }
 }
 
+// ---------- Archivos largos y formatos convertidos ----------
+const STREAM_BYTES = 120 * 1024 * 1024; // > 120 MB: streaming desde el disco
+const STREAM_SECONDS = 240;             // > 4 minutos: streaming
+export const mediaUrl = (p) => 'tslmedia://f/?p=' + encodeURIComponent(p);
+function mediaDuration(url) {
+  return new Promise((res) => { const a = new Audio(); a.preload = 'metadata'; a.onloadedmetadata = () => res(a.duration || 0); a.onerror = () => res(0); a.src = url; });
+}
+// Lee canales y frecuencia de la cabecera WAV / FLAC sin cargar el archivo entero.
+export function headerInfo(ab, size = 0) {
+  const b = new DataView(ab); const tag = (o) => String.fromCharCode(b.getUint8(o), b.getUint8(o + 1), b.getUint8(o + 2), b.getUint8(o + 3));
+  try {
+    if (b.byteLength > 12 && tag(0) === 'RIFF' && tag(8) === 'WAVE') {
+      let o = 12, ch = 0, sr = 0, bps = 0;
+      while (o + 8 <= b.byteLength) {
+        const id = tag(o), len = b.getUint32(o + 4, true);
+        if (id === 'fmt ') { ch = b.getUint16(o + 10, true); sr = b.getUint32(o + 12, true); bps = b.getUint16(o + 22, true); }
+        if (id === 'data') return { channels: ch, sampleRate: sr, duration: ch && sr && bps ? Math.min(len, size - o - 8) / (ch * sr * bps / 8) : 0 };
+        o += 8 + len + (len & 1);
+      }
+      return { channels: ch, sampleRate: sr };
+    }
+    if (tag(0) === 'fLaC') {
+      const sr = (b.getUint8(18) << 12) | (b.getUint8(19) << 4) | (b.getUint8(20) >> 4);
+      const ch = ((b.getUint8(20) >> 1) & 7) + 1;
+      const total = ((b.getUint8(21) & 0x0f) * 2 ** 32) + b.getUint32(22);
+      return { channels: ch, sampleRate: sr, duration: sr ? total / sr : 0 };
+    }
+  } catch {}
+  return {};
+}
+// Fuente en streaming con la misma forma que un AudioBufferSourceNode.
+function streamSource(ctx, url, item, start, end) {
+  const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto'; el.preservesPitch = false; el.src = url;
+  const node = ctx.createMediaElementSource(el);
+  node.channelCountMode = 'max';
+  let stopT = null, ended = false;
+  const finish = () => { if (ended) return; ended = true; el.pause(); clearInterval(watch); try { node.disconnect(); } catch {} el.removeAttribute('src'); el.load(); src.onended?.(); };
+  const watch = setInterval(() => {
+    if (el.currentTime >= end - 0.01) { if (item.loop) el.currentTime = start; else finish(); }
+  }, 20);
+  el.onended = () => { if (item.loop) { el.currentTime = start; el.play().catch(() => {}); } else finish(); };
+  const src = {
+    element: el, onended: null, playbackRate: { value: 1 },
+    connect: (n) => node.connect(n),
+    start: (_when, offset) => {
+      el.playbackRate = src.playbackRate.value;
+      const go = () => { el.currentTime = offset || 0; el.play().catch(() => finish()); };
+      if (el.readyState >= 1) go(); else el.addEventListener('loadedmetadata', go, { once: true });
+    },
+    stop: (when) => { clearTimeout(stopT); const ms = Math.max(0, (when - ctx.currentTime) * 1000); stopT = setTimeout(finish, ms); },
+  };
+  return src;
+}
+
 export class AudioEngine {
   constructor() {
     this.outputs = new Map(); // id -> Output
@@ -154,6 +208,7 @@ export class AudioEngine {
     this.decoded = new Map(); // `${outId}|${ruta}` -> AudioBuffer
     this.info = new Map();    // ruta -> { channels, duration, sampleRate }
     this.players = new Map(); // playerId -> Player
+    this.prepared = new Map(); // ruta original -> { path, duration, channels, stream } (AC-3/VOB convertidos, archivos largos)
     this.masterGain = 1;
     this.nextId = 1;
     this.onChange = () => {};
@@ -177,17 +232,38 @@ export class AudioEngine {
   setMasterVolume(p) { this.masterGain = percentToGain(p); for (const o of this.outputs.values()) o.updateVolume(); }
   resumeAll() { for (const o of this.outputs.values()) if (o.ctx && o.ctx.state === 'suspended') o.ctx.resume().catch(() => {}); }
 
+  // Prepara un archivo: convierte AC-3/VOB/DTS (en el proceso principal, con caché) y decide
+  // si se carga entero en memoria (sonidos cortos: arranque instantáneo) o se reproduce
+  // en streaming desde el disco (pistas largas, p. ej. 20 minutos de un home cinema).
+  async prepare(path) {
+    if (this.prepared.has(path)) return this.prepared.get(path);
+    const job = (async () => {
+      const r = await window.tsl.mediaPrepare(path);
+      if (r.error) throw new Error(r.error);
+      const size = await window.tsl.fileSize(r.path);
+      const info = { path: r.path, converted: r.converted, duration: r.duration || 0, channels: r.channels || 0, size };
+      if (!info.channels) Object.assign(info, headerInfo(await window.tsl.readHead(r.path, 65536), size));
+      info.stream = size > STREAM_BYTES || info.duration > STREAM_SECONDS;
+      if (info.stream && !info.duration) info.duration = await mediaDuration(mediaUrl(r.path));
+      if (info.stream) this.info.set(path, { channels: info.channels || 2, duration: info.duration, sampleRate: info.sampleRate || 48000, stream: true, converted: r.converted });
+      return info;
+    })();
+    this.prepared.set(path, job);
+    try { return await job; } catch (e) { this.prepared.delete(path); throw e; }
+  }
   async loadRaw(path) {
-    if (!this.raw.has(path)) this.raw.set(path, await window.tsl.readFile(path));
+    if (!this.raw.has(path)) { const p = await this.prepare(path); this.raw.set(path, await window.tsl.readFile(p.path)); }
     return this.raw.get(path);
   }
   async buffer(path, out) {
     const key = `${out.cfg.id}|${path}`;
     if (this.decoded.has(key)) return this.decoded.get(key);
+    const prep = await this.prepare(path);
+    if (prep.stream) return null; // se reproduce en streaming
     const raw = await this.loadRaw(path);
     const buf = await out.ctx.decodeAudioData(raw.slice(0));
     this.decoded.set(key, buf);
-    this.info.set(path, { channels: buf.numberOfChannels, duration: buf.duration, sampleRate: buf.sampleRate });
+    this.info.set(path, { channels: buf.numberOfChannels, duration: buf.duration, sampleRate: buf.sampleRate, converted: prep.converted });
     return buf;
   }
   async probe(path, outId) {
@@ -202,7 +278,7 @@ export class AudioEngine {
     }
   }
   forget(path) {
-    this.raw.delete(path); this.info.delete(path);
+    this.raw.delete(path); this.info.delete(path); this.prepared.delete(path);
     for (const k of [...this.decoded.keys()]) if (k.endsWith('|' + path)) this.decoded.delete(k);
   }
 
@@ -218,17 +294,20 @@ export class AudioEngine {
     if (out.ctx.state === 'suspended') await out.ctx.resume();
     const buf = await this.buffer(item.file, out);
     const ctx = out.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const start = Math.max(0, Math.min(Number(item.start) || 0, buf.duration));
-    const endRaw = Number(item.end) > 0 ? Math.min(Number(item.end), buf.duration) : buf.duration;
-    const end = endRaw > start ? endRaw : buf.duration;
+    const inf = this.info.get(item.file);
+    const total = buf ? buf.duration : inf.duration;
+    const fileChannels = buf ? buf.numberOfChannels : inf.channels;
+    const start = Math.max(0, Math.min(Number(item.start) || 0, total));
+    const endRaw = Number(item.end) > 0 ? Math.min(Number(item.end), total) : total;
+    const end = endRaw > start ? endRaw : total;
+    const src = buf ? ctx.createBufferSource() : streamSource(ctx, mediaUrl((await this.prepare(item.file)).path), item, start, end);
+    if (buf) src.buffer = buf;
     // Variación aleatoria (gritos y golpes que no suenan siempre igual).
     const vp = Math.max(0, Number(item.varyPitch) || 0) / 100;
     const vv = Math.max(0, Number(item.varyVol) || 0);
     const rate = (Number(item.speed) > 0 ? Number(item.speed) : 1) * (1 + (Math.random() * 2 - 1) * vp);
     src.playbackRate.value = rate;
-    if (item.loop) { src.loop = true; src.loopStart = start; src.loopEnd = end; }
+    if (item.loop && buf) { src.loop = true; src.loopStart = start; src.loopEnd = end; }
 
     const gain = ctx.createGain();
     // La ganancia conserva todos los canales del archivo (5.1 -> 6 canales).
@@ -273,7 +352,7 @@ export class AudioEngine {
       gain.connect(mono);
       for (const ch of route) mono.connect(merger, 0, ch);
       tail = merger;
-    } else if (buf.numberOfChannels === 2 && Number(item.pan)) {
+    } else if (fileChannels === 2 && Number(item.pan)) {
       const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, Number(item.pan) / 100));
       gain.connect(p); tail = p;
     }
@@ -284,6 +363,7 @@ export class AudioEngine {
       id, item, out, src, gain, target, startCtx: now, offset: start, end, duration: end - start,
       rate: src.playbackRate.value, stopping: false, parent: opts.parent || null, preview: !!opts.outputId,
       position() {
+        if (src.element) return Math.max(0, src.element.currentTime - start);
         const el = (ctx.currentTime - this.startCtx) * this.rate;
         if (item.loop) return this.duration > 0 ? (el % this.duration) : 0;
         return Math.min(el, this.duration);
@@ -291,6 +371,7 @@ export class AudioEngine {
     };
     src.onended = () => {
       if (motion) clearInterval(motion);
+      try { opts.onEnd?.(); } catch {}
       try { tail.disconnect(); gain.disconnect(); } catch {}
       if (this.soloId === id) {
         this.soloId = null;
@@ -299,6 +380,7 @@ export class AudioEngine {
       this.players.delete(id); this.onChange();
     };
     if (item.loop) src.start(now, start); else src.start(now, start, end - start);
+    player.stream = !buf;
     // Fundido de salida automático al final (si el sonido lo tiene configurado).
     const fo = Number(item.fadeOut) || 0;
     if (!item.loop && fo > 0 && item.autoFadeOut && end - start > fo) {

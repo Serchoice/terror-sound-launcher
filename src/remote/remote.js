@@ -42,7 +42,7 @@
     for (const it of state.categories[cat]?.items || []) {
       const d = document.createElement('div'); d.className = 'pad'; d.dataset.id = it.id;
       d.style.setProperty('--pc', it.color);
-      d.innerHTML = `${it.tag ? `<span class="tag">${esc(it.tag)}</span>` : ''}${esc(it.name)}<div class="bar"></div>`;
+      d.innerHTML = `${it.tag ? `<span class="tag">${esc(it.tag)}</span>` : ''}${it.icon ? `<span class="ico">${esc(it.icon)}</span>` : ''}${esc(it.name)}<div class="bar"></div>`;
       let t, long = false;
       d.addEventListener('pointerdown', (e) => { e.preventDefault(); d.classList.add('pressed'); long = false; t = setTimeout(() => { long = true; send({ cmd: 'trigger', id: it.id, button: 'right' }); }, 550); });
       const up = () => { d.classList.remove('pressed'); clearTimeout(t); };
@@ -72,6 +72,7 @@
 
   $('#stop').onclick = () => send({ cmd: 'stopAll' });
   $('#fade').onclick = () => send({ cmd: 'fadeAll' });
+  $('#lightsNormal').onclick = () => send({ cmd: 'lightsNormal' });
   $('#go').onclick = () => send({ cmd: 'go' });
   $('#more').onclick = () => $('#sheet').classList.toggle('hidden');
   $('#master').oninput = (e) => { $('#mv').textContent = e.target.value + '%'; send({ cmd: 'master', value: Number(e.target.value) }); };

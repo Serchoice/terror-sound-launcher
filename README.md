@@ -29,3 +29,14 @@ npm start          # abre la app
 npm test           # pruebas rápidas
 npm run dist:win   # instalable + portable (solo cuando Sergio lo pida)
 ```
+
+## Novedades v0.3
+
+- **Dolby Digital 5.1 en .ac3 y .vob (DVD)**, también DTS, MKV, MP4, MPG y otros: se convierten solos al añadirlos (sin pérdida añadida, en caché) y cada canal sale por su altavoz. Las pistas largas (más de 4 minutos) se reproducen desde el disco sin llenar la memoria.
+- **Philips Hue**: botón 💡 Hue para vincular el puente (red local, sin nube). Botones de luz, sonidos que lanzan una luz a la vez y luces dentro de secuencias y shows. Efectos de terror: relámpago corto y largo, tormenta, fluorescente estropeado, rojo sangre, penumbra roja, latido, pulsos de colores, vela, respiración espectral, verde tóxico, alarma, estroboscopio, susto, apagón, oscurecer, color fijo y luz normal. «Luces normales» para todo y deja las luces como estaban.
+- **Show (línea de tiempo)**: pista maestra con forma de onda y eventos en segundos exactos (lanzar, parar, fundir, luces…). Al escucharlo, la tecla **M** marca un relámpago en ese instante y la **N** un evento vacío.
+- **Secuencias**: pasos «a la vez que el anterior» (varios botones y luces juntos, cada uno con su retraso), acciones de luz y plantilla «trueno + relámpago».
+- **Iconos** (emojis de terror o imagen propia) y **fondo de pantalla** con oscurecido y opacidad de botones (🖼 Aspecto).
+- **🔌 Tarjeta**: perfil del proyecto (óptico → home cinema, analógico → Z906 o estéreo). Pone la salida de Windows que toca al abrir el proyecto y deja la anterior al cerrar el programa. Avisa si la tarjeta no está en 5.1 y abre Creative App con los pasos.
+
+El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.

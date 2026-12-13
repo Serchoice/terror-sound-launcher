@@ -246,3 +246,28 @@ button.go.armed { background: #2ecc40; color: #000; animation: pulse 1s infinite
 
 .form label.inline { flex-wrap: nowrap; align-items: flex-start; }
 .form label.inline input[type=checkbox] { flex: 0 0 auto; margin-top: 2px; }
+
+/* ---------- v0.3: iconos, fondo, luces, show ---------- */
+.pad { background: color-mix(in srgb, var(--pad-color, #2a0a08) calc(var(--pad-alpha, 1) * 100%), transparent); }
+.grid-wrap.has-bg .pad { backdrop-filter: blur(2px); }
+.pad .icon { display: block; font-size: var(--icon-size, 34px); line-height: 1; margin: auto 0 4px; text-align: center; filter: drop-shadow(0 2px 3px rgba(0,0,0,.7)); }
+.pad img.icon { height: var(--icon-size, 34px); width: auto; max-width: 100%; object-fit: contain; align-self: center; }
+.pad.has-icon .name { text-align: center; }
+.iconpick { display: flex; flex-direction: column; gap: 6px; }
+.iconpick .icon-prev { font-size: 30px; min-width: 40px; text-align: center; }
+.iconpick .icon-prev .icon, .iconpick .icon-prev img { height: 36px; font-size: 30px; }
+.iconpick .emojis { display: flex; flex-wrap: wrap; gap: 2px; }
+.iconpick .emojis i { font-style: normal; font-size: 20px; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+.iconpick .emojis i:hover { background: #2a2a2a; }
+button.lights { width: 100%; background: #16324f; border-color: #2c5a8a; color: #dbe9ff; margin-bottom: 8px; }
+.step.with { margin-left: 22px; border-left-color: #ff9900; }
+.step.with .n { color: #ff9900; }
+.multi-pop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 14px; background: #111; border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
+.tl-tools { flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.tl-time { font-family: monospace; color: var(--orange); font-size: 14px; min-width: 150px; }
+.tl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: #0d0d0d; margin-bottom: 6px; }
+.tl-wrap canvas { display: block; cursor: crosshair; }
+.dlg.wide, dialog:has(.dlg.wide) { width: min(1100px, calc(100vw - 24px)); }
+ol.checklist { margin: 4px 0 8px 18px; padding: 0; line-height: 1.5; }
+.dlg .body > * { flex-shrink: 0; }
+.iconpick .emojis[hidden] { display: none; }

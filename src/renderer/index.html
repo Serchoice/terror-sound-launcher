@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src 'self' blob:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: tslmedia:; media-src 'self' blob: tslmedia:">
   <title>Terror Sound Launcher — Sergio Moral</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -19,6 +19,9 @@
         <button id="btnOpen" title="Abrir proyecto (Ctrl+O)">Abrir</button>
         <button id="btnSave" title="Guardar (Ctrl+S)">Guardar</button>
         <button id="btnOutputs" title="Salidas de audio, altavoces y ajustes">Salidas</button>
+        <button id="btnCard" title="Tarjeta de sonido del proyecto: óptico (home cinema), analógico (Z906) o estéreo">🔌 Tarjeta</button>
+        <button id="btnHue" title="Luces Philips Hue">💡 Hue</button>
+        <button id="btnLook" title="Fondo de pantalla, iconos y aspecto">🖼 Aspecto</button>
         <button id="btnRemote" title="Mando desde el móvil (Android e iPhone)">📱 Mando</button>
         <button id="btnEdit" class="toggle" title="Modo edición (Ctrl+E)">Editar</button>
         <button id="btnAbout" title="Acerca de">?</button>
@@ -39,6 +42,7 @@
           <button id="btnStopAll" class="danger big" title="Parar todo (Esc)">PARAR TODO <small>Esc</small></button>
           <button id="btnFadeAll" class="warn big" title="Fundir todo (F)">FUNDIR TODO <small>F</small></button>
         </div>
+        <button id="btnLights" class="lights" title="Para todos los efectos de luz y deja las luces como estaban">💡 Luces normales</button>
         <button id="btnGo" class="go big" title="GO: avanza la secuencia que espera (Enter)">GO <small id="goInfo">Enter</small></button>
         <div class="mode-row">
           <label>Al pulsar</label>

@@ -1,7 +1,8 @@
 // Terror Sound Launcher — interfaz
 // © Sergio Moral. Todos los derechos reservados.
-import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS } from './audio.js';
-import { Sequencer, STEP_ACTIONS } from './sequencer.js';
+import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } from './audio.js';
+import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget } from './sequencer.js';
+import { Lights } from './lights.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,7 +27,8 @@ const GROUP_MODES = {
   shuffle: 'Barajado (uno distinto cada vez hasta agotar la lista)',
   sequential: 'En orden (el siguiente cada vez)',
 };
-const TYPE_LABEL = { sound: 'Sonido', group: 'Grupo', sequence: 'Secuencia' };
+const TYPE_LABEL = { sound: 'Sonido', group: 'Grupo', sequence: 'Secuencia', light: 'Luz', show: 'Show' };
+const ICONS = ['💀', '👻', '🎃', '🩸', '🔪', '⚰️', '🕯️', '🦇', '🕷️', '🧟', '🧛', '🐺', '👁️', '⛓️', '🚪', '🌩️', '⚡', '🔥', '🌑', '🐀', '🪓', '🧠', '😱', '👹', '🤡', '🧸', '📻', '🔔', '🚨', '🎵', '🔊', '💡', '🎬', '⏱️', '❤️', '🌀'];
 
 const engine = new AudioEngine();
 let state = {
@@ -52,12 +54,15 @@ function baseItem(p = state.project) {
     id: uid(), type: 'sound', name: '', color: COLORS[1], volume: 100, loop: false,
     fadeIn: 0, fadeOut: p.settings.defaultFade, autoFadeOut: false, start: 0, end: 0, speed: 1, pan: 0,
     output: p.outputs[0]?.id, route: [], left: 'toggle', right: 'toggleFade', key: '', locked: false,
-    motion: 'none', motionTime: 6, varyPitch: 0, varyVol: 0,
+    motion: 'none', motionTime: 6, varyPitch: 0, varyVol: 0, icon: '', hue: null,
   };
 }
 function newItem(file, p = state.project) { return { ...baseItem(p), name: basename(file), file }; }
 function newGroup() { return { ...baseItem(), type: 'group', name: 'Grupo nuevo', color: '#3d1a4f', mode: 'random', children: [], delayMin: 0, delayMax: 0, left: 'start' }; }
 function newSequence() { return { ...baseItem(), type: 'sequence', name: 'Secuencia nueva', color: '#1d4d2b', steps: [], repeat: 0, left: 'toggle', right: 'fadeout' }; }
+function newLight() { return { ...baseItem(), type: 'light', name: 'Relámpago', color: '#16324f', icon: '⚡', hue: { effect: 'flashShort', lights: ['all'], color: '#ff0000', speed: 1 }, left: 'toggle', right: 'stop' }; }
+function newShow() { return { ...baseItem(), type: 'show', name: 'Show', color: '#5c0d07', icon: '🎬', master: '', events: [], duration: 0, repeat: 0, left: 'toggle', right: 'fadeout' }; }
+const newOfType = (t, p) => t === 'group' ? newGroup() : t === 'sequence' ? newSequence() : t === 'light' ? newLight() : t === 'show' ? newShow() : newItem('', p);
 
 const cat = () => state.project.categories[state.activeCat] || state.project.categories[0];
 const allItems = () => state.project.categories.flatMap(c => c.items);
@@ -101,7 +106,7 @@ function normalize(p) {
   for (const c of p.categories) {
     c.id ||= uid(); c.items ||= [];
     for (const it of c.items) {
-      const def = it.type === 'group' ? newGroup() : it.type === 'sequence' ? newSequence() : newItem(it.file || '', p);
+      const def = it.type === 'sound' || !it.type ? newItem(it.file || '', p) : newOfType(it.type, p);
       Object.assign(it, { ...def, ...it });
     }
   }
@@ -116,8 +121,10 @@ async function afterProjectChange() {
   window.tsl.keepAwake(state.project.settings.keepAwake !== false);
   await checkMissing();
   if (cat().hidden && !state.editing) state.activeCat = Math.max(0, state.project.categories.findIndex(c => !c.hidden));
+  applyBackground();
   render(); dirty(); renderMeters();
   engine.preload(cat().items).then(renderGrid);
+  autoAudioProfile();
 }
 async function checkMissing() {
   state.missing.clear();
@@ -166,7 +173,13 @@ function renderTabs() {
 }
 
 let dragItemId = null;
-function isActive(it) { return engine.isPlaying(it.id) || sequencer.isRunning(it.id); }
+function isActive(it) { return engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id); }
+// Icono del botón: emoji o imagen propia.
+function iconHtml(icon, cls = 'icon') {
+  if (!icon) return '';
+  if (icon.startsWith('img:')) return `<img class="${cls}" src="${esc(mediaUrl(icon.slice(4)))}" alt="" draggable="false">`;
+  return `<span class="${cls}">${esc(icon)}</span>`;
+}
 function renderGrid() {
   const g = $('#grid'); g.innerHTML = '';
   const s = state.project.settings;
@@ -183,6 +196,9 @@ function renderGrid() {
     if (waiting.has(it.id)) d.classList.add('waiting');
     const badges = [];
     if (it.type === 'group') badges.push(`<span class="badge type" title="${esc(GROUP_MODES[it.mode])}">${it.mode === 'all' ? '⧉ SIMULT.' : it.mode === 'sequential' ? '→ ORDEN' : '🎲 AZAR'} ${it.children?.length || 0}</span>`);
+    if (it.type === 'light') badges.push(`<span class="badge type" title="${esc(lights.label(it.hue?.effect))} · ${esc(lights.lightNames(it.hue?.lights))}">💡 LUZ</span>`);
+    if (it.type === 'show') badges.push(`<span class="badge type" title="Línea de tiempo con ${it.events?.length || 0} eventos">🎬 SHOW ${it.events?.length || 0}</span>`);
+    if (it.type === 'sound' && it.hue?.effect) badges.push(`<span class="badge" title="Lanza también: ${esc(lights.label(it.hue.effect))}">💡</span>`);
     if (it.type === 'sequence') badges.push(`<span class="badge type" title="Secuencia de ${it.steps?.length || 0} pasos">▶▶ SEC ${it.steps?.length || 0}${Number(it.repeat) === -1 ? ' ↻' : ''}</span>`);
     if (it.type === 'sound') {
       const info = engine.info.get(it.file);
@@ -200,7 +216,8 @@ function renderGrid() {
     }
     if (it.locked) badges.push('<span class="badge" title="Protegido: no le afectan Parar todo ni Fundir todo">🔒</span>');
     if (it.key) badges.push(`<span class="badge key">${esc(it.key)}</span>`);
-    d.innerHTML = `<div class="meta">${badges.join('')}</div><div class="name">${esc(it.name)}</div><div class="progress"></div>`;
+    if (it.icon) d.classList.add('has-icon');
+    d.innerHTML = `<div class="meta">${badges.join('')}</div>${iconHtml(it.icon)}<div class="name">${esc(it.name)}</div><div class="progress"></div>`;
     d.onmousedown = (e) => {
       if (state.editing || e.button === 1) return;
       e.preventDefault();
@@ -242,7 +259,7 @@ function renderPlayers() {
   el.dataset.ids = ids; el.innerHTML = '';
   for (const r of runs) {
     const d = document.createElement('div'); d.className = 'player seq';
-    d.innerHTML = `<div class="row"><span class="t">▶▶ ${esc(r.seq.name)}</span><span class="time seqstep"></span>
+    d.innerHTML = `<div class="row"><span class="t">${r.show ? '🎬' : '▶▶'} ${esc(r.seq.name)}</span><span class="time seqstep"></span>
       <button data-a="stop" class="danger" title="Parar la secuencia y fundir sus sonidos">■</button></div>`;
     d.dataset.seq = r.seq.id;
     d.querySelector('[data-a=stop]').onclick = () => sequencer.stop(r.seq.id, true, state.project.settings.defaultFade);
@@ -295,9 +312,16 @@ function tick(ts) {
     }
   }
   for (const r of sequencer.runs.values()) {
-    playingItems.set(r.seq.id, r.seq.steps.length ? r.idx / r.seq.steps.length : 0);
     const row = document.querySelector(`.player[data-seq="${r.seq.id}"] .seqstep`);
-    if (row) row.textContent = r.waitingGo ? 'espera GO' : `paso ${Math.min(r.idx + 1, r.seq.steps.length)}/${r.seq.steps.length}`;
+    if (r.show) {
+      const t = r.clock ? r.clock() : 0; const d = Math.max(r.duration || 0, (r.from || 0) + (r.master?.duration || 0)) || 1;
+      playingItems.set(r.seq.id, Math.min(1, t / d));
+      if (row) row.textContent = `${fmt(t)} / ${fmt(d)}`;
+      continue;
+    }
+    const n = r.seq.steps?.length || 0;
+    playingItems.set(r.seq.id, n ? r.idx / n : 0);
+    if (row) row.textContent = r.waitingGo ? 'espera GO' : `paso ${Math.min(r.idx + 1, n)}/${n}`;
   }
   for (const pad of document.querySelectorAll('.pad[data-id]')) {
     const v = playingItems.get(pad.dataset.id);
@@ -316,18 +340,29 @@ function tick(ts) {
 async function playItem(it, opts = {}) {
   if (it.type === 'group') return sequencer.playGroup(it, opts);
   if (it.type === 'sequence') { if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
+  if (it.type === 'show') { if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
+  if (it.type === 'light') { await lights.start(opts.parent || it.id, it.hue); return []; }
   if (!it.file || state.missing.has(it.id)) { status('No se encuentra el archivo: ' + it.file); return []; }
+  // Sonido con luz: el efecto Hue arranca a la vez que el sonido.
+  if (it.hue?.effect && !opts.outputId) {
+    const owner = opts.parent || it.id;
+    lights.start(owner, it.hue);
+    if (it.hue.stopWithSound) opts = { ...opts, onEnd: () => setTimeout(() => { if (!engine.isPlaying(it.id)) lights.stop(owner); }, 0) };
+  }
   try { const p = await engine.play(it, opts); status(`▶ ${it.name}`); return [p]; }
   catch (e) { status(`Error al reproducir «${it.name}»: ${e.message}`); return []; }
 }
 function stopItem(id, fade = 0) {
   const it = findItem(id);
-  if (it?.type === 'sequence') sequencer.stop(id, true, fade || state.project.settings.defaultFade);
-  else engine.stopItem(id, fade);
+  if (it?.type === 'sequence' || it?.type === 'show') sequencer.stop(id, true, fade || state.project.settings.defaultFade);
+  else if (it?.type === 'light') lights.stop(id);
+  else { engine.stopItem(id, fade); if (it?.hue?.effect && it.hue.stopWithSound) lights.stop(id); }
 }
 function stopEverything(fade = 0, exceptSeq = null) {
   for (const [id, run] of [...sequencer.runs]) if (id !== exceptSeq && !run.seq.locked) sequencer.stop(id, false);
   engine.stopAll(fade);
+  // Parar todo a mano también para los efectos de luz (salvo los protegidos) y las deja como estaban.
+  if (!exceptSeq) for (const owner of [...lights.owners.keys()]) if (!findItem(owner)?.locked) lights.stop(owner);
 }
 
 async function trigger(it, action) {
@@ -335,13 +370,20 @@ async function trigger(it, action) {
   const fade = Number(it.fadeOut) || state.project.settings.defaultFade;
   const fadeIn = Number(it.fadeIn) || state.project.settings.defaultFade;
   const playing = isActive(it);
-  if (it.type === 'sequence') {
+  if (it.type === 'light') {
+    if (['stop', 'fadeout'].includes(action) || (playing && ['toggle', 'toggleFade'].includes(action))) return lights.stop(it.id);
+    if (action === 'restart') lights.stop(it.id, false);
+    status(`💡 ${it.name}`);
+    return lights.start(it.id, it.hue);
+  }
+  if (it.type === 'sequence' || it.type === 'show') {
+    const begin = () => it.type === 'show' ? sequencer.startShow(it) : sequencer.start(it);
     if (['stop'].includes(action)) return sequencer.stop(it.id, true, 0.05);
     if (['fadeout'].includes(action)) return sequencer.stop(it.id, true, fade);
-    if (['restart'].includes(action)) { sequencer.stop(it.id, true, 0.05); return sequencer.start(it); }
+    if (['restart'].includes(action)) { sequencer.stop(it.id, true, 0.05); return begin(); }
     if (playing) return sequencer.stop(it.id, true, action === 'toggleFade' ? fade : 0.05);
     if (action === 'crossfade' || state.launchMode === 'cross') stopEverything(fadeIn);
-    return sequencer.start(it);
+    return begin();
   }
   // Modos globales del panel lateral
   if (state.launchMode !== 'normal' && ['toggle', 'start', 'restart', 'fadein', 'toggleFade', 'crossfade'].includes(action)) {
@@ -370,9 +412,15 @@ function preview(it) {
   engine.play(it, { outputId: pv.cfg.id }).then(() => status(`🎧 Preescucha: ${it.name}`)).catch(e => status(e.message));
 }
 
+const lights = new Lights({
+  onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
+  onLog: (m) => status(m),
+});
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
   stopAll: (fade, except) => stopEverything(fade, except),
+  light: (owner, st) => lights.start(owner, st),
+  lightStop: (owner, restore, all) => all ? lights.stopAll(restore) : lights.stop(owner, restore),
   onChange: () => { renderPlayers(); renderGo(); for (const pad of document.querySelectorAll('.pad[data-id]')) pad.classList.toggle('waiting', sequencer.waiting().some(w => w.id === pad.dataset.id)); },
 });
 engine.onChange = () => renderPlayers();
@@ -398,17 +446,21 @@ function addChooser() {
   dlg.innerHTML = `<form method="dialog" class="dlg"><header>Añadir <em>botón</em></header><div class="body chooser">
     <button value="sound"><b>🔊 Sonidos</b><span>Uno o varios archivos (WAV 5.1, MP3, OGG, FLAC…). También puedes arrastrarlos a la rejilla.</span></button>
     <button value="group"><b>🎲 Grupo</b><span>Un botón que lanza un sonido al azar de una lista (gritos variados) o varios a la vez.</span></button>
-    <button value="sequence"><b>▶▶ Secuencia (cues con GO)</b><span>Pasos con esperas aleatorias, GO, bucles y fundidos: «cuervo cada 10–30 s», «susto → espera → golpe».</span></button>
+    <button value="sequence"><b>▶▶ Secuencia (cues con GO)</b><span>Pasos uno tras otro o a la vez, con esperas aleatorias, GO, bucles, fundidos y luces: «cuervo cada 10–30 s», «susto → espera → golpe».</span></button>
+    <button value="show"><b>🎬 Show (línea de tiempo)</b><span>Una pista y eventos en segundos exactos: el relámpago justo en el trueno, un grito a los 2:35, apagón al final…</span></button>
+    <button value="light"><b>💡 Luz Philips Hue</b><span>Un botón de efecto de luz: relámpagos, fluorescente roto, latido rojo, tormenta, apagón…</span></button>
   </div><footer><button value="cancel">Cancelar</button></footer></form>`;
   dlg.onclose = async () => {
     const v = dlg.returnValue;
     if (v === 'sound') { addFiles(await window.tsl.pickAudio()); }
     if (v === 'group') { const g = newGroup(); cat().items.push(g); dirty(); render(); editGroup(g, true); }
     if (v === 'sequence') { const s = newSequence(); cat().items.push(s); dirty(); render(); editSequence(s, true); }
+    if (v === 'show') { const s = newShow(); cat().items.push(s); dirty(); render(); editShow(s, true); }
+    if (v === 'light') { const s = newLight(); cat().items.push(s); dirty(); render(); editLight(s, true); }
   };
   dlg.returnValue = ''; dlg.showModal();
 }
-const AUDIO_RE = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus|webm)$/i;
+const AUDIO_RE = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus|webm|ac3|eac3|vob|dts|mkv|mka|mp4|mpg|mpeg|m2ts|ts|wma)$/i;
 function setupDrop() {
   const wrap = $('#gridWrap'); let n = 0;
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
@@ -429,7 +481,7 @@ function setupDrop() {
 const actOpts = (sel) => Object.entries(ACTIONS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
 const swatches = (sel) => `<div class="swatches">${COLORS.map(c => `<i style="background:${c}" data-c="${c}" class="${c === sel ? 'on' : ''}"></i>`).join('')}</div>`;
 function bindSwatches(dlg, set) { dlg.querySelectorAll('.swatches i').forEach(s => s.onclick = () => { set(s.dataset.c); dlg.querySelectorAll('.swatches i').forEach(x => x.classList.toggle('on', x === s)); }); }
-function itemOptions(sel, { exclude, types = ['sound', 'group', 'sequence'], empty = '' } = {}) {
+function itemOptions(sel, { exclude, types = ['sound', 'group', 'sequence', 'show', 'light'], empty = '' } = {}) {
   let html = empty ? `<option value="">${empty}</option>` : '';
   for (const c of state.project.categories) {
     const its = c.items.filter(x => x.id !== exclude && types.includes(x.type));
@@ -450,6 +502,7 @@ function keyCapture(dlg, initial, onSet) {
 const commonFields = (it) => `
   <label>Nombre</label><input type="text" name="name" value="${esc(it.name)}">
   <label>Color</label>${swatches(it.color)}
+  <label>Icono</label><div class="iconpick"><div class="inline"><span class="icon-prev">${iconHtml(it.icon) || '—'}</span><button type="button" data-a="iconemo">Emojis…</button><button type="button" data-a="iconimg">Imagen propia…</button><button type="button" data-a="noicon">Sin icono</button></div><div class="emojis" hidden>${ICONS.map(e => `<i data-e="${e}">${e}</i>`).join('')}</div></div>
   <label>Clic izquierdo</label><select name="left">${actOpts(it.left)}</select>
   <label>Clic derecho</label><select name="right">${actOpts(it.right)}</select>
   <label>Tecla</label><div class="inline"><span class="keycap">${esc(it.key) || 'ninguna'}</span><button type="button" data-a="nokey">Quitar</button><span class="hint">Mayús + tecla = acción del clic derecho</span></div>
@@ -458,6 +511,53 @@ function commonFooter() {
   return `<footer><button type="button" class="danger left" data-a="del">Eliminar</button><button type="button" data-a="dup">Duplicar</button>
     <button type="button" data-a="test">▶ Probar</button><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer>`;
 }
+// Selector de icono: devuelve una función que da el icono elegido.
+function bindIcon(dlg, it) {
+  let icon = it.icon || '';
+  const prev = $('.icon-prev', dlg);
+  const show = () => { prev.innerHTML = iconHtml(icon) || '—'; };
+  dlg.querySelectorAll('.emojis i').forEach(i => i.onclick = () => { icon = i.dataset.e; show(); $('.emojis', dlg).hidden = true; });
+  $('[data-a=iconemo]', dlg).onclick = () => { $('.emojis', dlg).hidden = !$('.emojis', dlg).hidden; };
+  $('[data-a=iconimg]', dlg).onclick = async () => { const f = await window.tsl.pickImage('Imagen para el botón'); if (f) { icon = 'img:' + f; show(); } };
+  $('[data-a=noicon]', dlg).onclick = () => { icon = ''; show(); };
+  return () => icon;
+}
+// ---------- Campos de luz Hue (botón de luz, sonido con luz, pasos y eventos) ----------
+const effectOptions = (sel, empty) => (empty ? `<option value="">${empty}</option>` : '') + lights.effects.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
+function lightsSelectOptions(selIds) {
+  const sel = (selIds?.length ? selIds : ['all']).join(',');
+  let html = `<option value="all" ${sel === 'all' ? 'selected' : ''}>Todas las luces</option>`;
+  if (lights.groups.length) html += `<optgroup label="Habitaciones / zonas">${lights.groups.map(g => `<option value="${g.lights.join(',')}" ${sel === g.lights.join(',') ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</optgroup>`;
+  if (lights.list.length) html += `<optgroup label="Luces">${lights.list.map(l => `<option value="${l.id}" ${sel === l.id ? 'selected' : ''}>${esc(l.name)}${l.reachable ? '' : ' (sin conexión)'}</option>`).join('')}</optgroup>`;
+  if (sel !== 'all' && !lights.groups.some(g => g.lights.join(',') === sel) && !lights.list.some(l => l.id === sel)) html += `<option value="${esc(sel)}" selected>Varias: ${esc(lights.lightNames(selIds))}</option>`;
+  return html;
+}
+function hueFields(cfg = {}, { withStop = false } = {}) {
+  const warn = lights.paired ? '' : `<label></label><div class="hint" style="color:var(--orange)">Philips Hue todavía no está vinculado. Pulsa <b>💡 Hue</b> arriba para conectarlo. Puedes dejarlo preparado igualmente.</div>`;
+  return `<label>Efecto de luz</label><select name="hueEffect">${effectOptions(cfg.effect, withStop ? '— sin luz —' : '')}</select>
+    <label>Luces</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights)}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
+    <label>Color · velocidad</label><div class="inline"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> ×</div>
+    ${withStop ? `<label></label><label class="inline"><input type="checkbox" name="hueStop" ${cfg.stopWithSound ? 'checked' : ''}> Parar el efecto y restaurar las luces cuando termine o pares el sonido</label>` : ''}${warn}`;
+}
+function bindHue(dlg) {
+  const f = dlg.querySelector('form');
+  $('[data-a=huemulti]', dlg).onclick = () => {
+    if (!lights.list.length) { status('No hay luces Hue: vincula el puente con el botón 💡 Hue.'); return; }
+    const cur = f.hueLights.value.split(',');
+    const box = document.createElement('div'); box.className = 'multi-pop';
+    box.innerHTML = lights.list.map(l => `<label class="inline"><input type="checkbox" value="${l.id}" ${cur.includes(l.id) || cur[0] === 'all' ? 'checked' : ''}> ${esc(l.name)}</label>`).join('') + '<button type="button">Aceptar</button>';
+    f.hueLights.parentElement.after(box);
+    box.querySelector('button').onclick = () => {
+      const ids = [...box.querySelectorAll('input:checked')].map(x => x.value);
+      f.hueLights.innerHTML = lightsSelectOptions(ids.length === lights.list.length ? ['all'] : ids); box.remove();
+    };
+  };
+  return () => {
+    const v = f.hueLights.value;
+    return { effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, stopWithSound: f.hueStop ? f.hueStop.checked : undefined };
+  };
+}
+
 function bindCommon(dlg, it, collect, isNew) {
   dlg.querySelector('[data-a=del]').onclick = async () => {
     const used = allItems().filter(x => (x.children || []).includes(it.id) || (x.steps || []).some(s => s.target === it.id));
@@ -474,7 +574,7 @@ function bindCommon(dlg, it, collect, isNew) {
     if (isNew && dlg.returnValue === 'cancel') { const items = cat().items; const i = items.indexOf(it); if (i >= 0) items.splice(i, 1); dirty(); render(); }
   }, { once: true });
 }
-function editAny(it) { if (it.type === 'group') editGroup(it); else if (it.type === 'sequence') editSequence(it); else editItem(it); }
+function editAny(it) { if (it.type === 'group') editGroup(it); else if (it.type === 'sequence') editSequence(it); else if (it.type === 'show') editShow(it); else if (it.type === 'light') editLight(it); else editItem(it); }
 
 // ---------------- Diálogo de sonido ----------------
 function editItem(it) {
@@ -502,12 +602,16 @@ function editItem(it) {
       <label>Velocidad</label><input type="number" name="speed" min="0.25" max="4" step="0.05" value="${it.speed || 1}">
       <label>Variación aleatoria</label><div class="inline">tono ± <input type="number" name="varyPitch" min="0" max="50" step="1" value="${it.varyPitch || 0}" style="width:64px"> % · volumen ± <input type="number" name="varyVol" min="0" max="12" step="0.5" value="${it.varyVol || 0}" style="width:64px"> dB</div>
       <label></label><div class="hint">Cada vez suena un poco distinto: ideal para gritos, golpes y pasos repetidos.</div>
+      <h4 class="full">💡 Luz Philips Hue a la vez que el sonido</h4>
+      ${hueFields(it.hue || {}, { withStop: true })}
     </div></div>
     ${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key, file = it.file, route = [...(it.route || [])];
   bindSwatches(dlg, (c) => { color = c; });
   keyCapture(dlg, key, (k) => { key = k; });
+  const getIcon = bindIcon(dlg, it);
+  const getHue = bindHue(dlg);
   f.volume.oninput = () => { f.volumeN.value = f.volume.value; };
   f.volumeN.oninput = () => { f.volume.value = f.volumeN.value; };
   const showInfo = async () => {
@@ -540,6 +644,7 @@ function editItem(it) {
     pan: Number(f.pan.value), loop: f.loop.checked, fadeIn: Number(f.fadeIn.value), fadeOut: Number(f.fadeOut.value), autoFadeOut: f.autoFadeOut.checked,
     start: Number(f.start.value), end: Number(f.end.value), speed: Number(f.speed.value) || 1, left: f.left.value, right: f.right.value, key, locked: f.locked.checked,
     motion: f.motion.value, motionTime: Number(f.motionTime.value) || 6, varyPitch: Number(f.varyPitch.value) || 0, varyVol: Number(f.varyVol.value) || 0,
+    icon: getIcon(), hue: getHue().effect ? getHue() : null,
   });
   dlg.querySelector('[data-a=test]').onclick = () => {
     const tmp = collect(); tmp.id = 'preview'; engine.stopItem('preview');
@@ -571,6 +676,7 @@ function editGroup(it, isNew = false) {
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key;
   bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
+  const getIcon = bindIcon(dlg, it);
   const draw = () => {
     $('#kids', dlg).innerHTML = children.length ? children.map((id, i) => { const x = findItem(id); return `<div class="li"><span>${i + 1}. ${esc(x?.name || '(eliminado)')}</span><button type="button" data-up="${i}">↑</button><button type="button" data-rm="${i}">✕</button></div>`; }).join('')
       : '<div class="hint">Añade sonidos con el desplegable. Truco: guárdalos en una categoría oculta para que no ocupen la rejilla.</div>';
@@ -586,7 +692,7 @@ function editGroup(it, isNew = false) {
   };
   draw();
   const collect = () => ({ ...it, name: f.name.value.trim() || 'Grupo', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked,
-    mode: f.mode.value, delayMin: Number(f.delayMin.value) || 0, delayMax: Number(f.delayMax.value) || 0, children: [...children] });
+    mode: f.mode.value, delayMin: Number(f.delayMin.value) || 0, delayMax: Number(f.delayMax.value) || 0, children: [...children], icon: getIcon() });
   dlg.querySelector('[data-a=test]').onclick = () => { const g = collect(); g.id = 'preview'; engine.stopItem('preview'); sequencer.playGroup(g, { parent: 'preview' }); };
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => { engine.stopItem('preview'); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
@@ -608,32 +714,30 @@ function editSequence(it, isNew = false) {
       </select>
     </div>
     <h4>Pasos</h4>
-    <div class="hint">Cada paso: espera un tiempo aleatorio entre mín. y máx., y después hace su acción. «GO» = espera a que pulses GO (Enter, botón GO o el móvil). «Hasta el final» = no sigue hasta que termine el sonido.</div>
+    <div class="hint">Cada paso: espera un tiempo aleatorio entre mín. y máx., y después hace su acción. «GO» = espera a que pulses GO (Enter, botón GO o el móvil). «Hasta el final» = no sigue hasta que termine el sonido. «A la vez que el anterior» = sale junto con el paso de arriba (varios botones y luces a la vez; cada uno puede tener su retraso).</div>
     <div id="steps" class="steps"></div>
-    <div class="inline"><button type="button" data-a="add">+ Añadir paso</button><button type="button" data-a="crow">Plantilla: sonido a intervalos aleatorios</button><button type="button" data-a="scare">Plantilla: susto con GO</button></div>
+    <div class="inline"><button type="button" data-a="add">+ Añadir paso</button><button type="button" data-a="crow">Plantilla: sonido a intervalos aleatorios</button><button type="button" data-a="scare">Plantilla: susto con GO</button><button type="button" data-a="thunder">Plantilla: trueno + relámpago</button></div>
     </div>${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key;
   bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
-  const needsTarget = (a) => ['play', 'playFade', 'stop', 'fade'].includes(a);
+  const getIcon = bindIcon(dlg, it);
   const draw = () => {
     const box = $('#steps', dlg);
     box.innerHTML = steps.length ? '' : '<div class="hint">Sin pasos todavía.</div>';
     steps.forEach((s, i) => {
       const row = document.createElement('div'); row.className = 'step';
-      row.innerHTML = `<span class="n">${i + 1}</span>
+      row.className = 'step' + (s.with ? ' with' : '');
+      row.innerHTML = `<span class="n">${s.with ? '⇉' : i + 1}</span>
         <select data-k="action">${Object.entries(STEP_ACTIONS).map(([k, v]) => `<option value="${k}" ${k === s.action ? 'selected' : ''}>${v}</option>`).join('')}</select>
-        <select data-k="target" ${needsTarget(s.action) ? '' : 'disabled'}>${itemOptions(s.target, { exclude: it.id, empty: '— elige —' })}</select>
+        ${targetCell(s, it.id)}
         <label title="Espera aleatoria antes del paso (segundos)">⏱ <input type="number" data-k="delayMin" min="0" step="0.1" value="${s.delayMin || 0}">–<input type="number" data-k="delayMax" min="0" step="0.1" value="${s.delayMax || 0}"> s</label>
         <label title="Duración del fundido">fade <input type="number" data-k="fade" min="0" step="0.1" value="${s.fade ?? 2}"></label>
         <label><input type="checkbox" data-k="waitGo" ${s.waitGo ? 'checked' : ''}> GO</label>
         <label><input type="checkbox" data-k="waitEnd" ${s.waitEnd ? 'checked' : ''}> hasta el final</label>
+        ${i > 0 ? `<label title="Se ejecuta junto con el paso anterior (cada uno con su propia espera)"><input type="checkbox" data-k="with" ${s.with ? 'checked' : ''}> a la vez que el anterior</label>` : ''}
         <button type="button" data-a="up">↑</button><button type="button" data-a="rm">✕</button>`;
-      row.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
-        const k = inp.dataset.k;
-        s[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? Number(inp.value) : inp.value;
-        if (k === 'action') draw();
-      });
+      bindRow(row, s, draw);
       row.querySelector('[data-a=up]').onclick = () => { if (i > 0) { [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]]; draw(); } };
       row.querySelector('[data-a=rm]').onclick = () => { steps.splice(i, 1); draw(); };
       box.appendChild(row);
@@ -643,11 +747,291 @@ function editSequence(it, isNew = false) {
   dlg.querySelector('[data-a=add]').onclick = () => { steps.push(newStep()); draw(); };
   dlg.querySelector('[data-a=crow]').onclick = () => { steps = [newStep({ delayMin: 10, delayMax: 30, waitEnd: true })]; f.repeat.value = '-1'; draw(); status('Elige el sonido del paso 1. Sonará cada 10–30 s hasta que pares la secuencia.'); };
   dlg.querySelector('[data-a=scare]').onclick = () => { steps = [newStep({ action: 'play', waitGo: true }), newStep({ action: 'play', delayMin: 1, delayMax: 3 }), newStep({ action: 'fadeAll', waitGo: true, fade: 3 })]; f.repeat.value = '0'; draw(); status('Plantilla: GO → susto → 1–3 s → golpe → GO → fundir todo. Elige los sonidos.'); };
+  dlg.querySelector('[data-a=thunder]').onclick = () => { steps = [newStep({ action: 'play', delayMin: 6, delayMax: 20 }), newStep({ action: 'light', effect: 'flashLong', lights: ['all'], with: true, delayMin: 0, delayMax: 0, waitEnd: false })]; f.repeat.value = '-1'; draw(); status('Plantilla: trueno + relámpago a la vez, cada 6–20 s. Elige el sonido del trueno en el paso 1.'); };
   draw();
-  const collect = () => ({ ...it, name: f.name.value.trim() || 'Secuencia', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, repeat: Number(f.repeat.value), steps: structuredClone(steps) });
+  const collect = () => ({ ...it, name: f.name.value.trim() || 'Secuencia', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, repeat: Number(f.repeat.value), steps: structuredClone(steps), icon: getIcon() });
   dlg.querySelector('[data-a=test]').onclick = () => { const s = collect(); dlg.returnValue = 'ok'; Object.assign(it, s); dlg.close(); sequencer.start(it); };
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => { if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
+  dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------- Celdas compartidas de pasos (secuencias) y eventos (shows) ----------
+function targetCell(s, excludeId) {
+  if (s.action === 'light') {
+    return `<select data-k="effect" title="Efecto de luz">${effectOptions(s.effect || 'flashShort')}</select>
+      <select data-k="lightsSel" title="Qué luces">${lightsSelectOptions(s.lights)}</select>
+      <input type="color" data-k="color" value="${esc(s.color || '#ff0000')}" title="Color (para efectos de color elegido)">`;
+  }
+  return `<select data-k="target" ${needsTarget(s.action) ? '' : 'disabled'}>${itemOptions(s.target, { exclude: excludeId, empty: '— elige —' })}</select>`;
+}
+function bindRow(row, s, redraw) {
+  row.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
+    const k = inp.dataset.k;
+    if (k === 'lightsSel') { s.lights = inp.value === 'all' ? ['all'] : inp.value.split(','); return; }
+    s[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? Number(inp.value) : inp.value;
+    if (k === 'action') { if (s.action === 'light' && !s.effect) { s.effect = 'flashShort'; s.lights = ['all']; } redraw(); }
+    if (k === 'with') redraw();
+  });
+}
+
+// ---------------- Diálogo de botón de luz ----------------
+function editLight(it, isNew = false) {
+  const dlg = $('#dlgItem');
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>Botón de <em>luz</em> Philips Hue</header>
+    <div class="body"><div class="form">${commonFields(it)}
+      <h4 class="full">Efecto</h4>${hueFields(it.hue || {})}
+      <label></label><div class="hint">Los efectos «en bucle» siguen hasta que vuelves a pulsar el botón, pulsas PARAR TODO o «Luces normales». Al pararlos, las luces vuelven a como estaban. Los relámpagos se restauran solos.</div>
+    </div></div>${commonFooter()}</form>`;
+  const f = dlg.querySelector('form');
+  let color = it.color, key = it.key;
+  bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
+  const getIcon = bindIcon(dlg, it); const getHue = bindHue(dlg);
+  const collect = () => ({ ...it, name: f.name.value.trim() || 'Luz', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(), hue: getHue() });
+  dlg.querySelector('[data-a=test]').onclick = () => { lights.stop('preview', true); lights.start('preview', getHue()); };
+  bindCommon(dlg, it, collect, isNew);
+  dlg.onclose = () => { lights.stop('preview', true); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
+  dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------------- Diálogo de show (línea de tiempo) ----------------
+const fmtT = (t) => { t = Math.max(0, Number(t) || 0); const m = Math.floor(t / 60); return `${m}:${(t % 60).toFixed(2).padStart(5, '0')}`; };
+const parseT = (v) => { v = String(v).trim().replace(',', '.'); if (v.includes(':')) { const [m, sec] = v.split(':'); return (Number(m) || 0) * 60 + (Number(sec) || 0); } return Number(v) || 0; };
+function editShow(it, isNew = false) {
+  const dlg = $('#dlgItem');
+  let events = structuredClone(it.events || []);
+  let master = it.master || '';
+  let peaks = null, mdur = 0, head = 0, zoom = 1;
+  let markEffect = localStorage.getItem('tsl.markEffect') || 'flashShort';
+  const tmpId = 'showedit';
+  dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>Show · <em>línea de tiempo</em></header>
+    <div class="body"><div class="form">${commonFields(it)}
+      <label>Pista maestra</label><select name="master">${itemOptions(master, { types: ['sound'], empty: '— sin pista (solo eventos) —' })}</select>
+      <label>Al terminar</label><select name="repeat"><option value="0" ${Number(it.repeat) !== -1 ? 'selected' : ''}>Parar</option><option value="-1" ${Number(it.repeat) === -1 ? 'selected' : ''}>Volver a empezar (bucle)</option></select>
+    </div>
+    <h4>Línea de tiempo</h4>
+    <div class="hint">Haz clic en la onda para mover el cabezal. <b>Escuchar</b> reproduce el show desde el cabezal con sus eventos (sonidos y luces). Mientras suena, pulsa <b>M</b> para marcar un evento de luz en ese instante (perfecto para los truenos) o <b>N</b> para marcar un evento vacío que luego eliges.</div>
+    <div class="tl-tools inline">
+      <button type="button" data-a="play">▶ Escuchar desde el cabezal</button><button type="button" data-a="stopplay">■</button>
+      <span class="tl-time" id="tlTime">0:00.00</span>
+      <label class="inline">Zoom <select id="tlZoom">${[1, 2, 4, 8, 16].map(z => `<option value="${z}">${z}×</option>`).join('')}</select></label>
+      <label class="inline">Tecla M = <select id="markFx">${effectOptions(markEffect)}</select></label>
+    </div>
+    <div class="tl-wrap" id="tlWrap"><canvas id="tl" height="120"></canvas></div>
+    <div class="inline"><button type="button" data-a="addev">+ Evento en el cabezal</button><button type="button" data-a="addflash">⚡ Relámpago en el cabezal</button><button type="button" data-a="addend">⬛ Apagón + fundir todo en el cabezal</button><span class="hint" id="tlInfo"></span></div>
+    <div id="events" class="steps"></div>
+    </div>${commonFooter()}</form>`;
+  const f = dlg.querySelector('form');
+  let color = it.color, key = it.key;
+  bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
+  const getIcon = bindIcon(dlg, it);
+  const canvas = $('#tl', dlg), wrap = $('#tlWrap', dlg);
+  const duration = () => Math.max(mdur, ...events.map(e => e.t + 2), 10);
+  const evColor = (e) => e.action === 'light' ? '#ffcc00' : e.action === 'lightStop' ? '#7fa7ff' : ['stop', 'fade', 'fadeAll', 'stopAll'].includes(e.action) ? '#db0000' : '#ff9900';
+  const drawTl = () => {
+    const w = Math.max(wrap.clientWidth - 2, 300) * zoom; canvas.width = w; canvas.style.width = w + 'px';
+    const g = canvas.getContext('2d'), h = canvas.height, d = duration();
+    g.fillStyle = '#0d0d0d'; g.fillRect(0, 0, w, h);
+    if (peaks) { g.fillStyle = '#5c0d07'; const n = peaks.length; for (let x = 0; x < w; x++) { const i = Math.floor((x / w) * (mdur / d) * n); if (i >= n) break; const v = peaks[i] * (h / 2 - 14); g.fillRect(x, h / 2 - v, 1, v * 2 || 1); } }
+    g.fillStyle = '#777'; g.font = '10px Montserrat, sans-serif';
+    const step = d / zoom > 600 ? 60 : d / zoom > 120 ? 10 : d / zoom > 30 ? 5 : 1;
+    for (let t = 0; t <= d; t += step) { const x = (t / d) * w; g.fillRect(x, h - 10, 1, 10); g.fillText(fmtT(t).replace(/\.\d+$/, ''), x + 2, h - 1); }
+    events.forEach((e, i) => { const x = (e.t / d) * w; g.fillStyle = evColor(e); g.fillRect(x - 1, 0, 2, h - 12); g.fillText(String(i + 1), x + 3, 10); });
+    const hx = (head / d) * w; g.fillStyle = '#fff'; g.fillRect(hx - 1, 0, 2, h);
+    $('#tlTime', dlg).textContent = fmtT(head) + ' / ' + fmtT(duration());
+  };
+  const loadMaster = async () => {
+    peaks = null; mdur = 0; const m = findItem(master);
+    $('#tlInfo', dlg).textContent = m ? 'Cargando forma de onda…' : '';
+    drawTl();
+    if (!m?.file) return;
+    const r = await window.tsl.mediaPeaks(m.file, 4000);
+    if (r.error) { $('#tlInfo', dlg).textContent = 'Sin forma de onda: ' + r.error; return; }
+    const mx = Math.max(0.05, ...r.peaks); peaks = r.peaks.map(v => v / mx); mdur = r.duration - (Number(m.start) || 0);
+    $('#tlInfo', dlg).textContent = `${m.name} · ${fmtT(mdur)}`; drawTl();
+  };
+  canvas.onclick = (e) => { const r = canvas.getBoundingClientRect(); head = Math.max(0, ((e.clientX - r.left) / r.width) * duration()); drawTl(); };
+  $('#tlZoom', dlg).onchange = (e) => { zoom = Number(e.target.value); drawTl(); };
+  $('#markFx', dlg).onchange = (e) => { markEffect = e.target.value; localStorage.setItem('tsl.markEffect', markEffect); };
+  f.master.onchange = () => { master = f.master.value; loadMaster(); };
+  const newEv = (o = {}) => ({ t: Number(head.toFixed(2)), action: 'play', target: '', fade: 2, ...o });
+  const sortEv = () => events.sort((a, b) => a.t - b.t);
+  const drawEvents = () => {
+    const box = $('#events', dlg); box.innerHTML = events.length ? '' : '<div class="hint">Sin eventos todavía.</div>';
+    events.forEach((ev, i) => {
+      const row = document.createElement('div'); row.className = 'step';
+      row.innerHTML = `<span class="n" style="color:${evColor(ev)}">${i + 1}</span>
+        <input type="text" data-t value="${fmtT(ev.t)}" title="Momento (min:seg.cent o segundos)" style="width:84px">
+        <select data-k="action">${Object.entries(SHOW_ACTIONS).map(([k, v]) => `<option value="${k}" ${k === ev.action ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        ${targetCell(ev, it.id)}
+        <label title="Duración del fundido">fade <input type="number" data-k="fade" min="0" step="0.1" value="${ev.fade ?? 2}"></label>
+        <button type="button" data-a="go" title="Llevar el cabezal aquí">⏵</button><button type="button" data-a="rm">✕</button>`;
+      bindRow(row, ev, () => { drawEvents(); drawTl(); });
+      $('[data-t]', row).onchange = (e) => { ev.t = Math.max(0, parseT(e.target.value)); sortEv(); drawEvents(); drawTl(); };
+      $('[data-a=go]', row).onclick = () => { head = ev.t; drawTl(); };
+      $('[data-a=rm]', row).onclick = () => { events.splice(i, 1); drawEvents(); drawTl(); };
+      box.appendChild(row);
+    });
+  };
+  const addAt = (o) => { events.push(newEv(o)); sortEv(); drawEvents(); drawTl(); };
+  $('[data-a=addev]', dlg).onclick = () => addAt({});
+  $('[data-a=addflash]', dlg).onclick = () => addAt({ action: 'light', effect: 'flashLong', lights: ['all'] });
+  $('[data-a=addend]', dlg).onclick = () => { addAt({ action: 'light', effect: 'blackout', lights: ['all'] }); addAt({ action: 'fadeAll', fade: 3 }); };
+  // Escucha con los eventos reales, desde el cabezal.
+  const collect = () => ({ ...it, name: f.name.value.trim() || 'Show', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(),
+    master, repeat: Number(f.repeat.value), events: structuredClone(events), duration: Math.max(mdur, ...events.map(e => e.t)) });
+  let raf = 0;
+  const follow = () => { const st = sequencer.showTime(tmpId); if (st) { head = st.t; drawTl(); raf = requestAnimationFrame(follow); } };
+  const stopPlay = () => { cancelAnimationFrame(raf); sequencer.stop(tmpId, true, 0.3); };
+  $('[data-a=play]', dlg).onclick = async () => { stopPlay(); engine.resumeAll(); const tmp = { ...collect(), id: tmpId, repeat: 0 }; await sequencer.startShow(tmp, { from: head }); follow(); };
+  $('[data-a=stopplay]', dlg).onclick = stopPlay;
+  const onKey = (e) => {
+    if (!dlg.open || !sequencer.isRunning(tmpId) || e.target.matches('input[type=text],input[type=number]')) return;
+    const t = sequencer.showTime(tmpId)?.t; if (t == null) return;
+    if (e.code === 'KeyM') { e.preventDefault(); events.push({ t: Number(t.toFixed(2)), action: 'light', effect: markEffect, lights: ['all'], fade: 2 }); sortEv(); drawEvents(); status(`Marca de luz en ${fmtT(t)}`); }
+    if (e.code === 'KeyN') { e.preventDefault(); events.push({ t: Number(t.toFixed(2)), action: 'play', target: '', fade: 2 }); sortEv(); drawEvents(); status(`Marca en ${fmtT(t)}: elige qué lanza`); }
+  };
+  window.addEventListener('keydown', onKey, true);
+  drawEvents(); loadMaster(); setTimeout(drawTl, 30);
+  dlg.querySelector('[data-a=test]').onclick = () => { head = 0; $('[data-a=play]', dlg).click(); };
+  bindCommon(dlg, it, collect, isNew);
+  dlg.onclose = () => {
+    stopPlay(); window.removeEventListener('keydown', onKey, true);
+    if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); }
+  };
+  dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------------- Philips Hue: vincular el puente ----------------
+async function hueDialog() {
+  const dlg = $('#dlgOutputs');
+  const draw = async (msg = '') => {
+    await lights.refresh().catch(() => {});
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Philips <em>Hue</em></header><div class="body">
+      ${lights.paired ? `<div class="hint">Conectado al puente <b>${esc(lights.ip)}</b>. ${lights.list.length} luces.</div>
+        <div class="list">${lights.list.map(l => `<div class="li"><span>${esc(l.name)} ${l.reachable ? '' : '<i style="color:var(--red)">(sin conexión)</i>'} ${l.color ? '🎨' : '⚪'}</span><button type="button" data-flash="${l.id}">⚡ Probar</button></div>`).join('') || '<div class="hint">No se han encontrado luces.</div>'}</div>
+        <div class="inline"><button type="button" data-a="flashall">⚡ Relámpago en todas</button><button type="button" data-a="restore">↩ Luces normales</button><button type="button" data-a="refresh">Actualizar</button><button type="button" class="danger" data-a="forget">Olvidar este puente</button></div>`
+      : `<div class="hint">El PC y el puente Hue tienen que estar en la <b>misma red</b> (WiFi o cable). 1) Pulsa «Buscar puente» o escribe su IP (la ves en la app Hue › Ajustes › Puentes Hue). 2) <b>Pulsa el botón redondo del puente</b> y en menos de 30 s dale a «Vincular».</div>
+        <div class="form"><label>IP del puente</label><div class="inline"><input type="text" id="hueIp" placeholder="192.168.1.20" value="${esc(lights.ip || '')}" style="flex:1"><button type="button" data-a="discover">Buscar puente</button></div>
+        <label></label><div id="found" class="inline"></div>
+        <label></label><button type="button" class="danger" data-a="pair">Vincular (después de pulsar el botón del puente)</button></div>`}
+      <div class="hint" id="hueMsg" style="color:var(--orange)">${esc(msg)}</div>
+      <div class="hint">Las luces se controlan en tu red local, sin internet. Hue admite unas 10 órdenes por segundo: con muchas luces los efectos rápidos (fluorescente, estroboscopio) se reparten entre ellas.</div>
+    </div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
+    const q = (s) => dlg.querySelector(s);
+    q('[data-a=discover]')?.addEventListener('click', async () => {
+      q('#hueMsg').textContent = 'Buscando…';
+      const r = await window.tsl.hue.discover();
+      if (r.error || !r.length) { q('#hueMsg').textContent = 'No he encontrado ningún puente. Escribe su IP a mano.'; return; }
+      q('#found').innerHTML = r.map(b => `<button type="button" data-ip="${esc(b.ip)}">${esc(b.ip)}</button>`).join('');
+      q('#found').querySelectorAll('[data-ip]').forEach(b => b.onclick = () => { q('#hueIp').value = b.dataset.ip; });
+      if (r.length === 1) q('#hueIp').value = r[0].ip;
+      q('#hueMsg').textContent = `Encontrado(s): ${r.length}. Ahora pulsa el botón del puente y «Vincular».`;
+    });
+    q('[data-a=pair]')?.addEventListener('click', async () => {
+      const ip = q('#hueIp').value.trim(); if (!ip) { q('#hueMsg').textContent = 'Escribe la IP del puente.'; return; }
+      q('#hueMsg').textContent = 'Vinculando…';
+      const r = await window.tsl.hue.pair(ip);
+      if (r.ok) { status('💡 Philips Hue vinculado'); draw('¡Vinculado! Ya puedes usar luces en los botones.'); }
+      else q('#hueMsg').textContent = r.error || 'No se pudo vincular';
+    });
+    dlg.querySelectorAll('[data-flash]').forEach(b => b.onclick = () => lights.start('test', { effect: 'flashShort', lights: [b.dataset.flash] }));
+    q('[data-a=flashall]')?.addEventListener('click', () => lights.start('test', { effect: 'flashLong', lights: ['all'] }));
+    q('[data-a=restore]')?.addEventListener('click', () => lights.stopAll(true));
+    q('[data-a=refresh]')?.addEventListener('click', () => draw());
+    q('[data-a=forget]')?.addEventListener('click', async () => { if (await window.tsl.confirm({ message: '¿Olvidar el puente Hue?', detail: 'Tendrás que volver a vincularlo.' }) === 0) { await window.tsl.hue.forget(); draw(); } });
+  };
+  await draw();
+  dlg.onclose = () => render();
+  dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------------- Tarjeta de sonido: perfiles 5.1 / estéreo ----------------
+let profiles = null;
+async function applyAudioProfile(profile, { quiet = false } = {}) {
+  if (window.tsl.platform !== 'win32' || !profile || profile === 'none') return null;
+  const r = await window.tsl.audio.applyProfile(profile);
+  if (r.error || !r.ok) { if (!quiet) status('Tarjeta: ' + (r.error || 'no se pudo aplicar')); return r; }
+  // Reabre las salidas «Predeterminado de Windows» para que usen la nueva.
+  for (const o of engine.outputs.values()) if ((o.cfg.deviceId || 'default') === 'default') await o.open();
+  engine.decoded.clear(); renderMeters(); renderGrid();
+  const want = profiles?.[profile]?.channels || 0;
+  const got = r.device?.channels || 0;
+  r.mismatch = want && got && got < want;
+  status(`🔌 Salida: ${r.device.name} · ${got ? got + ' canales' : ''}${r.mismatch ? ' — ¡falta poner la tarjeta en 5.1!' : ''}`);
+  return r;
+}
+async function autoAudioProfile() {
+  const p = state.project.settings.audioProfile;
+  if (!p || p === 'none' || window.tsl.platform !== 'win32') return;
+  profiles ||= await window.tsl.audio.profiles();
+  const r = await applyAudioProfile(p, { quiet: true });
+  if (r?.mismatch) audioProfileDialog(r);
+}
+async function audioProfileDialog(last = null) {
+  profiles ||= await window.tsl.audio.profiles();
+  const dlg = $('#dlgOutputs');
+  const set = state.project.settings;
+  const win = window.tsl.platform === 'win32';
+  const draw = async (res = last) => {
+    let devs = [];
+    if (win) { const d = await window.tsl.audio.devices(); devs = Array.isArray(d) ? d : []; }
+    const prof = profiles[set.audioProfile || 'none'];
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>🔌 Tarjeta de <em>sonido</em> del proyecto</header><div class="body">
+      <div class="hint">Elige cómo sale el sonido en este proyecto. Al abrirlo, el programa pone como salida de Windows la que toca (óptica o analógica de la Sound Blaster X4) y al cerrar el programa vuelve a dejar la que había.</div>
+      <div class="form"><label>Montaje</label><select id="prof">${Object.entries(profiles).map(([k, v]) => `<option value="${k}" ${k === (set.audioProfile || 'none') ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
+      ${res?.device ? `<div class="hint">Salida actual: <b>${esc(res.device.name)}</b> · ${res.device.channels || '?'} canales ${res.mismatch ? '<b style="color:var(--red)">— la tarjeta no está en 5.1</b>' : '✔'}</div>` : ''}
+      ${prof?.steps?.length ? `<h4>Pasos en Creative App (una vez por montaje)</h4><ol class="checklist">${prof.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+      ${win ? `<h4>Salidas de Windows</h4><div class="list">${devs.map(d => `<div class="li"><span>${d.default ? '★ ' : ''}${esc(d.name)}</span><span class="hint">${d.channels || '?'} canales</span></div>`).join('') || '<div class="hint">No se pudieron leer.</div>'}</div>` : '<div class="hint">El cambio automático de salida solo funciona en Windows.</div>'}
+      <div class="hint">Creative App no permite que otros programas cambien sus ajustes (5.1, Dolby Digital Live…). Por eso, si falta algo, el programa te avisa y te abre Creative App con los pasos a la vista. Con la tarjeta ya en 5.1, el cambio entre óptico y analógico sí es automático.</div>
+    </div><footer><button type="button" class="left" data-a="creative">Abrir Creative App</button><button type="button" data-a="mmsys">Sonido de Windows</button><button type="button" data-a="apply">Aplicar ahora</button><button value="ok" class="danger">Cerrar</button></footer></form>`;
+    $('#prof', dlg).onchange = (e) => { set.audioProfile = e.target.value; dirty(); draw(null); };
+    $('[data-a=apply]', dlg).onclick = async () => { const r = await applyAudioProfile(set.audioProfile); draw(r); };
+    $('[data-a=mmsys]', dlg).onclick = () => window.tsl.audio.open('mmsys');
+    $('[data-a=creative]', dlg).onclick = async () => {
+      let lnk = localStorage.getItem('tsl.creativeLnk');
+      let ok = await window.tsl.audio.open('creative', lnk);
+      if (!ok) { lnk = await window.tsl.audio.pickShortcut(); if (lnk) { localStorage.setItem('tsl.creativeLnk', lnk); ok = await window.tsl.audio.open('creative', lnk); } }
+      if (!ok) status('No pude abrir Creative App. Elige su acceso directo.');
+    };
+  };
+  await draw();
+  dlg.onclose = () => render();
+  dlg.returnValue = ''; if (!dlg.open) dlg.showModal();
+}
+
+// ---------------- Aspecto: fondo de pantalla ----------------
+function applyBackground() {
+  const s = state.project.settings, w = $('#gridWrap');
+  const dim = Math.max(0, Math.min(95, Number(s.bgDim ?? 55))) / 100;
+  if (s.background) {
+    w.style.backgroundImage = `linear-gradient(rgba(0,0,0,${dim}), rgba(0,0,0,${dim})), url("${mediaUrl(s.background)}")`;
+    w.style.backgroundSize = s.bgFit === 'tile' ? 'auto' : 'cover'; w.style.backgroundRepeat = s.bgFit === 'tile' ? 'repeat' : 'no-repeat';
+    w.style.backgroundPosition = 'center'; w.classList.add('has-bg');
+  } else { w.style.backgroundImage = ''; w.classList.remove('has-bg'); }
+  document.documentElement.style.setProperty('--icon-size', (Number(s.iconSize) || 34) + 'px');
+  document.documentElement.style.setProperty('--pad-alpha', s.background ? (Number(s.padAlpha ?? 85) / 100) : 1);
+}
+function appearanceDialog() {
+  const dlg = $('#dlgOutputs'); const s = state.project.settings;
+  const draw = () => {
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>🖼 Aspecto del <em>proyecto</em></header><div class="body"><div class="form">
+      <label>Fondo de pantalla</label><div class="inline"><span class="fileinfo" style="flex:1;word-break:break-all">${esc(s.background || 'ninguno')}</span><button type="button" data-a="bg">Elegir imagen…</button><button type="button" data-a="nobg">Quitar</button></div>
+      <label>Oscurecer fondo</label><div class="inline"><input type="range" id="bgDim" min="0" max="95" value="${s.bgDim ?? 55}" style="flex:1"><span id="bgDimV">${s.bgDim ?? 55}%</span></div>
+      <label>Ajuste</label><select id="bgFit"><option value="cover" ${s.bgFit !== 'tile' ? 'selected' : ''}>Llenar la pantalla</option><option value="tile" ${s.bgFit === 'tile' ? 'selected' : ''}>Mosaico</option></select>
+      <label>Opacidad de botones</label><div class="inline"><input type="range" id="padA" min="30" max="100" value="${s.padAlpha ?? 85}" style="flex:1"><span id="padAV">${s.padAlpha ?? 85}%</span></div>
+      <label>Tamaño de iconos</label><div class="inline"><input type="range" id="icoS" min="16" max="96" value="${s.iconSize ?? 34}" style="flex:1"><span id="icoSV">${s.iconSize ?? 34}px</span></div>
+      <label></label><div class="hint">Los iconos se ponen en cada botón (modo Editar › clic en el botón › Icono): emojis de terror o tu propia imagen (PNG con transparencia queda genial).</div>
+    </div></div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
+    $('[data-a=bg]', dlg).onclick = async () => { const f = await window.tsl.pickImage('Fondo de pantalla'); if (f) { s.background = f; dirty(); applyBackground(); draw(); } };
+    $('[data-a=nobg]', dlg).onclick = () => { s.background = ''; dirty(); applyBackground(); draw(); };
+    $('#bgDim', dlg).oninput = (e) => { s.bgDim = Number(e.target.value); $('#bgDimV', dlg).textContent = s.bgDim + '%'; applyBackground(); dirty(); };
+    $('#bgFit', dlg).onchange = (e) => { s.bgFit = e.target.value; applyBackground(); dirty(); };
+    $('#padA', dlg).oninput = (e) => { s.padAlpha = Number(e.target.value); $('#padAV', dlg).textContent = s.padAlpha + '%'; applyBackground(); dirty(); };
+    $('#icoS', dlg).oninput = (e) => { s.iconSize = Number(e.target.value); $('#icoSV', dlg).textContent = s.iconSize + 'px'; document.documentElement.style.setProperty('--icon-size', s.iconSize + 'px'); dirty(); };
+  };
+  draw();
+  dlg.onclose = () => render();
   dlg.returnValue = ''; dlg.showModal();
 }
 
@@ -766,7 +1150,7 @@ function publishState() {
     master: state.project.settings.masterVolume,
     categories: state.project.categories.filter(c => !c.hidden).map(c => ({
       name: c.name, color: c.color,
-      items: c.items.map(it => ({ id: it.id, name: it.name, color: it.color, tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : (it.key || '') })),
+      items: c.items.map(it => ({ id: it.id, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? it.icon : '', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : (it.key || '') })),
     })),
   });
 }
@@ -784,6 +1168,7 @@ function handleRemote(msg) {
     case 'stopAll': stopEverything(0); break;
     case 'fadeAll': stopEverything(fade); break;
     case 'go': sequencer.go(); break;
+    case 'lightsNormal': lights.stopAll(true); break;
     case 'stopPlayer': engine.stopPlayer(msg.pid, 0); break;
     case 'fadePlayer': { const p = engine.players.get(msg.pid); engine.stopPlayer(msg.pid, Number(p?.item.fadeOut) || fade); break; }
     case 'master': {
@@ -888,6 +1273,12 @@ async function init() {
   $('#btnSave').onclick = (e) => save(e.shiftKey);
   $('#btnOutputs').onclick = editOutputs;
   $('#btnRemote').onclick = remoteDialog;
+  $('#btnHue').onclick = hueDialog;
+  $('#btnCard').onclick = () => audioProfileDialog();
+  $('#btnLook').onclick = appearanceDialog;
+  $('#btnLights').onclick = () => { lights.stopAll(true); status('💡 Luces normales'); };
+  lights.init().catch(e => console.warn('Hue', e));
+  window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
   $('#btnEdit').onclick = toggleEdit;
   $('#btnAbout').onclick = about;
   $('#btnStopAll').onclick = () => stopEverything(0);
@@ -911,6 +1302,6 @@ async function init() {
   await afterProjectChange();
   const rc = remoteCfg(); if (rc.autostart) startRemote(rc);
   requestAnimationFrame(tick);
-  window.__tsl = { engine, state, trigger, sequencer, findItem, handleRemote }; // para pruebas automáticas
+  window.__tsl = { engine, state, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, render }; // para pruebas automáticas
 }
 init();

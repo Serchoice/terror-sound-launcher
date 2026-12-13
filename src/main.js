@@ -1,10 +1,18 @@
 // Terror Sound Launcher — proceso principal
 // © Sergio Moral. Todos los derechos reservados.
-const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, protocol, net, shell } = require('electron');
+const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
 const { fitBounds } = require('./window-fit');
 const { RemoteServer } = require('./remote-server');
+const { MediaConverter, needsConversion } = require('./media');
+const { HueBridge, effectList } = require('./hue');
+const winAudio = require('./win-audio');
+
+// Protocolo propio para reproducir archivos largos sin cargarlos enteros en memoria
+// (pistas de 20 minutos de un home cinema, por ejemplo).
+protocol.registerSchemesAsPrivileged([{ scheme: 'tslmedia', privileges: { stream: true, supportFetchAPI: true, standard: true, secure: true, bypassCSP: true, corsEnabled: true } }]);
 
 // Mando móvil: los comandos del móvil se pasan a la interfaz.
 const remote = new RemoteServer({
@@ -79,12 +87,30 @@ app.whenReady().then(() => {
     ['media', 'speaker-selection', 'audioCapture'].includes(permission) || permission === 'media');
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
     cb(['media', 'speaker-selection', 'audioCapture'].includes(permission)));
+  protocol.handle('tslmedia', (req) => {
+    const u = new URL(req.url);
+    const file = u.searchParams.get('p') || '';
+    let st; try { st = fs.statSync(file); } catch { return new Response('no encontrado', { status: 404 }); }
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const type = { flac: 'audio/flac', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', m4a: 'audio/mp4', opus: 'audio/ogg', webm: 'audio/webm' }[ext] || 'application/octet-stream';
+    const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+    const m = /bytes=(\d*)-(\d*)/.exec(req.headers.get('range') || '');
+    const { Readable } = require('stream');
+    if (m) {
+      const start = m[1] ? Number(m[1]) : 0; const end = m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+      return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': String(end - start + 1) } });
+    }
+    return new Response(Readable.toWeb(fs.createReadStream(file)), { status: 200, headers: { ...headers, 'Content-Length': String(st.size) } });
+  });
+  converter = new MediaConverter(path.join(app.getPath('userData'), 'conversiones'));
+  loadHue();
   createWindow();
 });
 app.on('window-all-closed', () => app.quit());
 
 // ---------- IPC ----------
-const AUDIO_EXT = ['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'aif', 'aiff', 'opus', 'webm'];
+const AUDIO_EXT = ['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'aif', 'aiff', 'opus', 'webm', 'ac3', 'eac3', 'vob', 'dts', 'mkv', 'mka', 'mp4', 'mpg', 'mpeg', 'm2ts', 'ts', 'wma'];
+const IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'];
 
 ipcMain.handle('pick-audio', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -111,6 +137,89 @@ ipcMain.handle('read-file', async (_e, p) => {
 });
 
 ipcMain.handle('file-exists', (_e, p) => fs.existsSync(p));
+ipcMain.handle('file-size', (_e, p) => { try { return fs.statSync(p).size; } catch { return 0; } });
+ipcMain.handle('pick-image', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, { title: title || 'Elegir imagen', properties: ['openFile'], filters: [{ name: 'Imágenes', extensions: IMG_EXT }] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+// ---------- Formatos 5.1 de cine / DVD (AC-3, VOB, DTS…) ----------
+let converter;
+ipcMain.handle('media-prepare', async (e, p) => {
+  if (!needsConversion(p)) return { path: p, converted: false };
+  try {
+    return await converter.convert(p, (k) => { if (!e.sender.isDestroyed()) e.sender.send('media-progress', { file: p, progress: k }); });
+  } catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('read-head', async (_e, p, n = 65536) => {
+  const fd = await fs.promises.open(p, 'r'); try { const b = Buffer.alloc(n); const { bytesRead } = await fd.read(b, 0, n, 0); return b.buffer.slice(b.byteOffset, b.byteOffset + bytesRead); } finally { await fd.close(); }
+});
+// Forma de onda para el editor de la línea de tiempo (sirve con cualquier formato y duración).
+ipcMain.handle('media-peaks', async (_e, p, points = 2000) => {
+  const { ffmpegPath } = require('./media'); const bin = ffmpegPath();
+  if (!bin) return { error: 'Sin conversor' };
+  return await new Promise((resolve) => {
+    const proc = require('child_process').spawn(bin, ['-hide_banner', '-nostdin', '-i', p, '-map', '0:a:0', '-ac', '1', '-ar', '2000', '-f', 's16le', '-'], { windowsHide: true });
+    const chunks = []; let err = '';
+    proc.stdout.on('data', d => chunks.push(d)); proc.stderr.on('data', d => { err = (err + d).slice(-2000); });
+    proc.on('close', () => {
+      const b = Buffer.concat(chunks); const n = Math.floor(b.length / 2); if (!n) return resolve({ error: err.split('\n').filter(Boolean).pop() });
+      const per = Math.max(1, Math.floor(n / points)); const peaks = [];
+      for (let i = 0; i < n; i += per) { let mx = 0; for (let j = i; j < Math.min(n, i + per); j++) { const v = Math.abs(b.readInt16LE(j * 2)); if (v > mx) mx = v; } peaks.push(mx / 32768); }
+      resolve({ peaks, duration: n / 2000 });
+    });
+  });
+});
+ipcMain.handle('media-cache', (_e, op) => { if (op === 'clear') converter.clear(); return { bytes: converter.size(), dir: converter.cacheDir }; });
+
+// ---------- Philips Hue ----------
+const hue = new HueBridge();
+hue.onLog = (m) => { if (win && !win.isDestroyed()) win.webContents.send('hue-log', m); };
+const huePath = () => path.join(app.getPath('userData'), 'hue.json');
+function loadHue() { try { hue.configure(JSON.parse(fs.readFileSync(huePath(), 'utf8'))); } catch {} }
+function saveHue() { try { fs.writeFileSync(huePath(), JSON.stringify({ ip: hue.cfg.ip, username: hue.cfg.username, rate: hue.cfg.rate })); } catch {} }
+const hueCall = (fn) => async (_e, ...a) => { try { return await fn(...a); } catch (err) { return { error: err.message }; } };
+ipcMain.handle('hue-effects', () => effectList());
+ipcMain.handle('hue-status', () => hue.status());
+ipcMain.handle('hue-discover', hueCall(() => hue.discover()));
+ipcMain.handle('hue-pair', hueCall(async (ip) => { const r = await hue.pair(ip); if (r.ok) saveHue(); return r; }));
+ipcMain.handle('hue-forget', () => { hue.stopAll(false); hue.configure({ ip: '', username: '' }); saveHue(); return hue.status(); });
+ipcMain.handle('hue-lights', hueCall(async () => ({ lights: await hue.lights(true), groups: await hue.groups() })));
+ipcMain.handle('hue-start', hueCall((opts) => hue.start(opts)));
+ipcMain.handle('hue-stop', (_e, id, restore) => { hue.stop(id, restore !== false); return true; });
+ipcMain.handle('hue-stop-all', (_e, restore) => { hue.stopAll(restore !== false); return true; });
+
+// ---------- Tarjeta de sonido (Windows) ----------
+let audioRestore = null; // salida predeterminada que había antes de abrir el programa
+ipcMain.handle('audio-devices', hueCall(() => winAudio.listOutputs()));
+ipcMain.handle('audio-profiles', () => winAudio.PROFILES);
+ipcMain.handle('audio-apply-profile', hueCall(async (profile) => {
+  const list = await winAudio.listOutputs();
+  const cur = list.find(d => d.default);
+  const dev = winAudio.pickDevice(list, profile);
+  if (!dev) return { ok: false, devices: list, error: profile === 'none' ? null : 'No encuentro la salida para este perfil. ¿Está conectada la Sound Blaster X4?' };
+  if (!audioRestore && cur) audioRestore = cur;
+  if (!dev.default) await winAudio.setDefault(dev.id);
+  const after = (await winAudio.listOutputs()).find(d => d.id === dev.id) || dev;
+  return { ok: true, device: after, previous: cur, changed: !dev.default };
+}));
+ipcMain.handle('audio-restore', hueCall(async () => {
+  if (!audioRestore) return { ok: true, changed: false };
+  await winAudio.setDefault(audioRestore.id); const r = audioRestore; audioRestore = null; return { ok: true, changed: true, device: r };
+}));
+ipcMain.handle('open-external-app', async (_e, what, custom) => {
+  if (what === 'mmsys') { require('child_process').spawn('control', ['mmsys.cpl'], { detached: true, windowsHide: false }).unref(); return true; }
+  if (what === 'creative') {
+    // Acceso directo elegido por el usuario o la app de Creative de la Microsoft Store.
+    if (custom && fs.existsSync(custom)) { const err = await shell.openPath(custom); return !err; }
+    try { await shell.openExternal('creative-app:'); return true; } catch { return false; }
+  }
+  return false;
+});
+ipcMain.handle('pick-shortcut', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Acceso directo de Creative App', properties: ['openFile'], filters: [{ name: 'Programas y accesos directos', extensions: ['lnk', 'exe', 'url'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
 
 ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
   let target = filePath;
@@ -129,14 +238,14 @@ ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
   }
   const dir = path.dirname(target);
   const out = JSON.parse(JSON.stringify(data));
+  // Rutas relativas si el archivo está dentro de la carpeta del proyecto
+  // (proyecto portátil: se puede copiar la carpeta entera a otro PC o USB).
+  const relOf = (p) => { if (!p || !path.isAbsolute(p)) return p; const rel = path.relative(dir, p); return (!rel.startsWith('..') && !path.isAbsolute(rel)) ? rel.split(path.sep).join('/') : p; };
   for (const cat of out.categories || []) for (const it of cat.items || []) {
-    if (it.file && path.isAbsolute(it.file)) {
-      // Rutas relativas si el sonido está dentro de la carpeta del proyecto
-      // (proyecto portátil: se puede copiar la carpeta entera a otro PC o USB).
-      const rel = path.relative(dir, it.file);
-      if (!rel.startsWith('..') && !path.isAbsolute(rel)) it.file = rel.split(path.sep).join('/');
-    }
+    if (it.file) it.file = relOf(it.file);
+    if (it.icon?.startsWith('img:')) it.icon = 'img:' + relOf(it.icon.slice(4));
   }
+  if (out.settings?.background) out.settings.background = relOf(out.settings.background);
   fs.writeFileSync(target, JSON.stringify(out, null, 2), 'utf8');
   return target;
 });
@@ -155,7 +264,9 @@ ipcMain.handle('open-project', async (_e, givenPath) => {
   const dir = path.dirname(target);
   for (const cat of data.categories || []) for (const it of cat.items || []) {
     if (it.file && !path.isAbsolute(it.file)) it.file = path.resolve(dir, it.file);
+    if (it.icon?.startsWith('img:') && !path.isAbsolute(it.icon.slice(4))) it.icon = 'img:' + path.resolve(dir, it.icon.slice(4));
   }
+  if (data.settings?.background && !path.isAbsolute(data.settings.background)) data.settings.background = path.resolve(dir, data.settings.background);
   return { filePath: target, data };
 });
 
@@ -185,4 +296,15 @@ ipcMain.handle('keep-awake', (_e, on) => {
   if (!on && sleepBlock !== null) { powerSaveBlocker.stop(sleepBlock); sleepBlock = null; }
   return sleepBlock !== null;
 });
-app.on('before-quit', () => { remote.stop(); });
+// Al cerrar: para las luces (las deja como estaban) y devuelve la tarjeta a su salida anterior.
+let quitting = false;
+app.on('before-quit', (e) => {
+  remote.stop();
+  if (quitting) return;
+  quitting = true;
+  hue.stopAll(true);
+  if (audioRestore && process.platform === 'win32') {
+    e.preventDefault();
+    winAudio.setDefault(audioRestore.id).catch(() => {}).finally(() => { audioRestore = null; setTimeout(() => app.quit(), 300); });
+  } else if (hue.pending.size) { e.preventDefault(); setTimeout(() => app.quit(), 800); }
+});

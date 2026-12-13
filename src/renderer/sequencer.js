@@ -13,14 +13,28 @@ export const STEP_ACTIONS = {
   fade: 'Fundir hasta parar',
   fadeAll: 'Fundir todo',
   stopAll: 'Parar todo',
+  light: 'Luz Hue (efecto)',
+  lightStop: 'Luces: parar efectos y restaurar',
   wait: 'Solo esperar',
 };
+// Acciones de un evento de la línea de tiempo del show.
+export const SHOW_ACTIONS = {
+  play: 'Lanzar botón',
+  playFade: 'Lanzar con fade in',
+  stop: 'Parar botón',
+  fade: 'Fundir botón',
+  light: 'Luz Hue (efecto)',
+  lightStop: 'Luces: parar y restaurar',
+  fadeAll: 'Fundir todo',
+  stopAll: 'Parar todo',
+};
+export const needsTarget = (a) => ['play', 'playFade', 'stop', 'fade'].includes(a);
 
 const rand = (a, b) => { a = Math.max(0, Number(a) || 0); b = Math.max(a, Number(b) || 0); return a + Math.random() * (b - a); };
 
 export class Sequencer {
-  constructor({ engine, findItem, playItem, stopItem, stopAll, onChange }) {
-    Object.assign(this, { engine, findItem, playItem, stopItem, stopAll, onChange });
+  constructor({ engine, findItem, playItem, stopItem, stopAll, onChange, light = async () => {}, lightStop = () => {} }) {
+    Object.assign(this, { engine, findItem, playItem, stopItem, stopAll, onChange, light, lightStop });
     this.runs = new Map(); // seqId -> run
     this.groupState = new Map(); // groupId -> { last, bag }
   }
@@ -75,10 +89,12 @@ export class Sequencer {
   stop(seqId, fadeSounds = false, fade = 2) {
     const run = this.runs.get(seqId); if (!run) return;
     run.cancelled = true;
-    for (const t of run.timers) clearTimeout(t);
+    for (const t of run.timers) { clearTimeout(t); clearInterval(t); }
     if (run.resolveGo) run.resolveGo(false);
     this.runs.delete(seqId);
     if (fadeSounds) this.engine.stopItem(seqId, fade);
+    if (run.master) this.engine.stopPlayer(run.master.id, fadeSounds ? fade : 0.05);
+    this.lightStop(seqId, true);
     this.onChange();
   }
   stopAllRuns(fade = 0) {
@@ -115,6 +131,24 @@ export class Sequencer {
     });
   }
 
+  // Ejecuta la acción de un paso o de un evento. Devuelve los sonidos lanzados.
+  async doAction(owner, st) {
+    const target = st.target ? this.findItem(st.target) : null;
+    try {
+      switch (st.action) {
+        case 'play': return target ? await this.playItem(target, { parent: owner }) : [];
+        case 'playFade': return target ? await this.playItem(target, { parent: owner, fadeIn: Number(st.fade) || 2 }) : [];
+        case 'stop': if (target) this.stopItem(target.id, 0); break;
+        case 'fade': if (target) this.stopItem(target.id, Number(st.fade) || 2); break;
+        case 'fadeAll': this.stopAll(Number(st.fade) || 2, owner); break;
+        case 'stopAll': this.stopAll(0, owner); break;
+        case 'light': await this.light(owner, st); break;
+        case 'lightStop': this.lightStop(owner, true, true); break;
+      }
+    } catch (e) { console.warn('Acción', e); }
+    return [];
+  }
+
   async exec(run) {
     const { seq } = run;
     while (!run.cancelled) {
@@ -124,27 +158,59 @@ export class Sequencer {
         if (reps === -1 || run.loop <= reps) { run.idx = 0; continue; }
         break;
       }
-      const step = seq.steps[run.idx];
-      if (step.waitGo) { const ok = await this.waitGo(run); if (!ok || run.cancelled) return; }
-      await this.sleep(run, rand(step.delayMin, step.delayMax));
+      // Los pasos marcados «a la vez que el anterior» se ejecutan juntos (cada uno con su espera).
+      const batch = [seq.steps[run.idx]];
+      while (seq.steps[run.idx + batch.length]?.with) batch.push(seq.steps[run.idx + batch.length]);
+      if (batch[0].waitGo) { const ok = await this.waitGo(run); if (!ok || run.cancelled) return; }
+      const results = await Promise.all(batch.map(async (step) => {
+        await this.sleep(run, rand(step.delayMin, step.delayMax));
+        if (run.cancelled) return { step, launched: [] };
+        const launched = [].concat(await this.doAction(seq.id, step) || []).filter(Boolean);
+        return { step, launched };
+      }));
       if (run.cancelled) return;
-      const target = step.target ? this.findItem(step.target) : null;
-      let launched = [];
-      try {
-        switch (step.action) {
-          case 'play': if (target) launched = await this.playItem(target, { parent: seq.id }); break;
-          case 'playFade': if (target) launched = await this.playItem(target, { parent: seq.id, fadeIn: Number(step.fade) || 2 }); break;
-          case 'stop': if (target) this.stopItem(target.id, 0); break;
-          case 'fade': if (target) this.stopItem(target.id, Number(step.fade) || 2); break;
-          case 'fadeAll': this.stopAll(Number(step.fade) || 2, seq.id); break;
-          case 'stopAll': this.stopAll(0, seq.id); break;
-        }
-      } catch (e) { console.warn('Paso de secuencia', e); }
-      launched = [].concat(launched || []).filter(Boolean);
-      if (step.waitEnd && launched.length) await this.waitEnd(run, launched);
-      run.idx++;
+      const toWait = results.filter(r => r.step.waitEnd).flatMap(r => r.launched);
+      if (toWait.length) await this.waitEnd(run, toWait);
+      run.idx += batch.length;
       this.onChange();
     }
     if (this.runs.get(seq.id) === run) { this.runs.delete(seq.id); this.onChange(); }
   }
+
+  // ---------- Línea de tiempo del show ----------
+  // Los eventos se disparan en su segundo exacto. Si hay pista maestra, el reloj
+  // del show se sincroniza con ella (el relámpago cae justo en el trueno).
+  async startShow(show, { from = 0 } = {}) {
+    if (this.runs.has(show.id)) this.stop(show.id, true, 0.05);
+    const events = [...(show.events || [])].sort((a, b) => a.t - b.t);
+    const run = { seq: show, show: true, idx: 0, loop: 0, timers: new Set(), cancelled: false, waitingGo: false, fired: new Set(), base: performance.now() - from * 1000, master: null, from };
+    events.forEach((e, i) => { if (e.t < from - 0.001) run.fired.add(i); });
+    this.runs.set(show.id, run);
+    const master = show.master ? this.findItem(show.master) : null;
+    if (master && master.type === 'sound') {
+      const ps = await this.playItem({ ...master, start: (Number(master.start) || 0) + from, loop: false, autoFadeOut: false }, { parent: show.id });
+      run.master = ps?.[0] || null;
+    }
+    run.clock = () => {
+      if (run.master && this.engine.players.has(run.master.id) && !run.master.stopping) run.base = performance.now() - (from + run.master.position()) * 1000;
+      return (performance.now() - run.base) / 1000;
+    };
+    const duration = Math.max(Number(show.duration) || 0, events.length ? events[events.length - 1].t + 0.5 : 0);
+    run.duration = duration;
+    this.onChange();
+    const iv = setInterval(() => {
+      if (run.cancelled) return clearInterval(iv);
+      const t = run.clock();
+      events.forEach((e, i) => { if (!run.fired.has(i) && e.t <= t) { run.fired.add(i); this.doAction(show.id, e); } });
+      const masterOn = run.master && this.engine.players.has(run.master.id);
+      if (t >= duration && !masterOn && run.fired.size >= events.length) {
+        clearInterval(iv);
+        if (this.runs.get(show.id) === run) { this.runs.delete(show.id); this.onChange(); }
+        if (Number(show.repeat) === -1 && !run.cancelled) this.startShow(show);
+      }
+    }, 8);
+    run.timers.add(iv);
+    return run;
+  }
+  showTime(id) { const r = this.runs.get(id); return r?.show ? { t: r.clock(), duration: r.duration } : null; }
 }

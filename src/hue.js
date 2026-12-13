@@ -1,0 +1,266 @@
+// Philips Hue: conexión con el puente (bridge) de la red local y efectos de luz de terror.
+// Usa la API local del puente (sin nube). Los efectos se ejecutan aquí, en el proceso
+// principal, con un regulador de envío (~10 órdenes/s, el límite que recomienda Hue)
+// que agrupa las órdenes pendientes de cada luz para que no se acumule retraso.
+// © Sergio Moral. Todos los derechos reservados.
+const https = require('https');
+const http = require('http');
+
+// ---------- Colores ----------
+function rgbToXy(r, g, b) {
+  const lin = (c) => { c /= 255; return c > 0.04045 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92; };
+  r = lin(r); g = lin(g); b = lin(b);
+  const X = r * 0.664511 + g * 0.154324 + b * 0.162028;
+  const Y = r * 0.283881 + g * 0.668433 + b * 0.047685;
+  const Z = r * 0.000088 + g * 0.072310 + b * 0.986039;
+  const s = X + Y + Z || 1;
+  return [Number((X / s).toFixed(4)), Number((Y / s).toFixed(4))];
+}
+const hex = (h) => { h = String(h).replace('#', ''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) || 0); };
+const C = {
+  red: rgbToXy(255, 0, 0), blood: rgbToXy(180, 0, 0), orange: rgbToXy(255, 90, 0), fire: rgbToXy(255, 60, 0),
+  green: rgbToXy(40, 255, 0), purple: rgbToXy(120, 0, 255), blue: rgbToXy(0, 40, 255), cold: [0.28, 0.29], warm: [0.46, 0.41],
+  white: [0.3227, 0.329],
+};
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+// ---------- Efectos ----------
+// Cada efecto recibe fx = { set(estado, luces?), sleep(ms), lights, color, speed, cancelled() }
+// once: termina solo y restaura las luces; loop: dura hasta que lo paras; state: deja las luces así.
+const EFFECTS = {
+  flashShort: { label: '⚡ Relámpago corto', kind: 'once', async run(fx) {
+    fx.set({ on: true, bri: 254, xy: C.cold, transitiontime: 0 }); await fx.sleep(90);
+    fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(60, 140));
+    fx.set({ on: true, bri: 254, xy: C.cold, transitiontime: 0 }); await fx.sleep(120);
+  } },
+  flashLong: { label: '⚡⚡ Relámpago largo', kind: 'once', async run(fx) {
+    const n = Math.round(rnd(4, 7));
+    for (let i = 0; i < n && !fx.cancelled(); i++) {
+      fx.set({ on: true, bri: Math.round(rnd(180, 254)), xy: C.cold, transitiontime: 0 }); await fx.sleep(rnd(60, 180));
+      fx.set({ on: i === n - 1 ? true : Math.random() < 0.3, bri: 40, transitiontime: 0 }); await fx.sleep(rnd(40, 220));
+    }
+    fx.set({ on: true, bri: 254, xy: C.cold, transitiontime: 0 }); await fx.sleep(250);
+    fx.set({ bri: 1, transitiontime: 6 }); await fx.sleep(600);
+  } },
+  storm: { label: '🌩 Tormenta (relámpagos al azar, en bucle)', kind: 'loop', async run(fx) {
+    fx.set({ on: true, bri: 25, xy: C.blue, transitiontime: 10 }); await fx.sleep(1200);
+    while (!fx.cancelled()) {
+      await fx.sleep(rnd(4000, 14000) / fx.speed); if (fx.cancelled()) break;
+      await (Math.random() < 0.6 ? EFFECTS.flashShort : EFFECTS.flashLong).run(fx);
+      fx.set({ on: true, bri: 25, xy: C.blue, transitiontime: 4 });
+    }
+  } },
+  fluoro: { label: '💡 Fluorescente estropeado (parpadeo, en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) {
+      const burst = Math.round(rnd(2, 9));
+      for (let i = 0; i < burst && !fx.cancelled(); i++) {
+        fx.set({ on: true, bri: Math.round(rnd(150, 254)), xy: C.cold, transitiontime: 0 }); await fx.sleep(rnd(40, 160) / fx.speed);
+        fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(40, 300) / fx.speed);
+      }
+      // A veces se queda encendido un rato, a veces apagado.
+      if (Math.random() < 0.55) { fx.set({ on: true, bri: 230, xy: C.cold, transitiontime: 0 }); await fx.sleep(rnd(500, 3500) / fx.speed); }
+      else { fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(300, 2000) / fx.speed); }
+    }
+  } },
+  blood: { label: '🩸 Rojo sangre (fijo)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 220, xy: fx.color || C.blood, transitiontime: 3 }); } },
+  redDim: { label: '🔴 Penumbra roja (fijo)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 35, xy: C.blood, transitiontime: 10 }); } },
+  heartbeat: { label: '❤ Latido rojo (en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) {
+      fx.set({ on: true, bri: 254, xy: C.red, transitiontime: 0 }); await fx.sleep(140 / fx.speed);
+      fx.set({ bri: 40, transitiontime: 1 }); await fx.sleep(160 / fx.speed);
+      fx.set({ bri: 200, transitiontime: 0 }); await fx.sleep(140 / fx.speed);
+      fx.set({ bri: 10, transitiontime: 4 }); await fx.sleep(700 / fx.speed);
+    }
+  } },
+  pulse: { label: '🌈 Pulsos de colores (en bucle)', kind: 'loop', async run(fx) {
+    const cols = [C.red, C.purple, C.green, C.blood, C.blue];
+    let i = 0;
+    while (!fx.cancelled()) {
+      fx.set({ on: true, bri: 254, xy: cols[i++ % cols.length], transitiontime: 6 }); await fx.sleep(900 / fx.speed);
+      fx.set({ bri: 15, transitiontime: 6 }); await fx.sleep(900 / fx.speed);
+    }
+  } },
+  colorPulse: { label: '🔆 Pulso del color elegido (en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) {
+      fx.set({ on: true, bri: 254, xy: fx.color || C.red, transitiontime: 5 }); await fx.sleep(700 / fx.speed);
+      fx.set({ bri: 10, transitiontime: 5 }); await fx.sleep(700 / fx.speed);
+    }
+  } },
+  candle: { label: '🕯 Vela / antorcha (en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) { fx.set({ on: true, bri: Math.round(rnd(60, 190)), xy: pick([C.fire, C.orange]), transitiontime: Math.round(rnd(1, 3)) }); await fx.sleep(rnd(120, 320) / fx.speed); }
+  } },
+  ghost: { label: '👻 Respiración espectral morada (en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) {
+      fx.set({ on: true, bri: 160, xy: C.purple, transitiontime: 25 }); await fx.sleep(2600 / fx.speed);
+      fx.set({ bri: 8, transitiontime: 25 }); await fx.sleep(2600 / fx.speed);
+    }
+  } },
+  toxic: { label: '☣ Verde tóxico (fijo)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 200, xy: C.green, transitiontime: 3 }); } },
+  alarm: { label: '🚨 Alarma rojo / azul (en bucle)', kind: 'loop', async run(fx) {
+    let a = true;
+    while (!fx.cancelled()) {
+      fx.lights.forEach((l, i) => fx.set({ on: true, bri: 254, xy: (i % 2 === 0) === a ? C.red : C.blue, transitiontime: 0 }, [l]));
+      a = !a; await fx.sleep(450 / fx.speed);
+    }
+  } },
+  strobe: { label: '✴ Estroboscopio (en bucle)', kind: 'loop', async run(fx) {
+    while (!fx.cancelled()) {
+      fx.set({ on: true, bri: 254, xy: C.cold, transitiontime: 0 }); await fx.sleep(70);
+      fx.set({ on: false, transitiontime: 0 }); await fx.sleep(Math.max(130, 260 / fx.speed));
+    }
+  } },
+  scare: { label: '😱 Susto (apagón y rojo de golpe)', kind: 'state', async run(fx) {
+    fx.set({ on: false, transitiontime: 0 }); await fx.sleep(1200);
+    fx.set({ on: true, bri: 254, xy: C.red, transitiontime: 0 });
+  } },
+  blackout: { label: '⬛ Apagón total', kind: 'state', async run(fx) { fx.set({ on: false, transitiontime: 0 }); } },
+  fadeOff: { label: '🌑 Oscurecer despacio (3 s)', kind: 'state', async run(fx) { fx.set({ bri: 1, transitiontime: 30 }); await fx.sleep(3000); fx.set({ on: false }); } },
+  color: { label: '🎨 Color fijo elegido', kind: 'state', async run(fx) { fx.set({ on: true, bri: fx.bri ?? 220, xy: fx.color || C.red, transitiontime: 3 }); } },
+  normal: { label: '🏠 Luz normal (blanco cálido)', kind: 'state', async run(fx) { fx.set({ on: true, bri: 220, xy: C.warm, transitiontime: 8 }); } },
+  restore: { label: '↩ Restaurar las luces como estaban', kind: 'restore', async run() {} },
+};
+const effectList = () => Object.entries(EFFECTS).map(([id, e]) => ({ id, label: e.label, kind: e.kind }));
+
+class HueBridge {
+  constructor(cfg = {}) {
+    this.cfg = { ip: '', username: '', rate: 10, ...cfg };
+    this.pending = new Map();   // lightId -> estado pendiente (se fusionan)
+    this.order = [];            // orden de envío (rueda)
+    this.runs = new Map();      // runId -> { cancelled, lights, effect }
+    this.saved = new Map();     // lightId -> estado antes de los efectos
+    this.nextRun = 1;
+    this.timer = null;
+    this.lightsCache = null;
+    this.onLog = () => {};
+  }
+  configure(cfg) { Object.assign(this.cfg, cfg); this.lightsCache = null; }
+  get paired() { return !!(this.cfg.ip && this.cfg.username); }
+
+  // ---------- HTTP ----------
+  request(method, p, body, ip = this.cfg.ip, timeout = 4000) {
+    return new Promise((resolve, reject) => {
+      if (!ip) return reject(new Error('Falta la dirección del puente Hue.'));
+      const plain = /^http:\/\//.test(ip);
+      const host = ip.replace(/^https?:\/\//, '');
+      const [hostname, port] = host.split(':');
+      const lib = plain ? http : https;
+      const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+      const req = lib.request({ hostname, port: port || (plain ? 80 : 443), path: p, method, timeout,
+        rejectUnauthorized: false, // el puente usa un certificado propio en la red local
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {} }, (res) => {
+        let s = ''; res.on('data', d => s += d); res.on('end', () => { try { resolve(JSON.parse(s || 'null')); } catch { reject(new Error('Respuesta no válida del puente')); } });
+      });
+      req.on('timeout', () => req.destroy(new Error('El puente Hue no responde (¿misma red WiFi?)')));
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+  }
+  async discover() {
+    // Servicio oficial de Philips: devuelve los puentes de tu misma red.
+    const found = await new Promise((resolve) => {
+      https.get('https://discovery.meethue.com/', { timeout: 5000 }, (res) => {
+        let s = ''; res.on('data', d => s += d); res.on('end', () => { try { resolve(JSON.parse(s)); } catch { resolve([]); } });
+      }).on('error', () => resolve([])).on('timeout', function () { this.destroy(); resolve([]); });
+    });
+    return (Array.isArray(found) ? found : []).map(b => ({ id: b.id, ip: b.internalipaddress }));
+  }
+  async pair(ip) {
+    const r = await this.request('POST', '/api', { devicetype: 'terror_sound_launcher#pc' }, ip);
+    const ok = r?.[0]?.success?.username;
+    if (ok) { this.configure({ ip, username: ok }); return { ok: true, username: ok, ip }; }
+    const e = r?.[0]?.error;
+    if (e?.type === 101) return { ok: false, needButton: true, error: 'Pulsa el botón redondo del puente Hue y vuelve a darle a «Vincular» (tienes 30 segundos).' };
+    return { ok: false, error: e?.description || 'No se pudo vincular' };
+  }
+  async lights(force = false) {
+    if (!this.paired) return [];
+    if (this.lightsCache && !force) return this.lightsCache;
+    const r = await this.request('GET', `/api/${this.cfg.username}/lights`);
+    if (Array.isArray(r) && r[0]?.error) throw new Error(r[0].error.description);
+    this.lightsCache = Object.entries(r || {}).map(([id, l]) => ({ id, name: l.name, type: l.type, reachable: l.state?.reachable !== false, color: !!l.state?.xy, state: l.state }));
+    return this.lightsCache;
+  }
+  async groups() {
+    if (!this.paired) return [];
+    const r = await this.request('GET', `/api/${this.cfg.username}/groups`);
+    return Object.entries(r || {}).filter(([, g]) => g.lights?.length).map(([id, g]) => ({ id, name: g.name, type: g.type, lights: g.lights }));
+  }
+
+  // ---------- Envío regulado ----------
+  queue(lightId, st) {
+    const cur = this.pending.get(lightId);
+    this.pending.set(lightId, cur ? { ...cur, ...st } : { ...st });
+    if (!this.order.includes(lightId)) this.order.push(lightId);
+    if (!this.timer) { this.pump(); this.timer = setInterval(() => this.pump(), Math.round(1000 / Math.max(2, this.cfg.rate || 10))); }
+  }
+  pump() {
+    const id = this.order.shift();
+    if (id === undefined) { clearInterval(this.timer); this.timer = null; return; }
+    const st = this.pending.get(id); this.pending.delete(id);
+    // Con la luz apagada no se puede cambiar el color: solo se manda «off».
+    const body = st.on === false ? { on: false, transitiontime: st.transitiontime ?? 0 } : st;
+    this.request('PUT', `/api/${this.cfg.username}/lights/${id}/state`, body, this.cfg.ip, 2000).catch(e => this.onLog('Hue: ' + e.message));
+  }
+
+  async resolveLights(lights) {
+    if (!lights?.length || lights.includes('all')) return (await this.lights()).filter(l => l.reachable).map(l => l.id);
+    return lights.map(String);
+  }
+  async snapshot(ids) {
+    const all = await this.lights(true).catch(() => []);
+    for (const id of ids) {
+      if (this.saved.has(id)) continue; // ya guardado por un efecto anterior
+      const l = all.find(x => x.id === id); if (!l?.state) continue;
+      const s = l.state; const st = { on: s.on, bri: s.bri };
+      if (s.colormode === 'xy' && s.xy) st.xy = s.xy; else if (s.colormode === 'ct' && s.ct) st.ct = s.ct; else if (s.colormode === 'hs') { st.hue = s.hue; st.sat = s.sat; }
+      this.saved.set(id, st);
+    }
+  }
+  restore(ids, transitiontime = 4) {
+    for (const id of ids || [...this.saved.keys()]) {
+      const st = this.saved.get(id); if (!st) continue;
+      if (st.on) this.queue(id, { ...st, transitiontime }); else this.queue(id, { on: false, transitiontime });
+      this.saved.delete(id);
+    }
+  }
+
+  // Lanza un efecto. Devuelve el id de la ejecución (para pararlo).
+  async start({ effect, lights, color, bri, speed = 1, restoreAfter } = {}) {
+    if (!this.paired) throw new Error('Philips Hue no está vinculado.');
+    const def = EFFECTS[effect]; if (!def) throw new Error('Efecto desconocido: ' + effect);
+    const ids = await this.resolveLights(lights);
+    if (def.kind === 'restore') { this.stopAll(false); this.restore(); return null; }
+    // Un efecto nuevo sustituye a otro que esté usando las mismas luces.
+    for (const [rid, r] of this.runs) if (r.lights.some(l => ids.includes(l))) this.stop(rid, false);
+    if (def.kind !== 'state') await this.snapshot(ids);
+    const runId = this.nextRun++;
+    const run = { id: runId, effect, lights: ids, cancelled: false, kind: def.kind };
+    this.runs.set(runId, run);
+    const fx = {
+      lights: ids, speed: Math.max(0.2, Number(speed) || 1), bri, color: color ? rgbToXy(...hex(color)) : null,
+      cancelled: () => run.cancelled,
+      sleep: (ms) => new Promise(r => setTimeout(r, Math.max(0, ms))),
+      set: (st, only) => { if (!run.cancelled) for (const id of only || ids) this.queue(id, st); },
+    };
+    def.run(fx).catch(e => this.onLog('Efecto Hue: ' + e.message)).finally(() => {
+      const wasCancelled = run.cancelled;
+      if (this.runs.get(runId) === run) this.runs.delete(runId);
+      if (def.kind === 'once' && !wasCancelled && (restoreAfter ?? true)) this.restore(ids, 2);
+    });
+    return runId;
+  }
+  stop(runId, restore = true) {
+    const r = this.runs.get(runId); if (!r) return;
+    r.cancelled = true; this.runs.delete(runId);
+    if (restore && r.kind !== 'state') this.restore(r.lights);
+  }
+  stopAll(restore = true) {
+    for (const id of [...this.runs.keys()]) this.stop(id, false);
+    if (restore) this.restore();
+  }
+  status() { return { paired: this.paired, ip: this.cfg.ip, running: [...this.runs.values()].map(r => ({ id: r.id, effect: r.effect })) }; }
+}
+
+module.exports = { HueBridge, EFFECTS, effectList, rgbToXy };

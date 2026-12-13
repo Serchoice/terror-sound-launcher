@@ -39,3 +39,6 @@ footer small { font-weight:600; font-size:10px; opacity:.8; }
 .login button { font-size:18px; padding:12px; border-radius:8px; background:var(--blood); color:#fff; border:none; font-weight:800; }
 .msg { color:var(--orange); }
 body.locked main, body.locked nav, body.locked #players { pointer-events:none; opacity:.6; }
+
+.pad .ico{display:block;font-size:26px;line-height:1.1;margin-bottom:2px}
+.row-btn{width:100%;padding:12px;margin:6px 0;background:#16324f;color:#fff;border:1px solid #2c5a8a;border-radius:10px;font-weight:700}
