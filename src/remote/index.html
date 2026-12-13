@@ -19,6 +19,7 @@
 <header>
   <div class="logo">TERROR<span>SOUND</span></div>
   <div class="sig">by <b>Sergio Moral</b></div>
+  <div id="time" class="rtime"></div>
   <button id="edit" class="hbtn" title="Editar botones">✎ Editar</button>
   <div id="conn" class="dot" title="Conexión"></div>
 </header>
@@ -53,7 +54,7 @@
   <div id="liveWave" class="wave"><canvas></canvas><i class="head"></i></div>
   <label>Volumen <span id="lvv">100%</span></label><input type="range" id="liveVol" min="0" max="150" value="100">
   <label>Velocidad y tono <span id="lrv">100%</span> <button id="liveRate1" class="mini">Normal</button></label><input type="range" id="liveRate" min="50" max="200" value="100">
-  <div class="row"><button id="liveSolo" class="mini grow">S · Solo</button><button id="liveFade" class="mini grow warn">Fundir</button><button id="liveStop" class="mini grow danger">■ Parar</button></div>
+  <div class="row"><button id="livePause" class="mini grow">⏸ Pausa</button><button id="liveSolo" class="mini grow">S · Solo</button><button id="liveFade" class="mini grow warn">Fundir</button><button id="liveStop" class="mini grow danger">■ Parar</button></div>
 </div>
 <div id="editSheet" class="sheet hidden">
   <div class="sheet-h"><b>Editar botón</b><button class="x" data-close>✕</button></div>

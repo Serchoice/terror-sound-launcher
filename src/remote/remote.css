@@ -84,3 +84,5 @@ body.editing .pad { outline:2px dashed rgba(255,153,0,.7); outline-offset:-4px; 
 .pad .lbl { display:flex; flex-direction:column; align-items:flex-start; gap:3px; }
 .pad .pimg { width:34px; height:34px; object-fit:cover; border-radius:5px; }
 .pad.playing { z-index:1; }
+.rtime { font-size:12px; color:var(--orange); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:45vw; }
+.rtime .done { color:#fff; background:var(--blood); padding:0 4px; border-radius:3px; }

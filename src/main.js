@@ -98,9 +98,9 @@ function createWindow() {
 app.whenReady().then(() => {
   // Permite ver los nombres de las tarjetas de sonido y elegir salida por botón.
   session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-    ['media', 'speaker-selection', 'audioCapture'].includes(permission) || permission === 'media');
+    ['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex'].includes(permission));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
-    cb(['media', 'speaker-selection', 'audioCapture'].includes(permission)));
+    cb(['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex'].includes(permission)));
   protocol.handle('tslmedia', (req) => {
     const u = new URL(req.url);
     const file = u.searchParams.get('p') || '';
@@ -408,6 +408,71 @@ ipcMain.handle('find-files', async (_e, names) => {
 });
 
 ipcMain.handle('app-info', () => ({ version: app.getVersion() }));
+
+// ---------- Integraciones (v0.8): OSC, HTTP, QLC+, programas, voz, pantalla de vídeo ----------
+const integ = require('./integrations');
+const toUI = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
+const osc = new integ.Osc((m) => toUI('osc-in', m));
+const qlc = new integ.Qlc((info) => toUI('qlc-info', info));
+ipcMain.handle('osc-send', (_e, o) => osc.send(o.host, o.port, o.address, o.args));
+ipcMain.handle('osc-listen', (_e, port) => osc.listen(port));
+ipcMain.handle('http-request', (_e, o) => integ.httpRequest(o));
+ipcMain.handle('qlc-connect', (_e, host) => qlc.connect(host));
+ipcMain.handle('qlc-close', () => { qlc.close(); return qlc.info(); });
+ipcMain.handle('qlc-info', () => qlc.info());
+ipcMain.handle('qlc-run', (_e, o) => qlc.run(o));
+ipcMain.handle('run-program', (_e, o) => integ.runProgram(o, shell));
+ipcMain.handle('tts-voices', () => integ.ttsVoices());
+ipcMain.handle('tts-file', (_e, o) => integ.ttsFile(o, path.join(app.getPath('userData'), 'voz')));
+ipcMain.handle('pick-file', async (_e, { title, filters }) => {
+  const r = await dialog.showOpenDialog(win, { title: title || 'Elegir archivo', properties: ['openFile'], filters: filters || [] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('pick-media', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Vídeo o imagen', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Vídeo e imágenes', extensions: ['mp4', 'webm', 'mkv', 'mov', 'm4v', 'ogv', ...IMG_EXT] }, { name: 'Todos', extensions: ['*'] }] });
+  return r.canceled ? [] : r.filePaths;
+});
+// Grabaciones: se guardan en la carpeta del proyecto (o en Documentos si aún no se ha guardado).
+ipcMain.handle('save-recording', async (_e, { projectFile, name, data }) => {
+  try {
+    const base = projectFile ? path.dirname(projectFile) : path.join(app.getPath('documents'), 'Terror Sound Launcher');
+    const dir = path.join(base, 'grabaciones'); fs.mkdirSync(dir, { recursive: true });
+    let f = path.join(dir, safeName(name || 'grabación') + '.webm'); let k = 2;
+    while (fs.existsSync(f)) f = path.join(dir, `${safeName(name || 'grabación')} (${k++}).webm`);
+    fs.writeFileSync(f, Buffer.from(data));
+    return { path: f };
+  } catch (e) { return { error: e.message }; }
+});
+// Pantalla de vídeo e imágenes: una ventana sin bordes a pantalla completa en el monitor o proyector elegido.
+let screenWin = null; let screenDisplay = -1;
+const displays = () => screen.getAllDisplays().map((d, i) => ({ index: i, id: d.id, label: `Pantalla ${i + 1}${d.id === screen.getPrimaryDisplay().id ? ' (principal)' : ''} · ${d.size.width}×${d.size.height}`, primary: d.id === screen.getPrimaryDisplay().id }));
+function openScreen(index) {
+  const all = screen.getAllDisplays();
+  const d = all[index] || all.find(x => x.id !== screen.getPrimaryDisplay().id) || all[0];
+  if (screenWin && !screenWin.isDestroyed() && screenDisplay === all.indexOf(d)) return Promise.resolve(screenWin);
+  if (screenWin && !screenWin.isDestroyed()) screenWin.destroy();
+  screenDisplay = all.indexOf(d);
+  // En la misma pantalla que el programa: ventana (no tapa los botones); en otra: pantalla completa.
+  const same = win && screen.getDisplayMatching(win.getBounds()).id === d.id;
+  const b = same ? { x: d.workArea.x + Math.round(d.workArea.width * 0.55), y: d.workArea.y + 20, width: Math.round(d.workArea.width * 0.42), height: Math.round(d.workArea.width * 0.42 * 9 / 16) } : d.bounds;
+  screenWin = new BrowserWindow({ ...b, frame: same, fullscreen: !same, backgroundColor: '#000000', title: 'Pantalla — Terror Sound Launcher', autoHideMenuBar: true, show: false, skipTaskbar: !same,
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'screen-preload.js'), contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false } });
+  screenWin.on('closed', () => { screenWin = null; screenDisplay = -1; toUI('screen-state', []); });
+  return screenWin.loadFile(path.join(__dirname, 'screen', 'index.html')).then(() => { screenWin.showInactive(); if (win) win.focus(); return screenWin; });
+}
+ipcMain.handle('screen-displays', () => displays());
+ipcMain.handle('screen-cmd', async (_e, c) => {
+  try {
+    if (c.op === 'close') { if (screenWin && !screenWin.isDestroyed()) screenWin.destroy(); return { ok: true }; }
+    if (c.op === 'black' || c.op === 'stop' || c.op === 'pause') { if (screenWin && !screenWin.isDestroyed()) screenWin.webContents.send('screen-cmd', c); return { ok: true }; }
+    const w = await openScreen(Number(c.display ?? -1));
+    w.webContents.send('screen-cmd', c); return { ok: true };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.on('screen-ended', (_e, id) => toUI('screen-ended', id));
+ipcMain.on('screen-state', (_e, ids) => toUI('screen-state', ids));
 
 // ---------- Mando móvil ----------
 ipcMain.handle('remote-start', async (_e, opts) => {

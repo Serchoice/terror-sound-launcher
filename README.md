@@ -60,6 +60,13 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.8
+
+- Pestaña «Más» (columna derecha): mezcla (volumen del próximo y crossfader A/B), pantalla de vídeo, QLC+, OSC y MIDI, reloj y temporizadores, programaciones, notas y lista, grabar, voz rápida, historial y recientes.
+- Tipos de botón nuevos: vídeo/imagen a pantalla (src/screen), lista de reproducción, voz (System.Speech → WAV), QLC+ (WebSocket), OSC/HTTP/MIDI, ejecutar programa y enlace. Integraciones de red en src/integrations.js.
+- Efectos de audio por botón con preajustes de terror, ducking, pausa, marcadores y editor de forma de onda, matriz de mezcla y EQ por salida, favoritos, etiquetas, buscador (Ctrl+F) y deshacer (Ctrl+Z).
+- Prueba: `TSL_TEST=1 xvfb-run electron --no-sandbox tests/smoke-v8.js <muestras>` (QLC+, OSC y web simulados).
+
 ## Novedades v0.7
 
 - Cada proyecto en su carpeta: «Nuevo» pide nombre y lugar (Escritorio por defecto) y crea `proyecto _ nombre` con el `.tsl` dentro. Guardar copia ahí todo lo que esté fuera (por defecto, siempre), sin repetir lo ya copiado.

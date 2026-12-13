@@ -112,6 +112,9 @@
       r.querySelector('.time').textContent = p.loop ? '↻ ' + fmt(p.pos) : '-' + fmt(p.remaining);
       r.querySelector('.mw i').style.width = (p.duration ? Math.min(1, p.pos / p.duration) * 100 : 0) + '%';
     }
+    // Reloj y cuentas atrás del PC (Más › Reloj y temporizadores).
+    const tm = status.time; const tEl = $('#time');
+    if (tm && tEl) tEl.innerHTML = [tm.show ? `⏱ ${tm.show}` : '', ...(tm.timers || []).map(t => `<span class="${t.done ? 'done' : ''}">${esc(t.name)} ${t.left}</span>`), tm.clock].filter(Boolean).join(' · ');
     const go = $('#go');
     go.classList.toggle('armed', status.waiting.length > 0);
     $('#goInfo').textContent = status.waiting.length ? status.waiting[0].next || status.waiting[0].name : '—';
@@ -165,6 +168,7 @@
   $('#liveRate').oninput = (e) => { $('#lrv').textContent = e.target.value + '%'; send({ cmd: 'playerRate', pid: liveId, value: Number(e.target.value) / 100 }); };
   $('#liveRate1').onclick = () => { $('#liveRate').value = 100; $('#lrv').textContent = '100%'; send({ cmd: 'playerRate', pid: liveId, value: 1 }); };
   $('#liveSolo').onclick = () => send({ cmd: 'solo', pid: liveId });
+  $('#livePause').onclick = () => send({ cmd: 'pausePlayer', pid: liveId });
   $('#liveFade').onclick = () => send({ cmd: 'fadePlayer', pid: liveId });
   $('#liveStop').onclick = () => { send({ cmd: 'stopPlayer', pid: liveId }); closeSheets(); };
 
