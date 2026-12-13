@@ -37,6 +37,7 @@
   <button id="stop" class="danger">PARAR<br><small>todo</small></button>
   <button id="fade" class="warn">FUNDIR<br><small>todo</small></button>
   <button id="go" class="go">GO<br><small id="goInfo">—</small></button>
+  <button id="lightsBtn" class="ghost lt" title="Luces en directo">💡<br><small>luces</small></button>
   <button id="more" class="ghost">☰</button>
 </footer>
 <div id="backdrop" class="backdrop hidden"></div>
@@ -55,6 +56,10 @@
   <label>Volumen <span id="lvv">100%</span></label><input type="range" id="liveVol" min="0" max="150" value="100">
   <label>Velocidad y tono <span id="lrv">100%</span> <button id="liveRate1" class="mini">Normal</button></label><input type="range" id="liveRate" min="50" max="200" value="100">
   <div class="row"><button id="livePause" class="mini grow">⏸ Pausa</button><button id="liveSolo" class="mini grow">S · Solo</button><button id="liveFade" class="mini grow warn">Fundir</button><button id="liveStop" class="mini grow danger">■ Parar</button></div>
+</div>
+<div id="lightsSheet" class="sheet hidden">
+  <div class="sheet-h"><b>🎚 Luces en directo</b><button id="lRefresh" class="mini" title="Leer otra vez el estado de las luces">↻</button><button class="x" data-close>✕</button></div>
+  <div id="lBody"></div>
 </div>
 <div id="editSheet" class="sheet hidden">
   <div class="sheet-h"><b>Editar botón</b><button class="x" data-close>✕</button></div>

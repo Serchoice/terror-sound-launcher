@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('tsl', {
   appInfo: () => ipcRenderer.invoke('app-info'),
   pendingOpen: () => ipcRenderer.invoke('pending-open'),
   onOpenFile: (fn) => ipcRenderer.on('open-file', (_e, f) => fn(f)),
+  onAskClose: (fn) => ipcRenderer.on('ask-close', () => fn()),
+  closeAnswer: (ok) => ipcRenderer.send('close-answer', !!ok),
   pathForFile: (file) => webUtils.getPathForFile(file),
   remoteStart: (opts) => ipcRenderer.invoke('remote-start', opts),
   remoteStop: () => ipcRenderer.invoke('remote-stop'),

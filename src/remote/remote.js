@@ -30,7 +30,7 @@
         retry = 0; $('#conn').className = 'dot on'; $('#login').classList.add('hidden');
       }
       if (m.type === 'denied') { localStorage.removeItem('tslKey'); key = ''; $('#loginMsg').textContent = 'Clave incorrecta.'; $('#login').classList.remove('hidden'); }
-      if (m.type === 'state') { state = m.state; renderTabs(); renderGrid(); $('#master').value = state.master; $('#mv').textContent = state.master + '%'; }
+      if (m.type === 'state') { state = m.state; applyLook(); renderTabs(); renderGrid(); $('#master').value = state.master; $('#mv').textContent = state.master + '%'; if (!$('#lightsSheet').classList.contains('hidden')) renderLights(); }
       if (m.type === 'status') { lastStatus = Date.now(); status = m.status; try { renderStatus(); renderLive(); } catch (err) { report('renderStatus: ' + err.message); } }
       if (m.type === 'peaks') { peaks.set(m.key, m.peaks); renderLive(true); }
     };
@@ -125,7 +125,7 @@
   $('#lightsNormal').onclick = () => send({ cmd: 'lightsNormal' });
   $('#go').onclick = () => send({ cmd: 'go' });
   // Hojas (menú ☰, sonido en directo, editar): se cierran con ✕, tocando fuera o con ☰ otra vez.
-  const sheets = ['#sheet', '#live', '#editSheet'];
+  const sheets = ['#sheet', '#live', '#editSheet', '#lightsSheet'];
   function openSheet(id) { sheets.forEach(x => $(x).classList.toggle('hidden', x !== id)); $('#backdrop').classList.remove('hidden'); }
   function closeSheets() { sheets.forEach(x => $(x).classList.add('hidden')); $('#backdrop').classList.add('hidden'); liveId = null; editIt = null; document.querySelectorAll('.pl.sel').forEach(r => r.classList.remove('sel')); }
   $('#more').onclick = () => { if ($('#sheet').classList.contains('hidden')) openSheet('#sheet'); else closeSheets(); };
@@ -171,6 +171,59 @@
   $('#livePause').onclick = () => send({ cmd: 'pausePlayer', pid: liveId });
   $('#liveFade').onclick = () => send({ cmd: 'fadePlayer', pid: liveId });
   $('#liveStop').onclick = () => { send({ cmd: 'stopPlayer', pid: liveId }); closeSheets(); };
+
+  // ---- Fondo de pantalla y borde del botón en marcha (los mismos que en el PC) ----
+  function applyLook() {
+    const b = document.body; const bg = state?.bg;
+    if (bg) {
+      b.classList.add('hasbgimg');
+      b.style.backgroundImage = `url("/img/__bg?k=${encodeURIComponent(key)}&v=${bg.v}")`;
+      b.style.setProperty('--bgdim', (bg.dim / 100).toFixed(2)); b.style.setProperty('--bgfit', bg.fit === 'tile' ? 'auto' : 'cover'); b.style.setProperty('--bgrep', bg.fit === 'tile' ? 'repeat' : 'no-repeat');
+      b.style.setProperty('--pa', ((bg.padAlpha ?? 85) / 100).toFixed(2));
+    } else { b.classList.remove('hasbgimg'); b.style.backgroundImage = ''; }
+    const a = state?.act || {};
+    b.classList.toggle('act-custom', !!state?.act && !a.classic); b.classList.toggle('act-pulse', a.pulse !== false);
+    if (a.color) b.style.setProperty('--act', a.color); b.style.setProperty('--act-speed', (a.speed || 1.1) + 's');
+  }
+
+  // ---- Luces en directo (como el panel del PC): enlazar, encender, intensidad, color y efectos ----
+  let lFx = localStorage.getItem('tslFx') || 'flashLong', lTo = 'all';
+  $('#lightsBtn').onclick = () => { if (!$('#lightsSheet').classList.contains('hidden')) return closeSheets(); openSheet('#lightsSheet'); renderLights(); send({ cmd: 'lightsRefresh' }); };
+  $('#lRefresh').onclick = () => send({ cmd: 'lightsRefresh' });
+  function renderLights() {
+    const L = state?.lights; const box = $('#lBody');
+    if (!L || !L.paired) { box.innerHTML = '<p class="hint">Philips Hue no está vinculado en el PC (botón 💡 Hue).</p><button id="lNormal" class="row-btn">💡 Luces normales</button>'; $('#lNormal').onclick = () => send({ cmd: 'lightsNormal' }); return; }
+    // No se redibuja mientras arrastras un deslizador (se perdería el gesto).
+    if (box.contains(document.activeElement) && document.activeElement.type === 'range') return;
+    const linked = new Set(L.linked || []);
+    const groups = [...new Set(L.effects.map(e => e.group))];
+    box.innerHTML = `<div class="lrow all"><span>Todas</span><i></i><input type="checkbox" data-all="on" checked><input type="range" data-all="bri" min="1" max="100" value="80"><input type="color" data-all="color" value="#ff0000"></div>
+      ${L.list.map(l => `<div class="lrow ${linked.has(l.id) ? 'linked' : ''}" data-id="${esc(l.id)}"><span>${esc(l.name)}${l.reachable ? '' : ' ⚠'}</span><button class="lk" data-k="link">${linked.has(l.id) ? '🔗' : '⛓'}</button><input type="checkbox" data-k="on" ${l.on ? 'checked' : ''}><input type="range" data-k="bri" min="1" max="100" value="${l.bri}"><input type="color" data-k="color" value="${esc(l.color)}" ${l.hasColor ? '' : 'disabled'}></div>`).join('')}
+      <p class="hint">⛓ → 🔗 enlaza luces: lo que hagas en una enlazada pasa en todas (${linked.size} enlazadas).</p>
+      <div class="lfx"><select id="lFx" class="full">${groups.map(g => `<optgroup label="${esc(g)}">${L.effects.filter(e => e.group === g).map(e => `<option value="${esc(e.id)}" ${e.id === lFx ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <select id="lTo"><option value="all">en todas</option>${linked.size ? `<option value="linked" ${lTo === 'linked' ? 'selected' : ''}>en las enlazadas 🔗</option>` : ''}${L.list.map(l => `<option value="${esc(l.id)}" ${lTo === l.id ? 'selected' : ''}>en ${esc(l.name)}${linked.has(l.id) ? ' 🔗' : ''}</option>`).join('')}</select>
+      <button id="lGo" class="mini danger">⚡ Lanzar</button>
+      <button id="lUnlink" class="mini" ${linked.size ? '' : 'disabled'}>Desenlazar</button><button id="lNormal" class="mini">↩ Luces normales</button></div>
+      <p class="hint">«Luces normales» hace lo configurado en el PC: ${esc(L.normal || '')}</p>`;
+    const mirror = (id, k, v) => { const ids = linked.has(id) ? [...linked] : [id]; ids.forEach(x => { const r = box.querySelector(`.lrow[data-id="${CSS.escape(x)}"]`); if (!r) return; const el = r.querySelector(`[data-k=${k}]`); if (k === 'on') el.checked = v; else if (!el.disabled) el.value = v; if (k !== 'on') r.querySelector('[data-k=on]').checked = true; }); };
+    let tq = 0; const throttled = (fn) => { const now = Date.now(); if (now - tq > 120) { tq = now; fn(); } };
+    box.querySelectorAll('.lrow[data-id]').forEach(r => {
+      const id = r.dataset.id;
+      r.querySelector('[data-k=link]').onclick = () => send({ cmd: 'lightLink', id });
+      r.querySelector('[data-k=on]').onchange = (e) => { mirror(id, 'on', e.target.checked); send({ cmd: 'lightSet', id, st: { on: e.target.checked } }); };
+      const bri = r.querySelector('[data-k=bri]'); bri.oninput = (e) => { mirror(id, 'bri', e.target.value); throttled(() => send({ cmd: 'lightSet', id, st: { briPct: Number(e.target.value) } })); }; bri.onchange = (e) => send({ cmd: 'lightSet', id, st: { briPct: Number(e.target.value) } });
+      const col = r.querySelector('[data-k=color]'); col.oninput = (e) => { mirror(id, 'color', e.target.value); throttled(() => send({ cmd: 'lightSet', id, st: { color: e.target.value } })); }; col.onchange = (e) => send({ cmd: 'lightSet', id, st: { color: e.target.value } });
+    });
+    const all = (k, v) => box.querySelectorAll('.lrow[data-id]').forEach(r => { const el = r.querySelector(`[data-k=${k}]`); if (k === 'on') el.checked = v; else if (!el.disabled) el.value = v; });
+    box.querySelector('[data-all=on]').onchange = (e) => { all('on', e.target.checked); send({ cmd: 'lightAll', st: { on: e.target.checked } }); };
+    const ab = box.querySelector('[data-all=bri]'); ab.oninput = (e) => { all('bri', e.target.value); throttled(() => send({ cmd: 'lightAll', st: { briPct: Number(e.target.value) } })); }; ab.onchange = (e) => send({ cmd: 'lightAll', st: { briPct: Number(e.target.value) } });
+    const ac = box.querySelector('[data-all=color]'); ac.oninput = (e) => { all('color', e.target.value); throttled(() => send({ cmd: 'lightAll', st: { color: e.target.value } })); }; ac.onchange = (e) => send({ cmd: 'lightAll', st: { color: e.target.value } });
+    $('#lFx').onchange = (e) => { lFx = e.target.value; localStorage.setItem('tslFx', lFx); };
+    $('#lTo').onchange = (e) => { lTo = e.target.value; };
+    $('#lGo').onclick = () => send({ cmd: 'lightFx', effect: $('#lFx').value, to: $('#lTo').value });
+    $('#lUnlink').onclick = () => send({ cmd: 'lightUnlink' });
+    $('#lNormal').onclick = () => send({ cmd: 'lightsNormal' });
+  }
 
   // ---- Editar botones desde el móvil ----
   const COLORS = ['#2a0a08', '#5c0d07', '#891200', '#bf190d', '#db0000', '#f54e24', '#e86400', '#ff9900', '#3a2410', '#33363a', '#1e1e1e', '#4a4a4a', '#16324f', '#1d4d2b', '#3d1a4f', '#000000'];

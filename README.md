@@ -60,6 +60,18 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.9
+
+- **Proyecto vacío al abrirlo (arreglado)**: lo que añadías sin pulsar Guardar solo quedaba en el borrador interno, y el `.tsl` seguía vacío. Ahora el título marca ● «sin guardar», al cerrar pregunta si guardar, Abrir y Ctrl+O preguntan antes, y al abrir un proyecto con cambios sin guardar de la última vez ofrece recuperarlos.
+- Fundidos visibles en la forma de onda de «Sonando»: la envolvente (fade in, fundido automático y Fade al parar) se dibuja en la onda y la onda se apaga o se enciende con el volumen real (FADE IN / FADE OUT).
+- Botón en marcha con borde de color propio y pulsante (azul por defecto; 🖼 Aspecto), también en el móvil.
+- Modo edición: **seleccionar varios** (☑, Ctrl+clic, Mayús+clic, Ctrl+A) y cambiar en todos, copiar, cortar, duplicar, mover o eliminar.
+- Panel de luces: **enlazar luces** (🔗): lo que haces en una enlazada pasa en todas, también los efectos.
+- **«Luces normales» configurable** (⚙ Configuración): además de restaurar, puede poner un ambiente, efecto o color con intensidad.
+- Vídeo en la misma pantalla que el programa: siempre delante.
+- Móvil: pestaña **💡 luces** con el panel en directo, y el mismo fondo de pantalla que el PC. Red **Tailscale** reconocida en el QR para usar el mando con datos móviles.
+- Prueba: `TSL_TEST=1 xvfb-run -a electron --no-sandbox tests/smoke-v9.js <muestras>` (puente Hue simulado).
+
 ## Novedades v0.8
 
 - Pestaña «Más» (columna derecha): mezcla (volumen del próximo y crossfader A/B), pantalla de vídeo, QLC+, OSC y MIDI, reloj y temporizadores, programaciones, notas y lista, grabar, voz rápida, historial y recientes.

@@ -30,6 +30,7 @@ export const SECTIONS = [
     <ul><li>Arrastra el botón y suéltalo encima de la pestaña. Si lo mantienes un momento encima, la pestaña se abre y puedes soltarlo en el sitio exacto.</li>
     <li>Con ${k('Ctrl')} pulsado al soltar, se <b>copia</b> en vez de moverse.</li>
     <li><b>Clic derecho</b> en un botón: Editar, Copiar, Cortar, Duplicar, Pegar aquí, <b>Mover a ▸</b> y <b>Copiar a ▸</b> cualquier categoría.</li>
+    <li><b>Varios a la vez</b>: en modo edición pulsa <b>☑ Seleccionar varios</b> y toca los botones (o ${k('Ctrl')}+clic; ${k('Mayús')}+clic marca un rango; ${k('Ctrl')}+${k('A')} todos). Arriba salen <b>✎ Cambiar en todos</b> (color, icono, acciones, volumen, fundidos, bucle, salida, luz…; lo que dejes en «sin cambios» no se toca), Copiar, Cortar, Duplicar, Mover a y Eliminar (${k('Supr')}). ${k('Esc')} quita la selección.</li>
     <li>Atajos: ${k('Ctrl')}+${k('C')} copia y ${k('Ctrl')}+${k('X')} corta el botón que tienes debajo del ratón; ${k('Ctrl')}+${k('V')} pega en la categoría abierta (o en el hueco bajo el ratón). También con el botón 📋 Pegar de la barra.</li></ul>
     ${img('menu.png', 'Clic derecho en modo edición: copiar, cortar, mover a otra categoría…')}
     <p>Al <b>mover</b> o <b>cortar y pegar</b>, el botón sigue siendo el mismo: las secuencias, grupos y shows que lo usan siguen funcionando. Al <b>copiar</b> se crea un botón nuevo e independiente.</p>` },
@@ -93,7 +94,8 @@ export const SECTIONS = [
   { id: 'efectos', title: 'Efectos de luz y botones de luz', html: `
     ${img('luz.png', 'Botón de luz con efecto, luces, intensidad, color y velocidad')}
     <p>Hay más de 50 efectos. <b>Terror</b>: relámpago corto y largo, tormenta, fluorescente estropeado, rojo sangre, penumbra roja, latido, taquicardia, pulsos de colores, vela, respiración espectral, verde tóxico, alarma, estroboscopio, susto, apagón, chispazo, bombilla muriéndose, poltergeist, persecución, TV sin señal, fuego del infierno, morgue, relámpago rojo, disparos, explosión, flash de cámara, portal… <b>Ambientes</b>: chimenea, vela tranquila, cine (azul al 35 %), desierto, primavera, amanecer, anochecer, nublado, tormenta de verano, bosque, mar, aurora, noche, romántico, lectura y fiesta.</p>
-    <p>Cada efecto tiene <b>luces</b> (todas, una habitación o las que elijas), <b>intensidad</b> (1–100 %), <b>color</b> y <b>velocidad</b>. Los efectos en bucle siguen hasta que los paras; al pararlos las luces vuelven a como estaban. <b>💡 Luces normales</b> para todo.</p>` },
+    <p>Cada efecto tiene <b>luces</b> (todas, una habitación o las que elijas), <b>intensidad</b> (1–100 %), <b>color</b> y <b>velocidad</b>. Los efectos en bucle siguen hasta que los paras; al pararlos las luces vuelven a como estaban. <b>💡 Luces normales</b> para todo; en <b>⚙ Configuración › Botón «Luces normales»</b> puedes hacer que además ponga un ambiente, efecto o color con su intensidad.</p>
+    <p>En el <b>🎚 Panel en directo</b>, el botón <b>⛓/🔗</b> de cada luz la <b>enlaza</b>: lo que hagas en una enlazada (encender, intensidad, color o lanzarle un efecto) pasa en todas las enlazadas. «Desenlazar» las suelta.</p>` },
   { id: 'misefectos', title: 'Mis efectos: crear los tuyos', html: `
     ${img('efectos.png', 'Editor de efectos propios con ejemplos al lado')}
     <p>En <b>💡 Hue › 🎛 Mis efectos</b> escribes órdenes en español, una por línea. Gratis y sin internet. Si te equivocas, el programa te dice qué no entiende y te sugiere la palabra correcta («rjo» → «rojo»). Si escribes con tus palabras («luz roja al 50 por ciento fundido de 2 segundos»), te enseña cómo lo ha entendido («rojo 50% en 2 s»).</p>
@@ -162,7 +164,15 @@ export const SECTIONS = [
     <li>Si tenías el mando como icono en la pantalla del móvil con una versión antigua, se <b>actualiza solo</b> al conectar.</li>
     <li><b>Toca un sonido de «Sonando»</b> para controlarlo en directo: forma de onda (toca o arrastra para ir a otro momento), volumen, velocidad y tono, Solo, Fundir y Parar.</li>
     <li><b>✎ Editar</b> (arriba): toca un botón para cambiar su nombre, color, volumen, bucle, fundidos y lo que hace al tocar y al mantener pulsado. Pulsa Guardar en el PC para conservarlo.</li>
-    <li>El menú <b>☰</b> se cierra con ✕, tocando fuera o con ☰ otra vez.</li></ul>
+    <li>El menú <b>☰</b> se cierra con ✕, tocando fuera o con ☰ otra vez.</li>
+    <li><b>💡 Luces</b> (abajo): el panel de luces en directo en el móvil. Enciende, apaga, intensidad y color de cada luz o de todas, <b>🔗 enlaza</b> luces para que cambien juntas, lanza efectos (en todas, en las enlazadas o en una) y «Luces normales».</li>
+    <li>El móvil muestra el mismo <b>fondo de pantalla</b> y el mismo <b>borde de botón en marcha</b> que el PC.</li></ul>
+    <h4>Usarlo con datos móviles (fuera de la wifi)</h4>
+    <p>La dirección del mando es de tu wifi: con datos móviles el móvil no llega al PC y la pantalla se queda en blanco. La forma segura de usarlo desde cualquier sitio es <b>Tailscale</b>, una red privada gratuita entre tus propios dispositivos (nada queda abierto a Internet):</p>
+    <ol><li>Instala Tailscale en el PC (tailscale.com/download) y entra con tu cuenta.</li>
+    <li>Instala la app Tailscale en el iPhone o Android y entra con <b>la misma cuenta</b>. Déjala activada.</li>
+    <li>En el PC, abre <b>📱 Mando</b> y en «Red del QR» elige la que pone <b>Tailscale</b>. Escanea el QR y añádelo a la pantalla de inicio (sustituye al icono anterior: funciona con wifi y con datos).</li>
+    <li>Si no conecta, en el Firewall de Windows permite «Terror Sound Launcher» también en redes públicas.</li></ol>
     <h4>Sin wifi: con la zona wifi del móvil</h4>
     <p>Si en el local no hay wifi, activa la <b>zona wifi</b> de tu móvil (iPhone: Ajustes › Compartir internet; Android: Ajustes › Zona wifi / Compartir conexión) y conecta el PC a esa red. En 📱 Mando pulsa «↻ Actualizar redes», elige esa red en <b>Red del QR</b> y escanéalo. El móvil y el PC hablan directamente entre ellos: funciona aunque no haya cobertura y casi no gasta datos. Si no conecta, marca esa wifi como <b>red privada</b> en Windows.</p>
     ${img('mando.png', 'Código QR y red elegida para el QR')}` },

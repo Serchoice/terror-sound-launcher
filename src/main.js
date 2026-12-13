@@ -23,6 +23,8 @@ const remote = new RemoteServer({
 let sleepBlock = null;
 
 let win;
+let closeOk = false, closeAsked = false, closeAskT = null;
+ipcMain.on('close-answer', (_e, ok) => { closeAsked = false; clearTimeout(closeAskT); if (ok && win && !win.isDestroyed()) { closeOk = true; win.close(); } });
 // Proyecto pasado al abrir (doble clic en un .tsl en el Explorador).
 const tslArg = (argv) => argv.slice(1).find(a => /\.tsl$/i.test(a) && fs.existsSync(a)) || null;
 let pendingOpen = tslArg(process.argv);
@@ -89,7 +91,16 @@ function createWindow() {
 
   win.on('moved', keepOnScreen);
   win.on('resized', keepOnScreen);
-  win.on('close', saveWindowState);
+  // Al cerrar: si hay cambios sin guardar, la ventana pregunta antes (guardar, cancelar o salir sin guardar).
+  win.on('close', (e) => {
+    saveWindowState();
+    if (closeOk || process.env.TSL_TEST || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    // Si la ventana no contesta (colgada), se deja cerrar al segundo intento.
+    if (closeAsked) { closeOk = true; setImmediate(() => win.close()); return; }
+    closeAsked = true; clearTimeout(closeAskT); closeAskT = setTimeout(() => { closeAsked = false; }, 15000);
+    win.webContents.send('ask-close');
+  });
   screen.on('display-metrics-changed', keepOnScreen);
   screen.on('display-removed', keepOnScreen);
   screen.on('display-added', keepOnScreen);
@@ -450,7 +461,7 @@ const displays = () => screen.getAllDisplays().map((d, i) => ({ index: i, id: d.
 function openScreen(index) {
   const all = screen.getAllDisplays();
   const d = all[index] || all.find(x => x.id !== screen.getPrimaryDisplay().id) || all[0];
-  if (screenWin && !screenWin.isDestroyed() && screenDisplay === all.indexOf(d)) return Promise.resolve(screenWin);
+  if (screenWin && !screenWin.isDestroyed() && screenDisplay === all.indexOf(d)) { if (screenWin.isMinimized()) screenWin.restore(); screenWin.showInactive(); screenWin.moveTop(); return Promise.resolve(screenWin); }
   if (screenWin && !screenWin.isDestroyed()) screenWin.destroy();
   screenDisplay = all.indexOf(d);
   // En la misma pantalla que el programa: ventana (no tapa los botones); en otra: pantalla completa.
@@ -459,8 +470,10 @@ function openScreen(index) {
   screenWin = new BrowserWindow({ ...b, frame: same, fullscreen: !same, backgroundColor: '#000000', title: 'Pantalla — Terror Sound Launcher', autoHideMenuBar: true, show: false, skipTaskbar: !same,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'screen-preload.js'), contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false } });
+  // En la misma pantalla el vídeo se queda SIEMPRE delante del programa (aunque sigas pulsando botones).
+  if (same) screenWin.setAlwaysOnTop(true, 'floating');
   screenWin.on('closed', () => { screenWin = null; screenDisplay = -1; toUI('screen-state', []); });
-  return screenWin.loadFile(path.join(__dirname, 'screen', 'index.html')).then(() => { screenWin.showInactive(); if (win) win.focus(); return screenWin; });
+  return screenWin.loadFile(path.join(__dirname, 'screen', 'index.html')).then(() => { screenWin.showInactive(); screenWin.moveTop(); if (win) win.focus(); if (same) screenWin.moveTop(); return screenWin; });
 }
 ipcMain.handle('screen-displays', () => displays());
 ipcMain.handle('screen-cmd', async (_e, c) => {
