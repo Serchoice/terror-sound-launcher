@@ -11,4 +11,12 @@ contextBridge.exposeInMainWorld('tsl', {
   confirm: (args) => ipcRenderer.invoke('confirm', args),
   appInfo: () => ipcRenderer.invoke('app-info'),
   pathForFile: (file) => webUtils.getPathForFile(file),
+  remoteStart: (opts) => ipcRenderer.invoke('remote-start', opts),
+  remoteStop: () => ipcRenderer.invoke('remote-stop'),
+  remoteInfo: () => ipcRenderer.invoke('remote-info'),
+  remoteState: (st) => ipcRenderer.send('remote-state', st),
+  remoteStatus: (st) => ipcRenderer.send('remote-status', st),
+  onRemoteCmd: (fn) => ipcRenderer.on('remote-cmd', (_e, msg) => fn(msg)),
+  onRemoteClients: (fn) => ipcRenderer.on('remote-clients', (_e, n) => fn(n)),
+  keepAwake: (on) => ipcRenderer.invoke('keep-awake', on),
 });

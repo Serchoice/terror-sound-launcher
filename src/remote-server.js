@@ -1,0 +1,124 @@
+// Servidor del mando móvil (Android e iPhone, desde el navegador).
+// © Sergio Moral. Todos los derechos reservados.
+//
+// Sirve una página web en la red local y un WebSocket. El móvil se conecta
+// escaneando un código QR que lleva la clave de acceso.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const QRCode = require('qrcode');
+
+const STATIC = path.join(__dirname, 'remote');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/manifest+json', '.woff2': 'font/woff2' };
+
+function lanAddresses() {
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) out.push({ name, address: a.address });
+    }
+  }
+  // Prioriza redes domésticas típicas (192.168.x.x) frente a adaptadores virtuales.
+  out.sort((a, b) => (b.address.startsWith('192.168.') - a.address.startsWith('192.168.')) || (/virtual|vmware|vbox|hyper-v|wsl/i.test(a.name) - /virtual|vmware|vbox|hyper-v|wsl/i.test(b.name)));
+  return out;
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+class RemoteServer {
+  constructor({ onCommand, onClients }) {
+    this.onCommand = onCommand;
+    this.onClients = onClients || (() => {});
+    this.server = null; this.wss = null;
+    this.port = 8090; this.key = '';
+    this.state = null; this.status = null;
+    this.failures = new Map();
+  }
+  get running() { return !!this.server; }
+
+  async start({ port, key }) {
+    await this.stop();
+    this.port = Number(port) || 8090;
+    this.key = String(key || '');
+    if (this.key.length < 4) throw new Error('La clave debe tener al menos 4 caracteres.');
+    const server = http.createServer((req, res) => this.serve(req, res));
+    const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+    server.on('upgrade', (req, socket, head) => {
+      if (!req.url.startsWith('/ws')) return socket.destroy();
+      wss.handleUpgrade(req, socket, head, (ws) => this.connection(ws, req));
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.port, '0.0.0.0', resolve);
+    });
+    this.server = server; this.wss = wss;
+    return this.info();
+  }
+
+  async stop() {
+    if (this.wss) { for (const c of this.wss.clients) c.terminate(); this.wss.close(); }
+    if (this.server) await new Promise(r => this.server.close(() => r()));
+    this.server = null; this.wss = null; this.onClients(0);
+  }
+
+  async info() {
+    const addrs = lanAddresses();
+    const host = addrs[0]?.address || '127.0.0.1';
+    const url = `http://${host}:${this.port}/?k=${encodeURIComponent(this.key)}`;
+    const qr = await QRCode.toDataURL(url, { margin: 1, width: 360, color: { dark: '#000000', light: '#ffffff' } });
+    return { running: this.running, port: this.port, url, qr, addresses: addrs.map(a => `http://${a.address}:${this.port}/`), clients: this.clientCount() };
+  }
+  clientCount() { return this.wss ? [...this.wss.clients].filter(c => c.authed).length : 0; }
+
+  serve(req, res) {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p === '/' || p === '') p = '/index.html';
+    const file = path.normalize(path.join(STATIC, p));
+    if (!file.startsWith(STATIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('No encontrado'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  connection(ws, req) {
+    const ip = req.socket.remoteAddress;
+    ws.authed = false;
+    const timer = setTimeout(() => { if (!ws.authed) ws.close(4001, 'auth'); }, 8000);
+    ws.on('message', (raw) => {
+      let msg; try { msg = JSON.parse(raw); } catch { return; }
+      if (!ws.authed) {
+        const f = this.failures.get(ip) || { n: 0, until: 0 };
+        if (Date.now() < f.until) return ws.close(4003, 'espera');
+        if (msg.type === 'auth' && safeEqual(msg.key, this.key)) {
+          ws.authed = true; clearTimeout(timer); this.failures.delete(ip);
+          ws.send(JSON.stringify({ type: 'hello', app: 'Terror Sound Launcher', owner: 'Sergio Moral' }));
+          if (this.state) ws.send(JSON.stringify({ type: 'state', state: this.state }));
+          if (this.status) ws.send(JSON.stringify({ type: 'status', status: this.status }));
+          this.onClients(this.clientCount());
+        } else {
+          f.n++; if (f.n >= 5) { f.until = Date.now() + 30000; f.n = 0; }
+          this.failures.set(ip, f);
+          ws.send(JSON.stringify({ type: 'denied' })); ws.close(4001, 'auth');
+        }
+        return;
+      }
+      if (msg.type === 'cmd') this.onCommand(msg);
+    });
+    ws.on('close', () => { clearTimeout(timer); this.onClients(this.clientCount()); });
+  }
+
+  broadcast(obj) {
+    if (!this.wss) return;
+    const s = JSON.stringify(obj);
+    for (const c of this.wss.clients) if (c.authed && c.readyState === 1) c.send(s);
+  }
+  setState(state) { this.state = state; this.broadcast({ type: 'state', state }); }
+  setStatus(status) { this.status = status; this.broadcast({ type: 'status', status }); }
+}
+
+module.exports = { RemoteServer, lanAddresses };

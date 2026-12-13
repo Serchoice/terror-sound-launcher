@@ -15,6 +15,13 @@ Lanzador de sonidos para espectáculos, eventos y pasajes del terror.
 - Proyectos `.tsl` con rutas relativas (portátiles) y copia `-prev` en cada guardado; borrador automático.
 - La ventana siempre cabe en el monitor: se ajusta al área de trabajo y se recoloca al cambiar de pantalla o resolución.
 
+## Novedades v0.2
+- **Mando móvil** (Android e iPhone) desde el navegador: código QR, clave, reconexión automática, instalable en la pantalla de inicio. Toque = acción principal, mantener = secundaria; PARAR, FUNDIR y GO siempre visibles.
+- **Secuencias (cues con GO)**: pasos con espera aleatoria mín.–máx., «esperar GO», «hasta el final», fundir todo / parar todo como paso, repetición N veces o en bucle; siempre se pueden parar. Plantillas «sonido a intervalos aleatorios» y «susto con GO».
+- **Grupos**: simultáneo, aleatorio (nunca el mismo dos veces seguidas), barajado y en orden.
+- **Movimiento surround**: rodear al público, delante→detrás, izquierda→derecha por detrás, errático…
+- **Variación aleatoria** de tono y volumen por sonido; **preescucha** con Alt+clic; botón **Solo**; **categorías biblioteca** ocultas; protección de ambientes; la pantalla del PC no se apaga durante el show.
+
 ## Desarrollo
 ```
 npm install

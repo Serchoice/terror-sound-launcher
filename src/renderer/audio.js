@@ -30,6 +30,46 @@ export function percentToGain(p) {
   return v === 0 ? 0 : Math.pow(v, 2);
 }
 
+// Ángulos de cada altavoz (grados; 0 = delante, + = derecha) para el panoramizador surround.
+const SPEAKER_ANGLES = {
+  2: [-30, 30],
+  4: [-45, 45, -135, 135],
+  6: [-30, 30, 0, null, -110, 110],
+  8: [-30, 30, 0, null, -150, 150, -90, 90],
+};
+const norm = (a) => ((a % 360) + 540) % 360 - 180; // -180..180
+// Ganancias de potencia constante entre los dos altavoces que rodean el ángulo.
+export function gainsForAngle(angle, channels) {
+  const ang = SPEAKER_ANGLES[channels] || SPEAKER_ANGLES[2];
+  const g = new Array(channels).fill(0);
+  const spk = ang.map((a, i) => ({ a, i })).filter(x => x.a !== null && x.i < channels).sort((x, y) => x.a - y.a);
+  if (spk.length === 1) { g[spk[0].i] = 1; return g; }
+  const a = norm(angle);
+  for (let k = 0; k < spk.length; k++) {
+    const A = spk[k], B = spk[(k + 1) % spk.length];
+    const start = A.a, span = ((B.a - A.a) + 360) % 360 || 360;
+    const off = ((a - start) + 360) % 360;
+    if (off <= span) {
+      const t = off / span;
+      g[A.i] = Math.cos(t * Math.PI / 2); g[B.i] = Math.sin(t * Math.PI / 2);
+      return g;
+    }
+  }
+  return g;
+}
+// Trayectorias predefinidas del panoramizador: devuelven el ángulo en el instante t (s).
+export const MOTIONS = {
+  none: { label: 'Sin movimiento' },
+  circleCW: { label: 'Rodear al público (horario)', at: (t, d) => (t / d) * 360 },
+  circleCCW: { label: 'Rodear al público (antihorario)', at: (t, d) => -(t / d) * 360 },
+  frontToBack: { label: 'De delante a detrás', at: (t, d) => Math.min(1, t / d) * 180 },
+  backToFront: { label: 'De detrás a delante', at: (t, d) => 180 - Math.min(1, t / d) * 180 },
+  leftToRightFront: { label: 'Izquierda → derecha (por delante)', at: (t, d) => -90 + Math.min(1, t / d) * 180 },
+  leftToRightBack: { label: 'Izquierda → derecha (por detrás)', at: (t, d) => -90 - Math.min(1, t / d) * 180 },
+  rightToLeftBack: { label: 'Derecha → izquierda (por detrás)', at: (t, d) => 90 + Math.min(1, t / d) * 180 },
+  erratic: { label: 'Errático (algo se mueve alrededor)' },
+};
+
 class Output {
   constructor(cfg, engine) {
     this.cfg = cfg;
@@ -166,12 +206,14 @@ export class AudioEngine {
     for (const k of [...this.decoded.keys()]) if (k.endsWith('|' + path)) this.decoded.delete(k);
   }
 
-  playersOf(itemId) { return [...this.players.values()].filter(p => p.item.id === itemId && !p.stopping); }
+  playersOf(itemId) { return [...this.players.values()].filter(p => (p.item.id === itemId || p.parent === itemId) && !p.stopping); }
   isPlaying(itemId) { return this.playersOf(itemId).length > 0; }
 
   // Lanza un sonido. opts: { fadeIn: segundos }
+  previewOutput() { return [...this.outputs.values()].find(o => o.cfg.role === 'preview'); }
+
   async play(item, opts = {}) {
-    const out = this.output(item.output);
+    const out = opts.outputId ? this.output(opts.outputId) : this.output(item.output);
     if (!out || !out.ctx) throw new Error('No hay salida de audio configurada.');
     if (out.ctx.state === 'suspended') await out.ctx.resume();
     const buf = await this.buffer(item.file, out);
@@ -181,13 +223,17 @@ export class AudioEngine {
     const start = Math.max(0, Math.min(Number(item.start) || 0, buf.duration));
     const endRaw = Number(item.end) > 0 ? Math.min(Number(item.end), buf.duration) : buf.duration;
     const end = endRaw > start ? endRaw : buf.duration;
-    src.playbackRate.value = Number(item.speed) > 0 ? Number(item.speed) : 1;
+    // Variación aleatoria (gritos y golpes que no suenan siempre igual).
+    const vp = Math.max(0, Number(item.varyPitch) || 0) / 100;
+    const vv = Math.max(0, Number(item.varyVol) || 0);
+    const rate = (Number(item.speed) > 0 ? Number(item.speed) : 1) * (1 + (Math.random() * 2 - 1) * vp);
+    src.playbackRate.value = rate;
     if (item.loop) { src.loop = true; src.loopStart = start; src.loopEnd = end; }
 
     const gain = ctx.createGain();
     // La ganancia conserva todos los canales del archivo (5.1 -> 6 canales).
     gain.channelCountMode = 'max';
-    const target = percentToGain(item.volume ?? 100);
+    const target = percentToGain(item.volume ?? 100) * Math.pow(10, ((Math.random() * 2 - 1) * vv) / 20);
     const fadeIn = Math.max(0, Number(opts.fadeIn ?? 0));
     const now = ctx.currentTime;
     if (fadeIn > 0) { gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(target, now + fadeIn); }
@@ -195,8 +241,32 @@ export class AudioEngine {
     src.connect(gain);
 
     let tail = gain;
+    let motion = null;
     const route = Array.isArray(item.route) ? item.route.filter(i => i < out.channels) : [];
-    if (route.length) {
+    const mkey = item.motion && MOTIONS[item.motion] && item.motion !== 'none' ? item.motion : null;
+    if (mkey && out.channels >= 2) {
+      // Panoramizador surround: el sonido (en mono) se mueve entre los altavoces.
+      const mono = ctx.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit'; mono.channelInterpretation = 'speakers';
+      const merger = ctx.createChannelMerger(out.channels);
+      const gains = [];
+      for (let c = 0; c < out.channels; c++) { const g = ctx.createGain(); g.gain.value = 0; mono.connect(g); g.connect(merger, 0, c); gains.push(g); }
+      gain.connect(mono); tail = merger;
+      const dur = Math.max(0.5, Number(item.motionTime) || 6);
+      let errTarget = Math.random() * 360 - 180, errFrom = errTarget, errT0 = 0;
+      const angleAt = (t) => {
+        if (mkey !== 'erratic') return MOTIONS[mkey].at(t, dur);
+        if (t - errT0 >= dur / 2) { errFrom = errTarget; errTarget = errFrom + (Math.random() * 240 - 120); errT0 = t; }
+        const k = Math.min(1, (t - errT0) / (dur / 2)); const e = k * k * (3 - 2 * k);
+        return errFrom + (errTarget - errFrom) * e;
+      };
+      const apply = (first) => {
+        const t = ctx.currentTime - now;
+        const gs = gainsForAngle(angleAt(t), out.channels);
+        gs.forEach((v, c) => first ? gains[c].gain.setValueAtTime(v, ctx.currentTime) : gains[c].gain.setTargetAtTime(v, ctx.currentTime, 0.04));
+      };
+      apply(true);
+      motion = setInterval(() => apply(false), 40);
+    } else if (route.length) {
       // Enruta el sonido (mezclado a mono) a los canales/altavoces elegidos.
       const mono = ctx.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit'; mono.channelInterpretation = 'speakers';
       const merger = ctx.createChannelMerger(out.channels);
@@ -212,7 +282,7 @@ export class AudioEngine {
     const id = this.nextId++;
     const player = {
       id, item, out, src, gain, target, startCtx: now, offset: start, end, duration: end - start,
-      rate: src.playbackRate.value, stopping: false,
+      rate: src.playbackRate.value, stopping: false, parent: opts.parent || null, preview: !!opts.outputId,
       position() {
         const el = (ctx.currentTime - this.startCtx) * this.rate;
         if (item.loop) return this.duration > 0 ? (el % this.duration) : 0;
@@ -220,7 +290,12 @@ export class AudioEngine {
       },
     };
     src.onended = () => {
+      if (motion) clearInterval(motion);
       try { tail.disconnect(); gain.disconnect(); } catch {}
+      if (this.soloId === id) {
+        this.soloId = null;
+        for (const q of this.players.values()) if (!q.stopping && q.id !== id) q.gain.gain.setTargetAtTime(q.target, q.out.ctx.currentTime, 0.05);
+      }
       this.players.delete(id); this.onChange();
     };
     if (item.loop) src.start(now, start); else src.start(now, start, end - start);
@@ -254,9 +329,20 @@ export class AudioEngine {
   stopAll(fade = 0, except = null) {
     for (const p of [...this.players.values()]) if (!p.stopping && p.id !== except && !p.item.locked) this.stopPlayer(p.id, fade);
   }
+  // «Solo»: deja sonar un reproductor y silencia momentáneamente los demás.
+  solo(id) {
+    this.soloId = this.soloId === id ? null : id;
+    for (const p of this.players.values()) {
+      if (p.stopping) continue;
+      const v = this.soloId && p.id !== this.soloId ? 0 : p.target;
+      p.gain.gain.cancelScheduledValues(p.out.ctx.currentTime);
+      p.gain.gain.setTargetAtTime(v, p.out.ctx.currentTime, 0.05);
+    }
+    this.onChange();
+  }
   setPlayerVolume(id, percent) {
     const p = this.players.get(id); if (!p || p.stopping) return;
     p.target = percentToGain(percent);
-    p.gain.gain.setTargetAtTime(p.target, p.out.ctx.currentTime, 0.03);
+    if (!this.soloId || this.soloId === id) p.gain.gain.setTargetAtTime(p.target, p.out.ctx.currentTime, 0.03);
   }
 }

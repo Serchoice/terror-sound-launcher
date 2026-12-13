@@ -1,9 +1,17 @@
 // Terror Sound Launcher — proceso principal
 // © Sergio Moral. Todos los derechos reservados.
-const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fitBounds } = require('./window-fit');
+const { RemoteServer } = require('./remote-server');
+
+// Mando móvil: los comandos del móvil se pasan a la interfaz.
+const remote = new RemoteServer({
+  onCommand: (msg) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', msg); },
+  onClients: (n) => { if (win && !win.isDestroyed()) win.webContents.send('remote-clients', n); },
+});
+let sleepBlock = null;
 
 let win;
 const statePath = () => path.join(app.getPath('userData'), 'window-state.json');
@@ -157,3 +165,24 @@ ipcMain.handle('confirm', async (_e, { message, detail, buttons }) => {
 });
 
 ipcMain.handle('app-info', () => ({ version: app.getVersion() }));
+
+// ---------- Mando móvil ----------
+ipcMain.handle('remote-start', async (_e, opts) => {
+  try { return await remote.start(opts); }
+  catch (e) {
+    const msg = e.code === 'EADDRINUSE' ? `El puerto ${opts.port} está ocupado por otro programa. Elige otro.` : e.message;
+    return { error: msg };
+  }
+});
+ipcMain.handle('remote-stop', async () => { await remote.stop(); return { running: false }; });
+ipcMain.handle('remote-info', async () => (remote.running ? remote.info() : { running: false }));
+ipcMain.on('remote-state', (_e, st) => remote.setState(st));
+ipcMain.on('remote-status', (_e, st) => remote.setStatus(st));
+
+// Evita que el PC apague la pantalla o se suspenda durante el espectáculo.
+ipcMain.handle('keep-awake', (_e, on) => {
+  if (on && sleepBlock === null) sleepBlock = powerSaveBlocker.start('prevent-display-sleep');
+  if (!on && sleepBlock !== null) { powerSaveBlocker.stop(sleepBlock); sleepBlock = null; }
+  return sleepBlock !== null;
+});
+app.on('before-quit', () => { remote.stop(); });
