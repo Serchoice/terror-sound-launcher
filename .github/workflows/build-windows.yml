@@ -1,0 +1,30 @@
+# Genera el instalable y el portable de Windows y los publica como «release».
+# Se lanza a mano (Actions -> Build Windows -> Run workflow) o al subir una etiqueta v*.
+name: Build Windows
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win nsis portable --x64 --publish never
+      - name: Publicar ejecutables
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          TAG="v$VER"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Terror Sound Launcher $VER" --notes "Instalable y portable para Windows. © Sergio Moral" --prerelease
+          gh release upload "$TAG" dist/TerrorSoundLauncher-Setup-*.exe dist/TerrorSoundLauncher-Portable-*.exe --clobber
