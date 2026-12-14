@@ -83,10 +83,19 @@ export const SECTIONS = [
     <p>Plantillas: sonido a intervalos aleatorios, susto con GO y trueno + relámpago.</p>` },
   { id: 'show', title: 'Show: línea de tiempo', html: `
     ${img('show.png', 'Editor de show: forma de onda, cabezal y eventos')}
-    <p>Elige una <b>pista maestra</b> y añade eventos en segundos exactos (lanzar o parar botones, luces, volumen…). El reloj del show va sincronizado con la pista.</p>
-    <ul><li>Haz clic en la onda para mover el cabezal y pulsa <b>Escuchar desde el cabezal</b>.</li>
-    <li>Mientras suena, pulsa ${k('M')} para marcar un efecto de luz en ese instante (perfecto para los truenos) y ${k('N')} para un evento vacío.</li>
-    <li>El tiempo de cada evento se puede escribir como <code>1:23.50</code> o en segundos.</li></ul>` },
+    <p>Añade una o varias <b>pistas maestras</b>: suenan una detrás de otra y cada una entra <b>fundiéndose</b> con la anterior los segundos que pongas. Después añade eventos en segundos exactos (lanzar o parar botones, luces, volumen…). El reloj del show va sincronizado con las pistas.</p>
+    <ul><li>Clic en la línea de tiempo = mover el cabezal (también se arrastra). <b>Arrastra las marcas</b> para cambiarlas de sitio.</li>
+    <li>Clic en una marca la selecciona (${k('Ctrl')} = varias, ${k('Mayús')} = rango). Con marcas seleccionadas: <b>⧉ Duplicar en el cabezal</b> (${k('Ctrl')}+${k('D')}) o borrar (${k('Supr')}).</li>
+    <li><b>▶ Probar desde el cabezal</b>, <b>⏸ Pausar</b> / continuar y <b>■ Parar</b>.</li>
+    <li>Cada evento que lanza un sonido tiene su propio <b>volumen</b> (vacío = el del botón).</li>
+    <li><b>Duración del show</b>: corta el show en un tiempo concreto con un fundido final, aunque las pistas duren más.</li>
+    <li><b>Fundido al repetir</b> (en bucle): el final del show se funde con su principio.</li>
+    <li><b>Limitar volumen</b> (−0,5 / −1 / −2 / −3 / −5 / −6 dB): limitador en directo para que el show nunca pique ni distorsione.</li>
+    <li>Mientras suena, pulsa ${k('M')} para marcar un efecto de luz en ese instante y ${k('N')} para un evento vacío. El tiempo se puede escribir como <code>1:23.50</code> o en segundos.</li></ul>
+    <p>Con un show en marcha, su botón muestra el <b>tiempo que lleva y el que falta</b>, los botones que lanza llevan la etiqueta <b>🎬 nombre del show</b> y aparece una <b>pestaña roja a la derecha</b> que te lleva a su botón.</p>` },
+  { id: 'modoshow', title: 'Modo Show', html: `
+    ${img('modo-show.png', 'Modo Show')}
+    <p>Pulsa <b>🎭 Modo Show</b> en la barra superior: la pantalla se limpia y solo quedan el fondo y cuatro mandos grandes: <b>volumen general</b>, <b>intensidad de luces</b> (tope para todas las luces Hue, también para los efectos), <b>Pausar show</b> y <b>Detener show</b>. Arriba se ve el show en marcha con su tiempo. Sal con ${k('Esc')}.</p>` },
   { id: 'hue', title: 'Philips Hue: vincular', html: `
     ${img('hue.png', 'Vincular el puente Hue')}
     <p>El PC y el puente Hue deben estar en la misma red. En <b>💡 Hue</b>: «Buscar puente» (o escribe su IP), <b>pulsa el botón redondo del puente</b> y en menos de 30 segundos «Vincular». Todo funciona en tu red local, sin internet.</p>
@@ -117,7 +126,8 @@ export const SECTIONS = [
     <p><b>🎚 Panel</b> abre un control flotante: interruptor, brillo y color de cada luz o de todas a la vez, y un desplegable para lanzar cualquier efecto a mano.</p>` },
   { id: 'aspecto', title: 'Iconos y fondo de pantalla', html: `
     ${img('imagen.png', 'Botón con imagen propia de fondo y el texto encima')}
-    <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia. Con <b>Imagen propia</b> eliges cómo se ve: <b>de fondo, con el texto encima</b> (por defecto), pequeña encima del texto o pequeña debajo del texto. En <b>🖼 Aspecto</b>: fondo de pantalla, oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>` },
+    <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia. Con <b>Imagen propia</b> eliges cómo se ve: <b>de fondo, con el texto encima</b> (por defecto), pequeña encima del texto o pequeña debajo del texto. En <b>🖼 Aspecto</b>: fondo de pantalla (imagen o <b>vídeo</b> en bucle y sin sonido), oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>
+    <p>En <b>⚙ Configuración</b>: <b>Tipo de proyecto</b> (5.1 o estéreo; en estéreo se ocultan movimientos, altavoces y matriz) y <b>«Sonando» en el escritorio</b> (automático, siempre o nunca).</p>` },
   { id: 'tipos', title: 'Más tipos de botón (vídeo, voz, QLC+, OSC…)', html: `
     <p>Al pulsar <b>+</b> en modo edición, debajo de los tipos de siempre están <b>Más tipos</b>. Todos se pueden usar también en secuencias, shows y grupos (paso «Lanzar»).</p>
     <ul><li><b>🎞 Vídeo / imagen</b>: lo muestra a pantalla completa en el monitor o proyector elegido en <b>Más › Pantalla</b> (si solo tienes un monitor, se abre en una ventana al lado). Fundido de entrada y salida, bucle, volumen y salida de sonido del vídeo, «quedarse en el último fotograma» o fundir a negro, imagen durante X segundos y capas «encima».</li>
@@ -138,7 +148,7 @@ export const SECTIONS = [
     ${img('efectos.png', 'Efectos de audio con preajustes de terror')}
     <p>En <b>Salidas</b>, cada salida tiene ahora <b>Mezcla</b> (para sonidos mono o estéreo: surround mono por todos los altavoces, solo traseros, delanteros y traseros, solo central o una matriz personalizada) y un <b>ecualizador</b> de graves, medios y agudos para corregir los altavoces o la sala.</p>` },
   { id: 'mas', title: 'Pestaña «Más»', html: `
-    <p>Junto a <b>Sonando</b>, en la columna derecha, está <b>➕ Más</b>, con apartados que se abren y cierran:</p>
+    <p>En la barra superior, <b>➕ Más ▾</b> abre un desplegable con apartados que se abren y cierran:</p>
     <ul><li><b>Mezcla</b>: volumen del próximo botón que pulses (solo para ese) y crossfader A/B.</li>
     <li><b>Pantalla</b>: en qué monitor o proyector salen los vídeos, «Identificar», <b>Negro</b> y cerrar la pantalla.</li>
     <li><b>QLC+</b>: conectar (IP:puerto, normalmente <code>127.0.0.1:9999</code>), lista de funciones con ▶/■ y botones de la consola virtual.</li>

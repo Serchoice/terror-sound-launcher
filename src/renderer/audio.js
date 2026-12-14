@@ -90,7 +90,7 @@ class Output {
     }
     const dest = ctx.destination;
     const max = Math.max(1, dest.maxChannelCount || 2);
-    this.channels = Math.min(max, 8);
+    this.channels = this.engine.forceStereo ? Math.min(max, 2) : Math.min(max, 8);
     try {
       dest.channelCount = this.channels;
     } catch { this.channels = 2; dest.channelCount = 2; }
@@ -106,11 +106,36 @@ class Output {
     // Ecualizador de la salida (graves, medios, agudos) — para corregir altavoces o la sala.
     this.eqNodes = [['lowshelf', 120], ['peaking', 1000], ['highshelf', 8000]].map(([t, f]) => { const n = ctx.createBiquadFilter(); n.type = t; n.frequency.value = f; n.channelCountMode = 'max'; n.channelInterpretation = 'discrete'; return n; });
     this.master.connect(this.eqNodes[0]); this.eqNodes[0].connect(this.eqNodes[1]); this.eqNodes[1].connect(this.eqNodes[2]); this.eqNodes[2].connect(dest);
+    this.dest = dest; this.limitDb = null; this.setLimit(this.engine.limitDb);
     this.updateEq();
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 512;
     this.master.connect(this.analyser);
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  }
+  // Limitador (para que el show no pique ni distorsione): un compresor por canal con techo en limitDb.
+  // El compresor de Chrome sube el volumen por su cuenta («makeup»); se compensa para respetar el techo.
+  setLimit(db) {
+    db = db == null || db === '' ? null : Math.min(0, Number(db));
+    if (!this.ctx || db === this.limitDb) return;
+    const last = this.eqNodes[2];
+    try { last.disconnect(); } catch {}
+    if (this.limitNodes) { for (const n of this.limitNodes) { try { n.disconnect(); } catch {} } this.limitNodes = null; }
+    this.limitDb = db;
+    if (db == null) { last.connect(this.dest); return; }
+    const ctx = this.ctx, n = this.channels;
+    const split = ctx.createChannelSplitter(n), merge = ctx.createChannelMerger(n);
+    const ratio = 20, full = db + (0 - db) / ratio; const post = Math.pow(Math.pow(10, full / 20), 0.6);
+    const nodes = [split, merge];
+    last.connect(split);
+    for (let c = 0; c < n; c++) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = db; comp.knee.value = 0; comp.ratio.value = ratio; comp.attack.value = 0.002; comp.release.value = 0.15;
+      comp.channelCount = 1; comp.channelCountMode = 'explicit';
+      const g = ctx.createGain(); g.gain.value = post;
+      split.connect(comp, c); comp.connect(g); g.connect(merge, 0, c); nodes.push(comp, g);
+    }
+    merge.connect(this.dest); this.limitNodes = nodes;
   }
   updateEq() { if (!this.eqNodes) return; const eq = this.cfg.eq || [0, 0, 0]; this.eqNodes.forEach((n, i) => { n.gain.value = Math.max(-15, Math.min(15, Number(eq[i]) || 0)); }); }
   // Para grabar lo que sale por esta salida.
@@ -292,9 +317,12 @@ export class AudioEngine {
     this.masterGain = 1;
     this.nextId = 1;
     this.crossfader = 50; // 0 = solo A, 100 = solo B
+    this.limitDb = null; // techo del limitador (dB) o sin limitar
     this.onChange = () => {};
   }
 
+  // Techo del limitador en dB (null = sin limitar) para todas las salidas.
+  setLimit(db) { this.limitDb = db == null || db === '' ? null : Number(db); for (const o of this.outputs.values()) o.setLimit(this.limitDb); }
   async setOutputs(cfgs) {
     const keep = new Set(cfgs.map(c => c.id));
     for (const [id, o] of this.outputs) if (!keep.has(id)) { await o.close(); this.outputs.delete(id); }

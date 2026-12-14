@@ -346,7 +346,19 @@ class HueBridge {
   }
 
   // ---------- Envío regulado ----------
+  // Tope general de intensidad (Modo Show): todo lo que se manda a las luces se escala con él.
+  setCap(pct) {
+    this.cap = Math.max(0.01, Math.min(1, (Number(pct) || 100) / 100));
+    this.uncapped ||= new Map();
+    for (const l of this.lightsCache || []) {
+      if (!l.state?.on) continue;
+      const b = this.uncapped.get(l.id) ?? l.state.bri ?? 254;
+      this.queue(l.id, { bri: b, transitiontime: 2 });
+    }
+    return Math.round(this.cap * 100);
+  }
   queue(lightId, st) {
+    if (st.bri != null) { this.uncapped ||= new Map(); this.uncapped.set(lightId, st.bri); }
     const cur = this.pending.get(lightId);
     this.pending.set(lightId, cur ? { ...cur, ...st } : { ...st });
     if (!this.order.includes(lightId)) this.order.push(lightId);
@@ -357,7 +369,8 @@ class HueBridge {
     if (id === undefined) { clearInterval(this.timer); this.timer = null; return; }
     const st = this.pending.get(id); this.pending.delete(id);
     // Con la luz apagada no se puede cambiar el color: solo se manda «off».
-    const body = st.on === false ? { on: false, transitiontime: st.transitiontime ?? 0 } : st;
+    const body = st.on === false ? { on: false, transitiontime: st.transitiontime ?? 0 } : { ...st };
+    if (body.bri != null && this.cap != null && this.cap < 1) body.bri = Math.max(1, Math.round(body.bri * this.cap));
     this.request('PUT', `/api/${this.cfg.username}/lights/${id}/state`, body, this.cfg.ip, 2000).catch(e => this.onLog('Hue: ' + e.message));
   }
 

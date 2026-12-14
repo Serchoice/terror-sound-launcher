@@ -125,7 +125,7 @@ app.on('browser-window-created', (_e, win) => {
       results.schedule = await js(`${T}.engine.isPlaying('voz')`);
       await js(`void ${T}.engine.stopAll(0)`);
       // Historial
-      results.history = await js(`document.querySelector('#tabMore').click(), [...document.querySelectorAll('#morePanel details')].map(d => d.dataset.k)`);
+      results.history = await js(`document.querySelector('#btnMore').click(), [...document.querySelectorAll('#morePanel details')].map(d => d.dataset.k)`);
       await js(`document.querySelector('#morePanel details[data-k=hist]').open = true`); await wait(200);
       results.histRows = await js(`document.querySelectorAll('#m-hist .hist > div').length`);
       await js(`document.querySelector('#morePanel details[data-k=time]').open = true`); await wait(200);
