@@ -40,7 +40,7 @@ export class Lights {
     const custom = isCustom ? this.customOf(cfg.effect) : null;
     if (isCustom && !custom) { this.onLog('Efecto propio no encontrado.'); return null; }
     const r = await hue().start({ effect: cfg.effect, lights: cfg.lights?.length ? cfg.lights : ['all'], color: cfg.color || null, speed: Number(cfg.speed) || 1,
-      intensity: Number(cfg.intensity) || 100, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
+      intensity: Number(cfg.intensity) || 100, restoreAfter: cfg.restoreAfter, restoreFade: cfg.restoreFade, duration: cfg.duration, strobe: cfg.strobe, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
     if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }
     if (r == null) return null;
     const kind = custom ? (custom.loop ? 'loop' : 'once') : this.kinds[cfg.effect];

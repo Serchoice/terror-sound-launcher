@@ -1,6 +1,6 @@
 // Terror Sound Launcher — proceso principal
 // © Sergio Moral. Todos los derechos reservados.
-const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, protocol, net, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, protocol, net, shell, desktopCapturer } = require('electron');
 const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
@@ -111,7 +111,11 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
     ['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex'].includes(permission));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
-    cb(['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex'].includes(permission)));
+    cb(['media', 'speaker-selection', 'audioCapture', 'midi', 'midiSysex', 'display-capture'].includes(permission)));
+  // «Grabar todo lo que suena en el PC»: captura interna de Windows (loopback). No depende del volumen de Windows.
+  session.defaultSession.setDisplayMediaRequestHandler((_req, cb) => {
+    desktopCapturer.getSources({ types: ['screen'] }).then((src) => cb(src[0] ? { video: src[0], audio: 'loopback' } : {})).catch(() => cb({}));
+  });
   protocol.handle('tslmedia', (req) => {
     const u = new URL(req.url);
     const file = u.searchParams.get('p') || '';

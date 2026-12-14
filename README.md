@@ -60,6 +60,14 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.11
+- Luces Hue: estrobos configurables (destellos, velocidad, color) y botón «mientras lo mantienes pulsado»; presets nuevos de fiesta, carruseles, naturaleza y calma, agrupados por apartados; volver al estado anterior con fundido (2 s) y duración opcional.
+- «Luces normales» configurables también desde Hue y el panel de luces, y aplicadas al abrir.
+- Modo Show: pinchar en la barra salta a ese momento. Reloj y cuentas atrás en la barra superior o sobre los botones.
+- Grabar todo lo que suena en el programa o en el PC, a nivel fijo con limitador.
+- Iconos por temáticas (terror, naturaleza y clima, animales, fantasía…) con dibujos propios, 48 colores y selector libre.
+- Clic derecho › Eliminar, ↶ Deshacer / ↷ Rehacer en la barra de edición, ■ Parar junto a Probar, acciones «Lanzar / fade out» y «Fade in / parar».
+
 ## Novedades v0.10
 - Show: varias pistas maestras fundidas entre sí, Pausar/Parar en el editor, marcas y cabezal arrastrables, seleccionar y duplicar eventos, volumen por evento, limitador (−0,5 a −6 dB), duración fija con fundido final y bucle fundido consigo mismo.
 - Botón del show con tiempo transcurrido/restante, etiqueta «🎬 show» en los botones que lanza y pestaña roja a la derecha para volver al show.

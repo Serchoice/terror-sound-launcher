@@ -217,7 +217,33 @@ export function createExtras(api) {
     }
     checkSchedules(new Date(now));
     if (X.panelOpen('time')) X.renderTimes(true);
+    X.renderClock();
   }, 250);
+  // Reloj y cuentas atrás en pantalla: en la barra superior (si cabe) o sobre los botones (se puede mover).
+  X.renderClock = () => {
+    const s = state.project?.settings; const top = $('#clockTop'), board = $('#clockBoard'); if (!top || !board) return;
+    let pos = s?.clockPos || 'off';
+    if (pos === 'top' && window.innerWidth < 1250) pos = 'board'; // sin hueco arriba: sobre los botones
+    top.hidden = pos !== 'top'; board.hidden = pos !== 'board';
+    if (pos === 'off') return;
+    const st = X.timersStatus(); const now = new Date().toLocaleTimeString('es-ES');
+    const parts = [`<span class="ck-time">${now}</span>`];
+    if (st.show) parts.push(`<span class="ck-show" title="Cronómetro del show">⏱ ${st.show}</span>`);
+    for (const t of st.timers) parts.push(`<span class="ck-timer ${t.done ? 'done' : ''}" title="Cuenta atrás">⏳ ${esc(t.name)} <b>${t.left}</b></span>`);
+    const html = parts.join('');
+    const el = pos === 'top' ? top : board;
+    if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
+    if (pos === 'board' && s.clockXY && !board.dataset.placed) { board.style.left = s.clockXY[0] + '%'; board.style.top = s.clockXY[1] + '%'; board.style.right = 'auto'; board.style.bottom = 'auto'; board.dataset.placed = '1'; }
+  };
+  setTimeout(() => {
+    const board = $('#clockBoard'); if (!board) return;
+    board.onpointerdown = (e) => {
+      const host = board.parentElement.getBoundingClientRect(); const r = board.getBoundingClientRect(); const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      board.setPointerCapture(e.pointerId); board.classList.add('drag');
+      board.onpointermove = (ev) => { const x = Math.max(0, Math.min(host.width - r.width, ev.clientX - host.left - dx)), y = Math.max(0, Math.min(host.height - r.height, ev.clientY - host.top - dy)); board.style.left = (x / host.width * 100) + '%'; board.style.top = (y / host.height * 100) + '%'; board.style.right = 'auto'; board.style.bottom = 'auto'; };
+      board.onpointerup = () => { board.onpointermove = null; board.classList.remove('drag'); if (state.project) { state.project.settings.clockXY = [parseFloat(board.style.left), parseFloat(board.style.top)]; api.dirty?.(); } };
+    };
+  }, 0);
   X.timersStatus = () => ({ clock: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }), show: show.running || show.acc ? fmt(showTime()) : '', timers: timers.filter(t => t.running || t.left < t.total).map(t => ({ name: t.name, left: fmt(Math.ceil(t.left)), done: t.left === 0 })) });
   function checkSchedules(d) {
     const list = state.project?.schedules || [];
@@ -240,8 +266,10 @@ export function createExtras(api) {
   X.baseline = () => { clearTimeout(snapT); if (state.project) lastSnap = JSON.stringify(state.project); };
   X.resetHistory = () => { undo.length = 0; redo.length = 0; lastSnap = state.project ? JSON.stringify(state.project) : ''; };
   const restore = (j) => { restoring = true; const keep = state.activeCat; api.setProject(JSON.parse(j)); state.activeCat = Math.min(keep, state.project.categories.length - 1); lastSnap = j; api.render(); setTimeout(() => { restoring = false; }, 400); };
-  X.undo = () => { clearTimeout(snapT); if (!undo.length) { status('Nada que deshacer'); return; } redo.push(JSON.stringify(state.project)); restore(undo.pop()); status('↶ Deshecho'); };
-  X.redo = () => { if (!redo.length) { status('Nada que rehacer'); return; } undo.push(JSON.stringify(state.project)); restore(redo.pop()); status('↷ Rehecho'); };
+  const flush = () => { clearTimeout(snapT); if (!state.project || restoring) return; const j = JSON.stringify(state.project); if (lastSnap && j !== lastSnap) { undo.push(lastSnap); if (undo.length > 60) undo.shift(); redo.length = 0; } lastSnap = j; };
+  X.canUndo = () => undo.length > 0; X.canRedo = () => redo.length > 0;
+  X.undo = () => { flush(); if (!undo.length) { status('Nada que deshacer'); return; } redo.push(JSON.stringify(state.project)); restore(undo.pop()); status('↶ Deshecho'); };
+  X.redo = () => { flush(); if (!redo.length) { status('Nada que rehacer'); return; } undo.push(JSON.stringify(state.project)); restore(redo.pop()); status('↷ Rehecho'); };
 
   // ---------------- Recientes ----------------
   X.recent = () => JSON.parse(localStorage.getItem('tsl.recent') || '[]');
@@ -253,12 +281,35 @@ export function createExtras(api) {
     if (rec) { rec.mr.stop(); return; }
     try {
       let stream, done = () => {};
+      const gainDb = Number(state.project.settings.recGain) || 0;
       if (source === 'mic') stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      else { const o = engine.output(source); if (!o?.ctx) throw new Error('salida no disponible'); ({ stream, done } = o.recordStream()); }
+      else if (source === 'pc') {
+        // Todo lo que suena en el PC (Windows). La imagen de pantalla que viene con ella se descarta.
+        const ds = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        ds.getVideoTracks().forEach(t => t.stop());
+        if (!ds.getAudioTracks().length) throw new Error('este equipo no deja capturar el sonido del PC');
+        stream = ds; done = () => ds.getTracks().forEach(t => t.stop());
+      } else if (source === 'all') {
+        // Todas las salidas del programa juntas, a nivel fijo (no les afecta el volumen de Windows).
+        const parts = [...engine.outputs.values()].filter(o => o.ctx).map(o => o.recordStream());
+        if (!parts.length) throw new Error('no hay salidas abiertas');
+        const mix = new AudioContext(); const dst = mix.createMediaStreamDestination();
+        parts.forEach(pt => mix.createMediaStreamSource(pt.stream).connect(dst));
+        stream = dst.stream; done = () => { parts.forEach(pt => pt.done()); mix.close(); };
+      } else { const o = engine.output(source); if (!o?.ctx) throw new Error('salida no disponible'); ({ stream, done } = o.recordStream()); }
+      // Nivel de grabación fijo: ganancia elegida + limitador a −1 dB para que nunca sature.
+      {
+        const ctx = new AudioContext(); const src = ctx.createMediaStreamSource(stream); const g = ctx.createGain(); g.gain.value = Math.pow(10, gainDb / 20);
+        const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+        const out = ctx.createMediaStreamDestination(); src.connect(g).connect(lim).connect(out);
+        const prevDone = done; done = () => { prevDone(); ctx.close(); };
+        if (source === 'mic') { const mic = stream; done = () => { mic.getTracks().forEach(t => t.stop()); ctx.close(); }; }
+        stream = out.stream;
+      }
       const chunks = []; const mr = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 256000 });
       mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       mr.onstop = async () => {
-        done(); if (source === 'mic') stream.getTracks().forEach(t => t.stop());
+        done();
         const t0 = rec.t0; rec = null; X.renderRec();
         const name = 'Grabación ' + new Date(t0).toLocaleTimeString('es-ES').replace(/:/g, '.');
         const data = await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer();
@@ -362,13 +413,16 @@ export function createExtras(api) {
       return;
     }
     b.dataset.n = String(timers.length);
+    const cp = state.project.settings.clockPos || 'off';
     b.innerHTML = `<div class="clock"><span id="clk">${new Date().toLocaleTimeString('es-ES')}</span></div>
+      <div class="inline"><span>Ver en pantalla</span><select id="clkPos" style="flex:1"><option value="off" ${cp === 'off' ? 'selected' : ''}>No</option><option value="top" ${cp === 'top' ? 'selected' : ''}>En la barra superior (si cabe)</option><option value="board" ${cp === 'board' ? 'selected' : ''}>Sobre los botones (arrástralo donde quieras)</option></select></div>
       <div class="li"><span>Cronómetro del show: <b id="shw">${st.show || '0:00'}</b></span><button type="button" id="shGo">${show.running ? '⏸' : '▶'}</button><button type="button" id="shRst">↺</button></div>
       <h4>Cuentas atrás</h4>
       ${timers.map((t, i) => `<div class="li timer" data-t="${i}"><span>${esc(t.name)} <b class="tl">${fmt(Math.ceil(t.left))}</b>${t.itemId ? ` → ${esc(findItem(t.itemId)?.name || '')}` : ''}</span><button type="button" data-tp="${i}">${t.running ? '⏸' : '▶'}</button><button type="button" data-tr="${i}">↺</button><button type="button" data-tx="${i}">✕</button></div>`).join('') || '<div class="hint">Sin cuentas atrás.</div>'}
       <div class="inline"><input type="text" id="tName" placeholder="Nombre (p. ej. Grupo 3)" style="flex:1"><input type="number" id="tMin" min="0.1" step="0.5" value="5" style="width:60px"> min</div>
       <div class="inline"><select id="tItem" style="flex:1">${api.itemOptions('', { empty: '— al llegar a cero, no lanzar nada —' })}</select><button type="button" id="tAdd">+ Añadir</button></div>
       <div class="hint">El reloj y las cuentas atrás también se ven en el móvil.</div>`;
+    $('#clkPos', b).onchange = (e) => { state.project.settings.clockPos = e.target.value; api.dirty?.(); X.renderClock(); };
     $('#shGo', b).onclick = () => { if (show.running) { show.acc = showTime(); show.running = false; } else { show.start = Date.now(); show.running = true; } X.renderTimes(); };
     $('#shRst', b).onclick = () => { show.acc = 0; show.running = false; X.renderTimes(); };
     $('#tAdd', b).onclick = () => { const m = Number($('#tMin', b).value) || 5; timers.push({ id: uid(), name: $('#tName', b).value.trim() || `Cuenta ${timers.length + 1}`, total: m * 60, left: m * 60, running: true, itemId: $('#tItem', b).value }); X.renderTimes(); };
@@ -403,9 +457,15 @@ export function createExtras(api) {
   };
   X.renderRec = () => {
     const b = box('rec'); if (!b) return;
-    b.innerHTML = `<label>Grabar desde</label><select id="recSrc" ${rec ? 'disabled' : ''}><option value="mic">🎤 Micrófono</option>${state.project.outputs.map(o => `<option value="${o.id}">🔊 Lo que suena por «${esc(o.name)}»</option>`).join('')}</select>
+    const rs = localStorage.getItem('tsl.recSrc') || 'all'; const rg = Number(state.project.settings.recGain) || 0;
+    b.innerHTML = `<label>Grabar desde</label><select id="recSrc" ${rec ? 'disabled' : ''}><option value="all">🎛 Todo lo que suena en el programa (nivel fijo)</option><option value="pc">🖥 Todo lo que suena en el PC (Windows)</option><option value="mic">🎤 Micrófono</option>${state.project.outputs.map(o => `<option value="${o.id}">🔊 Solo lo que suena por «${esc(o.name)}»</option>`).join('')}</select>
+      <div class="inline"><span>Nivel</span><input type="range" id="recGain" min="-12" max="12" step="1" value="${rg}" style="flex:1" ${rec ? 'disabled' : ''}><b id="recGainV">${rg > 0 ? '+' : ''}${rg} dB</b></div>
+      <div class="hint">Se graba siempre al mismo nivel aunque bajes el volumen de Windows, con un limitador a −1 dB para que no sature.</div>
       <button type="button" id="recGo" class="${rec ? 'danger' : ''}">${rec ? '■ Parar y crear botón' : '● Grabar'}</button>
       <div class="hint">${rec ? 'Grabando…' : 'La grabación se guarda en la carpeta del proyecto (subcarpeta «grabaciones») y aparece como un botón nuevo.'}</div>`;
+    $('#recSrc', b).value = [...$('#recSrc', b).options].some(o => o.value === rs) ? rs : 'all';
+    $('#recSrc', b).onchange = (e) => localStorage.setItem('tsl.recSrc', e.target.value);
+    $('#recGain', b).oninput = (e) => { state.project.settings.recGain = Number(e.target.value); $('#recGainV', b).textContent = (e.target.value > 0 ? '+' : '') + e.target.value + ' dB'; dirty(); };
     $('#recGo', b).onclick = () => X.record($('#recSrc', b).value);
   };
   X.renderVoice = async () => {
