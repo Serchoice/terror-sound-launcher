@@ -684,8 +684,10 @@ function renderPlayers() {
   const runs = [...sequencer.runs.values()];
   // Animación tipo «lower third»: la onda de un sonido que entra crece de izquierda a derecha; la del que
   // se va se recoge al revés (los que desaparecen de golpe dejan una copia que se recoge y se borra).
-  const ghosts = [...el.querySelectorAll('.player[data-pid]:not(.ghost)')].filter(r => !engine.players.has(Number(r.dataset.pid)));
-  const keepGhosts = () => { for (const g of ghosts) { const c = g.cloneNode(true); c.classList.add('ghost', 'leaving'); c.style.setProperty('--leave', '.45s'); el.appendChild(c); setTimeout(() => c.remove(), 520); } };
+  // Solo dejan copia los que se cortan de golpe (los que se funden ya se recogieron), y en su mismo sitio.
+  const rows = [...el.children];
+  const ghosts = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.matches('.player[data-pid]:not(.ghost):not(.leaving)') && !engine.players.has(Number(r.dataset.pid)));
+  const keepGhosts = () => { for (const { r, i } of ghosts) { const c = r.cloneNode(true); c.classList.remove('entering', 'noanim'); c.classList.add('ghost', 'leaving'); c.style.setProperty('--leave', '.6s'); c.style.setProperty('--ldelay', '0s'); el.insertBefore(c, el.children[i] || null); setTimeout(() => c.remove(), 650); } };
   if (!list.length && !runs.length) { el.innerHTML = '<div class="empty">Nada sonando</div>'; el.dataset.ids = ''; keepGhosts(); layoutPlaying(); return; }
   const ids = runs.map(r => 's' + r.seq.id).concat(list.map(p => p.id + (p.pausedAt != null ? 'p' : ''))).join(',') + '|' + engine.soloId;
   if (el.dataset.ids === ids) return;
@@ -846,7 +848,11 @@ function tick() {
       wv.dataset.dir = lv < 0.98 || p.stopping ? dir : '';
     }
     row.classList.toggle('stopping', p.stopping);
-    if (p.stopping && !row.classList.contains('leaving')) { row.classList.add('leaving'); row.style.setProperty('--leave', Math.max(0.35, (p.fadeStop?.secs || 0) / (p.rate || 1)) + 's'); }
+    if (p.stopping && !row.classList.contains('leaving')) {
+      // La salida sigue desde donde iba aunque la lista se redibuje (no vuelve a empezar).
+      if (!p._leaveAt) { p._leaveAt = performance.now(); p._leaveDur = Math.max(0.5, (p.fadeStop?.secs || 0) / (p.rate || 1)); }
+      row.classList.remove('entering'); row.style.setProperty('--leave', p._leaveDur + 's'); row.style.setProperty('--ldelay', -((performance.now() - p._leaveAt) / 1000) + 's'); row.classList.add('leaving');
+    }
   }
   for (const r of sequencer.runs.values()) {
     const row = document.querySelector(`.player[data-seq="${r.seq.id}"] .seqstep`);
