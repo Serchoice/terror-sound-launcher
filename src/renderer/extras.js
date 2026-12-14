@@ -285,7 +285,7 @@ export function createExtras(api) {
     ['recent', '📂 Proyectos recientes'],
   ];
   const openSet = new Set(JSON.parse(localStorage.getItem('tsl.moreOpen') || '["mix","time"]'));
-  X.panelOpen = (k) => !$('#morePanel')?.hidden && openSet.has(k);
+  X.panelOpen = (k) => !$('#moreDrop')?.hidden && openSet.has(k);
   X.renderPanel = () => {
     if (!state.project) return;
     const el = $('#morePanel'); if (!el) return;

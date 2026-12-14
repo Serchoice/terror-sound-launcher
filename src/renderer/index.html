@@ -25,6 +25,8 @@
         <button id="btnLook" title="Fondo de pantalla, iconos y aspecto">🖼 Aspecto</button>
         <button id="btnRemote" title="Mando desde el móvil (Android e iPhone)">📱 Mando</button>
         <button id="btnConfig" title="Configuración del proyecto, predeterminados, plantillas y compilar para otro PC">⚙</button>
+        <button id="btnMore" class="toggle" title="Vídeo, QLC+, OSC/MIDI, temporizadores, notas, grabar, historial…">➕ Más ▾</button>
+        <button id="btnShowMode" class="showmode-btn" title="Modo Show: pantalla limpia con volumen, luces, pausar y detener (Esc para salir)">🎭 Modo Show</button>
         <button id="btnSearch" title="Buscar y lanzar cualquier botón (Ctrl+F)">🔍</button>
         <button id="btnManual" title="Manual del programa (F1)">📖 Manual</button>
       </nav>
@@ -32,11 +34,13 @@
 
     <main class="workspace">
       <section class="board">
+        <video id="bgVideo" class="bg-video" muted loop playsinline hidden></video>
         <div class="tabs" id="tabs"></div>
         <div class="favbar" id="favBar" hidden></div>
         <div class="editbar" id="editBar" hidden></div>
         <div class="grid-wrap" id="gridWrap">
           <div class="grid" id="grid"></div>
+          <div class="main-playing" id="mainPlaying" hidden><div class="mp-h">🔊 Sonando</div></div>
           <div class="drop-hint" id="dropHint">Suelta aquí tus sonidos</div>
         </div>
       </section>
@@ -62,9 +66,9 @@
           <input type="range" id="masterVol" min="0" max="100" value="100">
           <div class="meters" id="meters"></div>
         </div>
-        <div class="sidetabs"><button id="tabPlaying" class="on">🔊 Sonando</button><button id="tabMore" title="Vídeo, QLC+, OSC/MIDI, temporizadores, notas, grabar, historial…">➕ Más</button></div>
+        <div class="sidetabs"><button id="tabPlaying" class="on">🔊 Sonando</button></div>
+        <div class="side-playing-note" id="sidePlayingNote" hidden>«Sonando» se muestra en el escritorio, debajo de los botones.</div>
         <div class="players" id="players"><div class="empty">Nada sonando</div></div>
-        <div class="more-panel" id="morePanel" hidden></div>
       </aside>
     </main>
 
@@ -74,6 +78,8 @@
     </footer>
   </div>
 
+  <div id="moreDrop" class="more-drop" hidden><div class="more-drop-h"><b>➕ Más</b><button type="button" id="moreClose" title="Cerrar">✕</button></div><div class="more-panel" id="morePanel"></div></div>
+  <div id="showMode" class="show-mode" hidden></div>
   <div id="huePanel" class="hue-panel" hidden></div>
   <div id="manual" class="manual" hidden></div>
   <div id="ctxMenu" class="ctx-menu" hidden></div>

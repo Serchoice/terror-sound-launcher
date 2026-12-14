@@ -117,7 +117,7 @@ app.whenReady().then(() => {
     const file = u.searchParams.get('p') || '';
     let st; try { st = fs.statSync(file); } catch { return new Response('no encontrado', { status: 404 }); }
     const ext = path.extname(file).slice(1).toLowerCase();
-    const type = { flac: 'audio/flac', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', m4a: 'audio/mp4', opus: 'audio/ogg', webm: 'audio/webm' }[ext] || 'application/octet-stream';
+    const type = { flac: 'audio/flac', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', m4a: 'audio/mp4', opus: 'audio/ogg', webm: 'audio/webm', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', ogv: 'video/ogg', mkv: 'video/x-matroska' }[ext] || 'application/octet-stream';
     const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
     const m = /bytes=(\d*)-(\d*)/.exec(req.headers.get('range') || '');
     const { Readable } = require('stream');
@@ -163,6 +163,10 @@ ipcMain.handle('read-file', async (_e, p) => {
 
 ipcMain.handle('file-exists', (_e, p) => fs.existsSync(p));
 ipcMain.handle('file-size', (_e, p) => { try { return fs.statSync(p).size; } catch { return 0; } });
+ipcMain.handle('pick-background', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Fondo de pantalla: imagen o vídeo', properties: ['openFile'], filters: [{ name: 'Imágenes y vídeos', extensions: [...IMG_EXT, 'mp4', 'webm', 'mov', 'm4v', 'mkv', 'ogv'] }, { name: 'Imágenes', extensions: IMG_EXT }, { name: 'Vídeos', extensions: ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'ogv'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
 ipcMain.handle('pick-image', async (_e, title) => {
   const r = await dialog.showOpenDialog(win, { title: title || 'Elegir imagen', properties: ['openFile'], filters: [{ name: 'Imágenes', extensions: IMG_EXT }] });
   return r.canceled ? null : r.filePaths[0];
@@ -214,6 +218,7 @@ ipcMain.handle('hue-lights', hueCall(async () => ({ lights: await hue.lights(tru
 ipcMain.handle('hue-start', hueCall((opts) => hue.start(opts)));
 ipcMain.handle('hue-stop', (_e, id, restore) => { hue.stop(id, restore !== false); return true; });
 ipcMain.handle('hue-set', (_e, id, st) => { hue.setLight(id, st); return true; });
+ipcMain.handle('hue-cap', (_e, pct) => hue.setCap(pct));
 ipcMain.handle('hue-stop-all', (_e, restore) => { hue.stopAll(restore !== false); return true; });
 
 // ---------- Tarjeta de sonido (Windows) ----------

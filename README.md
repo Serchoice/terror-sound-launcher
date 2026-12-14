@@ -60,6 +60,12 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.10
+- Show: varias pistas maestras fundidas entre sí, Pausar/Parar en el editor, marcas y cabezal arrastrables, seleccionar y duplicar eventos, volumen por evento, limitador (−0,5 a −6 dB), duración fija con fundido final y bucle fundido consigo mismo.
+- Botón del show con tiempo transcurrido/restante, etiqueta «🎬 show» en los botones que lanza y pestaña roja a la derecha para volver al show.
+- «Más» como desplegable en la barra superior; «Sonando» en el escritorio cuando hay pocos botones; animación tipo «lower third» al entrar y salir.
+- Vídeo como fondo de pantalla; proyecto estéreo o 5.1; Modo Show (volumen, luces, pausar, detener; Esc para salir).
+
 ## Novedades v0.9.1
 
 - **Guardar con el nombre del proyecto**: si cambias el nombre en ⚙ Configuración y guardas, la carpeta «proyecto _ nombre» y el `.tsl` pasan a llamarse igual (con sus sonidos e imágenes y las rutas al día). Si ya existe una carpeta con ese nombre, pregunta. Al guardar con el diálogo, el nombre que escribes es el del proyecto.

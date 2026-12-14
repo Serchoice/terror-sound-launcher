@@ -38,6 +38,29 @@ export const SHOW_ACTIONS = {
 };
 export const needsTarget = (a) => ['play', 'playFade', 'stop', 'fade', 'pause', 'next'].includes(a);
 
+// Tramos de las pistas maestras de un show: { item, start, dur, xfade } (los segundos de la línea de tiempo).
+// Admite el formato antiguo (una sola «master»).
+export function showMasters(show) {
+  if (Array.isArray(show.masters) && show.masters.length) return show.masters.filter(m => m && m.id);
+  return show.master ? [{ id: show.master, xfade: 0 }] : [];
+}
+export function trackDuration(item, engine) {
+  const info = engine?.info?.get(item.file); const full = info?.duration || 0;
+  const st = Number(item.start) || 0, en = Number(item.end) || 0;
+  return Math.max(0, (en > st ? en : full) - st);
+}
+export function showSegments(show, findItem, engine) {
+  const out = []; let t = 0;
+  for (const [k, m] of showMasters(show).entries()) {
+    const item = findItem(m.id); if (!item || item.type !== 'sound') continue;
+    const dur = Number(m.dur) || trackDuration(item, engine) || 0;
+    const xfade = k > 0 && out.length ? Math.max(0, Math.min(Number(m.xfade) || 0, dur / 2, out[out.length - 1].dur / 2)) : 0;
+    const start = out.length ? t - xfade : 0;
+    out.push({ item, start, dur, xfade }); t = start + dur;
+  }
+  return out;
+}
+
 const rand = (a, b) => { a = Math.max(0, Number(a) || 0); b = Math.max(a, Number(b) || 0); return a + Math.random() * (b - a); };
 
 export class Sequencer {
@@ -110,7 +133,8 @@ export class Sequencer {
       for (const t of run.timers) { clearTimeout(t); clearInterval(t); }
       if (run.resolveGo) run.resolveGo(false);
       this.runs.delete(seqId);
-      if (run.master) this.engine.stopPlayer(run.master.id, fadeSounds ? fade : 0.05);
+      for (const m of run.masters?.length ? run.masters : run.master ? [run.master] : []) if (this.engine.players.has(m.id)) this.engine.stopPlayer(m.id, fadeSounds ? fade : 0.05);
+      if (run.show) this.onShowEnd(seqId, run);
     }
     if (fadeSounds) this.engine.stopItem(seqId, fade);
     const kids = this.children.get(seqId); this.children.delete(seqId);
@@ -230,37 +254,85 @@ export class Sequencer {
   // ---------- Línea de tiempo del show ----------
   // Los eventos se disparan en su segundo exacto. Si hay pista maestra, el reloj
   // del show se sincroniza con ella (el relámpago cae justo en el trueno).
-  async startShow(show, { from = 0 } = {}) {
+  async startShow(show, { from = 0, fadeIn: loopIn = 0 } = {}) {
     if (this.runs.has(show.id)) this.stop(show.id, true, 0.05);
-    const events = [...(show.events || [])].sort((a, b) => a.t - b.t);
-    const run = { seq: show, show: true, idx: 0, loop: 0, timers: new Set(), cancelled: false, waitingGo: false, fired: new Set(), base: performance.now() - from * 1000, master: null, from };
+    // Duración fija opcional: lo que pase de ahí no suena y todo se funde al llegar.
+    const maxDur = Number(show.maxDur) > 0 ? Number(show.maxDur) : 0;
+    const endFade = Math.max(0, Number(show.endFade ?? 3) || 0);
+    // Bucle con fundido: la vuelta empieza antes de acabar y se funde con el final.
+    const loopFade = Number(show.repeat) === -1 ? Math.max(0, Number(show.loopFade) || 0) : 0;
+    const events = [...(show.events || [])].filter(e => !maxDur || e.t < maxDur).sort((a, b) => a.t - b.t);
+    const run = { seq: show, show: true, idx: 0, loop: 0, timers: new Set(), cancelled: false, waitingGo: false, fired: new Set(), base: performance.now() - from * 1000, master: null, masters: [], from, paused: false };
     events.forEach((e, i) => { if (e.t < from - 0.001) run.fired.add(i); });
     this.runs.set(show.id, run);
-    const master = show.master ? this.findItem(show.master) : null;
-    if (master && master.type === 'sound') {
-      const ps = await this.playItem({ ...master, start: (Number(master.start) || 0) + from, loop: false, autoFadeOut: false }, { parent: show.id });
-      run.master = ps?.[0] || null;
-    }
+    // Pistas maestras en orden; cada una entra fundiéndose con la anterior (crossfade).
+    const segs = showSegments(show, (id) => this.findItem(id), this.engine).filter(sg => !maxDur || sg.start < maxDur);
+    run.segs = segs;
+    // Limitador del show (techo en dB) mientras suena.
+    if (show.limit !== '' && show.limit != null) { run.limit = Number(show.limit); this.onLimit?.(show.id, run.limit); }
+    const startSeg = async (k, offset = 0) => {
+      const sg = segs[k]; if (!sg || run.cancelled) return;
+      sg.started = true;
+      const fadeIn = offset > 0 ? 0.05 : (k > 0 ? sg.xfade : loopIn);
+      const ps = await this.playItem({ ...sg.item, start: (Number(sg.item.start) || 0) + offset, loop: false, autoFadeOut: false }, { parent: show.id, fadeIn });
+      const p = ps?.[0] || null; sg.player = p; if (p) { run.masters.push(p); run.master = p; p.segStart = sg.start + offset; }
+      // La anterior se funde mientras entra esta.
+      if (k > 0 && sg.xfade > 0) { const prev = segs[k - 1]; if (prev.player && this.engine.players.has(prev.player.id)) this.engine.stopPlayer(prev.player.id, sg.xfade); }
+    };
+    for (let k = 0; k < segs.length; k++) { if (segs[k].start + segs[k].dur <= from) segs[k].started = true; }
+    const first = segs.findIndex(sg => !sg.started);
+    if (first >= 0 && segs[first].start <= from) await startSeg(first, from - segs[first].start);
     run.clock = () => {
-      if (run.master && this.engine.players.has(run.master.id) && !run.master.stopping) run.base = performance.now() - (from + run.master.position()) * 1000;
+      if (run.paused) return run.pausedAt;
+      const m = run.master;
+      if (m && this.engine.players.has(m.id) && !m.stopping && m.pausedAt == null) run.base = performance.now() - (m.segStart + m.position()) * 1000;
       return (performance.now() - run.base) / 1000;
     };
-    const duration = Math.max(Number(show.duration) || 0, events.length ? events[events.length - 1].t + 0.5 : 0);
-    run.duration = duration;
+    const lastSeg = segs[segs.length - 1];
+    const duration = Math.max(Number(show.duration) || 0, lastSeg ? lastSeg.start + lastSeg.dur : 0, events.length ? events[events.length - 1].t + 0.5 : 0);
+    run.duration = maxDur || duration;
     this.onChange();
     const iv = setInterval(() => {
       if (run.cancelled) return clearInterval(iv);
+      if (run.paused) return;
       const t = run.clock();
+      segs.forEach((sg, k) => { if (!sg.started && t >= sg.start) startSeg(k, Math.max(0, t - sg.start - 0.02)); });
       events.forEach((e, i) => { if (!run.fired.has(i) && e.t <= t) { run.fired.add(i); this.doAction(show.id, e); } });
-      const masterOn = run.master && this.engine.players.has(run.master.id);
-      if (t >= duration && !masterOn && run.fired.size >= events.length) {
+      if (loopFade && !run.looped && !run.cancelled && t >= run.duration - loopFade) {
+        // Traspaso: lo que suena se funde y arranca la siguiente vuelta fundiéndose a la vez.
+        run.looped = true; run.cancelled = true; clearInterval(iv);
+        const left = Math.max(0.05, Math.min(loopFade, run.duration - t));
+        for (const p of [...this.engine.players.values()]) if (p.parent === show.id && !p.stopping) this.engine.stopPlayer(p.id, left);
+        if (this.runs.get(show.id) === run) this.runs.delete(show.id);
+        this.startShow(show, { fadeIn: left });
+        return;
+      }
+      if (maxDur && !run.ending && t >= maxDur - endFade) {
+        run.ending = true; segs.forEach(sg => { sg.started = true; });
+        for (const p of [...this.engine.players.values()]) if (p.parent === show.id && !p.stopping) this.engine.stopPlayer(p.id, Math.max(0.05, maxDur - t));
+      }
+      const masterOn = run.masters.some(p => this.engine.players.has(p.id));
+      if (t >= run.duration && !masterOn && run.fired.size >= events.length && segs.every(sg => sg.started)) {
         clearInterval(iv);
-        if (this.runs.get(show.id) === run) { this.runs.delete(show.id); this.onChange(); }
+        if (this.runs.get(show.id) === run) { this.runs.delete(show.id); this.onShowEnd(show.id, run); this.onChange(); }
         if (Number(show.repeat) === -1 && !run.cancelled) this.startShow(show);
       }
     }, 8);
     run.timers.add(iv);
     return run;
   }
+  onShowEnd(id, run) { if (run.limit != null) this.onLimit?.(id, null); }
+  // Pausa / continúa un show: congela su reloj y pausa todo lo que suena desde él.
+  pauseShow(id, on = null) {
+    const run = this.runs.get(id); if (!run?.show) return false;
+    const want = on ?? !run.paused;
+    if (want === run.paused) return run.paused;
+    if (want) { run.pausedAt = run.clock(); run.paused = true; }
+    for (const p of [...this.engine.players.values()]) if ((p.parent === id || p.item.id === id) && !p.stopping) this.engine.pause(p.id, want);
+    if (!want) { run.base = performance.now() - run.pausedAt * 1000; run.paused = false; }
+    this.onChange();
+    return run.paused;
+  }
+  isPaused(id) { return !!this.runs.get(id)?.paused; }
   showTime(id) { const r = this.runs.get(id); return r?.show ? { t: r.clock(), duration: r.duration } : null; }
 }
