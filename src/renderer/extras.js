@@ -287,6 +287,7 @@ export function createExtras(api) {
   const openSet = new Set(JSON.parse(localStorage.getItem('tsl.moreOpen') || '["mix","time"]'));
   X.panelOpen = (k) => !$('#morePanel')?.hidden && openSet.has(k);
   X.renderPanel = () => {
+    if (!state.project) return;
     const el = $('#morePanel'); if (!el) return;
     el.innerHTML = SECTIONS.map(([k, t]) => `<details data-k="${k}" ${openSet.has(k) ? 'open' : ''}><summary>${t}</summary><div class="mbody" id="m-${k}"></div></details>`).join('');
     el.querySelectorAll('details').forEach(d => d.ontoggle = () => { if (d.open) openSet.add(d.dataset.k); else openSet.delete(d.dataset.k); localStorage.setItem('tsl.moreOpen', JSON.stringify([...openSet])); if (d.open) renderSection(d.dataset.k); });
@@ -355,7 +356,7 @@ export function createExtras(api) {
   X.renderTimes = (update) => {
     const b = box('time'); if (!b) return;
     const st = X.timersStatus();
-    if (update && b.dataset.n === String(timers.length)) {
+    if (update && b.dataset.n === String(timers.length) && $('#clk', b)) {
       $('#clk', b).textContent = new Date().toLocaleTimeString('es-ES'); $('#shw', b).textContent = fmt(showTime());
       timers.forEach((t, i) => { const r = b.querySelector(`[data-t="${i}"]`); if (r) { r.querySelector('.tl').textContent = fmt(Math.ceil(t.left)); r.classList.toggle('done', t.left === 0); r.querySelector('[data-tp]').textContent = t.running ? '⏸' : '▶'; } });
       return;

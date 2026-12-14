@@ -260,7 +260,9 @@ function isGenericDir(d) {
 function projectTarget(chosen) {
   const dir = path.dirname(chosen); const base = path.basename(chosen).replace(/\.tsl$/i, '');
   const folder = path.basename(dir).toLowerCase();
-  const own = folder === projFolderName(base).toLowerCase() || folder === safeName(base).toLowerCase() || (!isGenericDir(dir) && fs.existsSync(path.join(dir, 'sonidos')));
+  // Solo se reutiliza la carpeta elegida si ya es la de este proyecto (antes bastaba con que tuviera
+  // una subcarpeta «sonidos», y al guardar dentro de una biblioteca de sonidos no se creaba la carpeta).
+  const own = folder === projFolderName(base).toLowerCase() || folder === safeName(base).toLowerCase();
   const pdir = own ? dir : path.join(dir, projFolderName(base));
   fs.mkdirSync(pdir, { recursive: true });
   return path.join(pdir, safeName(base) + '.tsl');
@@ -277,8 +279,24 @@ ipcMain.handle('choose-dir', async (_e, title) => {
   const r = await dialog.showOpenDialog(win, { title: title || 'Elige una carpeta', defaultPath: app.getPath('desktop'), properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
-ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
-  let target = filePath;
+ipcMain.handle('save-project', async (_e, { filePath, data, saveAs, noRename }) => {
+  try { return await saveProjectFile({ filePath, data, saveAs, noRename }); }
+  catch (e) { return { error: e.message }; }
+});
+// Cambia el prefijo de las rutas del proyecto (al mover o renombrar su carpeta).
+function remapPaths(data, from, to) {
+  const fix = (p) => { if (!p || !path.isAbsolute(p)) return p; const rel = path.relative(from, p); return (!rel.startsWith('..') && !path.isAbsolute(rel)) ? path.join(to, rel) : p; };
+  for (const cat of data.categories || []) for (const it of cat.items || []) {
+    if (it.file) it.file = fix(it.file);
+    if (it.icon?.startsWith('img:')) it.icon = 'img:' + fix(it.icon.slice(4));
+    for (const t of it.tracks || []) if (t && typeof t === 'object' && t.file) t.file = fix(t.file);
+  }
+  if (data.settings?.background) data.settings.background = fix(data.settings.background);
+}
+// Copia una carpeta entera (cuando no se puede renombrar porque Windows tiene algún archivo abierto).
+function copyDir(from, to) { fs.cpSync(from, to, { recursive: true, errorOnExist: false, force: false }); }
+async function saveProjectFile({ filePath, data, saveAs, noRename }) {
+  let target = filePath; let moved = null; let renamedTo = null;
   if (!target || saveAs) {
     const nm = safeName(data?.name && data.name !== 'Sin título' ? data.name : 'Mi espectáculo');
     const r = await dialog.showSaveDialog(win, {
@@ -287,10 +305,42 @@ ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
     });
     if (r.canceled) return null;
     target = projectTarget(r.filePath);
+    // El nombre que escribes al guardar es el nombre del proyecto (y de su carpeta).
+    renamedTo = path.basename(target).replace(/\.tsl$/i, '');
+    data.name = renamedTo;
   } else if (isGenericDir(path.dirname(target))) {
     // Proyecto antiguo guardado suelto (Escritorio, Documentos…): pasa a su propia carpeta.
-    target = projectTarget(target);
+    target = projectTarget(path.join(path.dirname(target), safeName(data?.name && data.name !== 'Sin título' ? data.name : path.basename(target).replace(/\.tsl$/i, '')) + '.tsl'));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+  } else if (!noRename && data?.name && data.name !== 'Sin título') {
+    // Si le has cambiado el nombre al proyecto (⚙ Configuración), su carpeta y su archivo pasan a llamarse igual.
+    const dir = path.dirname(target); const want = safeName(data.name);
+    const curFolder = path.basename(dir); const curFile = path.basename(target).replace(/\.tsl$/i, '');
+    const ourFolder = /^proyecto _ /i.test(curFolder) || curFolder.toLowerCase() === curFile.toLowerCase();
+    const prefixed = /^proyecto _ /i.test(curFolder);
+    if (ourFolder && curFolder.replace(/^proyecto _ /i, '').toLowerCase() !== want.toLowerCase()) {
+      const newDir = path.join(path.dirname(dir), prefixed ? projFolderName(want) : want);
+      if (fs.existsSync(newDir)) {
+        const r = await dialog.showMessageBox(win, { type: 'question', message: `Ya existe la carpeta «${path.basename(newDir)}»`, detail: `${newDir}\n\n¿Guardar el proyecto «${data.name}» dentro de esa carpeta (sustituye el .tsl que haya con ese nombre) o seguir en la carpeta actual?`, buttons: ['Guardar en esa carpeta', 'Seguir en la carpeta actual'], defaultId: 1, cancelId: 1 });
+        if (r.response === 0) { copyDir(dir, newDir); moved = { from: dir, to: newDir }; }
+      } else {
+        try { fs.renameSync(dir, newDir); } catch { copyDir(dir, newDir); }
+        moved = { from: dir, to: newDir };
+      }
+      if (moved) {
+        remapPaths(data, moved.from, moved.to);
+        const oldInNew = path.join(newDir, path.basename(target));
+        target = path.join(newDir, want + '.tsl');
+        if (oldInNew !== target && fs.existsSync(oldInNew)) { try { fs.renameSync(oldInNew, target); } catch {} }
+        for (const ext of ['-prev.tsl']) { const o = path.join(newDir, curFile + ext); if (fs.existsSync(o)) { try { fs.renameSync(o, path.join(newDir, want + ext)); } catch {} } }
+      }
+    } else if (ourFolder && curFile.toLowerCase() !== want.toLowerCase()) {
+      // Misma carpeta, archivo con otro nombre: se renombra el .tsl.
+      const nt = path.join(dir, want + '.tsl');
+      if (!fs.existsSync(nt)) { try { fs.renameSync(target, nt); target = nt; } catch {} }
+    }
   }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
   // Copia de seguridad del guardado anterior (como «-prev» de Sound Show).
   if (fs.existsSync(target)) {
     const prev = target.replace(/\.tsl$/i, '') + '-prev.tsl';
@@ -307,8 +357,8 @@ ipcMain.handle('save-project', async (_e, { filePath, data, saveAs }) => {
   }
   if (out.settings?.background) out.settings.background = relOf(out.settings.background);
   fs.writeFileSync(target, JSON.stringify(out, null, 2), 'utf8');
-  return target;
-});
+  return (moved || renamedTo || target !== filePath) ? { filePath: target, moved, name: data.name } : target;
+}
 
 ipcMain.handle('open-project', async (_e, givenPath) => {
   let target = givenPath;

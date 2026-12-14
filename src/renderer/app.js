@@ -102,10 +102,36 @@ function dirty() {
 function renderTitle() {
   $('#projectName').textContent = (state.unsaved ? '● ' : '') + (state.project.name || 'Sin título') + (state.filePath ? ` — ${state.filePath}` : '') + (state.unsaved ? '  (sin guardar)' : '');
 }
+// Resultado de guardar: ruta, o { filePath, moved, name } si la carpeta del proyecto se ha creado,
+// renombrado o movido (se actualizan las rutas de sonidos e imágenes que había dentro).
+function applySaveResult(r) {
+  if (typeof r === 'string') return r;
+  if (r.name) state.project.name = r.name;
+  if (r.moved) {
+    const { from, to } = r.moved; const sep = from.includes('\\') ? '\\' : '/';
+    const fix = (x) => { if (!x) return x; const a = String(x); return a.toLowerCase().startsWith((from + sep).toLowerCase()) ? to + a.slice(from.length) : a; };
+    for (const it of allItems()) {
+      if (it.file) { const n = fix(it.file); if (n !== it.file) { engine.forget(it.file); it.file = n; } }
+      if (it.icon?.startsWith('img:')) it.icon = 'img:' + fix(it.icon.slice(4));
+      for (const t of it.tracks || []) if (t && typeof t === 'object' && t.file) t.file = fix(t.file);
+    }
+    const S = state.project.settings; if (S.background) S.background = fix(S.background);
+    applyBackground();
+  }
+  return r.filePath;
+}
 async function save(saveAs = false) {
   snapshotLibraryEffects();
-  const p = await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs });
-  if (!p) return;
+  let res;
+  try { res = await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs }); } catch (e) { res = { error: e.message }; }
+  if (!res) return;
+  if (res.error) {
+    status('✖ No se pudo guardar el proyecto: ' + res.error);
+    await window.tsl.confirm({ message: 'No se pudo guardar el proyecto', detail: `${state.filePath || ''}\n\n${res.error}\n\nPrueba con «Guardar como» (Ctrl+Mayús+S) en otra carpeta.`, buttons: ['Entendido'] });
+    return;
+  }
+  const p = applySaveResult(res);
+  const moved = typeof res === 'object' && res.moved;
   state.filePath = p; localStorage.setItem('tsl.lastProject', p); extras.addRecent(p);
   if (!state.project.name || state.project.name === 'Sin título') state.project.name = basename(p);
   markSaved(); dirty(); status('Proyecto guardado: ' + p);
@@ -113,15 +139,15 @@ async function save(saveAs = false) {
   // y enlazar el proyecto a esas copias. Se puede desactivar en ⚙ Configuración.
   if (state.project.settings.copyOnSave === false || state.project.settings.localCopy === 'off') return;
   const files = projectFiles();
-  if (!files.length) return;
+  if (!files.length) { status(`✔ Proyecto guardado: ${p}`); return; }
   const r = await window.tsl.syncProjectFiles({ projectFile: p, mode: state.project.settings.localCopy, files: files.map(f => ({ path: f.path, kind: f.kind })) });
   if (!r || r.error) { status('Proyecto guardado, pero no se pudieron copiar los archivos: ' + (r?.error || '')); return; }
   let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
   if (changed) {
-    await window.tsl.saveProject({ filePath: p, data: state.project, saveAs: false });
+    await window.tsl.saveProject({ filePath: p, data: state.project, saveAs: false, noRename: true });
     markSaved(); await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
   }
-  status(`✔ Proyecto guardado: ${p}${r.copied ? ` · ${r.copied} archivo(s) copiados a ${r.dir}` : ' · todos los archivos ya estaban en su carpeta'}${r.missing?.length ? ` · ⚠ ${r.missing.length} no encontrados` : ''}`);
+  status(`✔ Proyecto guardado: ${p}${moved ? ` · carpeta renombrada: ${moved.to}` : ''}${r.copied ? ` · ${r.copied} archivo(s) copiados a ${r.dir}` : ' · todos los archivos ya estaban en su carpeta'}${r.missing?.length ? ` · ⚠ ${r.missing.length} no encontrados` : ''}`);
 }
 // Antes de abrir otro proyecto: guardar el actual, cancelar o abrir sin guardar.
 async function askSaveChanges(msg = '¿Guardar el proyecto actual antes de abrir el otro?', yes = 'Guardar y abrir', no = 'Abrir sin guardar') {
@@ -193,7 +219,8 @@ async function rescueOtherDraft(asked) {
   if (!countItems(dp) && !disk) return;
   const r = await window.tsl.confirm({ message: `El proyecto «${dp.name || 'Sin título'}» tiene cambios sin guardar`, detail: `${d.filePath || '(nunca se guardó)'}\n\n¿Guardarlos antes de abrir el otro proyecto?`, buttons: ['Guardar cambios', 'Descartarlos'] });
   if (r !== 0) return;
-  const p = await window.tsl.saveProject({ filePath: d.filePath, data: dp, saveAs: !d.filePath });
+  const res = await window.tsl.saveProject({ filePath: d.filePath, data: dp, saveAs: !d.filePath });
+  const p = res && !res.error ? (typeof res === 'string' ? res : res.filePath) : null;
   if (p) status('✔ Cambios guardados en ' + p);
 }
 async function afterProjectChange() {
@@ -1971,7 +1998,8 @@ async function packProject() {
   const r = await window.tsl.packProject({ name: state.project.name || 'Proyecto', files: files.map(f => ({ path: f.path, kind: f.kind })), ask: true });
   if (!r || r.error) { if (r?.error) status('No se pudo compilar: ' + r.error); return; }
   files.forEach((f, i) => { if (r.map[i]) f.set(r.map[i]); });
-  const saved = await window.tsl.saveProject({ filePath: r.projectFile, data: p, saveAs: false });
+  const sv = await window.tsl.saveProject({ filePath: r.projectFile, data: p, saveAs: false, noRename: true });
+  const saved = typeof sv === 'string' ? sv : sv?.filePath;
   status(`📦 Proyecto compilado en ${r.dir} (${r.copied} archivos${r.missing.length ? `, ${r.missing.length} no encontrados` : ''}). Llévate esa carpeta y ábrela con «Abrir».`);
   await window.tsl.confirm({ message: 'Proyecto compilado', detail: `Carpeta: ${r.dir}\n\nCópiala entera al otro PC (USB, nube…) y abre «${saved?.split(/[\\/]/).pop()}» con el botón Abrir.${r.missing.length ? `\n\nNo se encontraron ${r.missing.length} archivo(s): ${r.missing.slice(0, 5).join(', ')}` : ''}`, buttons: ['Entendido'] });
 }
@@ -1988,7 +2016,7 @@ async function ensureLocalCopy() {
     if (!r || r.error) { if (r?.error) status('Copia local: ' + r.error); return; }
     let changed = 0; files.forEach((f, i) => { if (r.map[i] && r.map[i] !== f.path) { f.set(r.map[i]); engine.forget(f.path); changed++; } });
     if (changed) {
-      await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs: false });
+      await window.tsl.saveProject({ filePath: state.filePath, data: state.project, saveAs: false, noRename: true });
       markSaved(); await checkMissing(); render(); engine.preload(cat().items).then(renderGrid);
       status(`✔ ${r.copied} archivo(s) copiados a la carpeta del proyecto: ${r.dir}`);
     }
@@ -2436,9 +2464,11 @@ async function init() {
   $('#btnMonitor').onclick = () => toggleMonitor();
   $('#btnManual').onclick = () => openManual();
   $('#btnSearch').onclick = () => extras.search();
-  const sideTab = (more) => { $('#tabMore').classList.toggle('on', more); $('#tabPlaying').classList.toggle('on', !more); $('#players').hidden = more; $('#morePanel').hidden = !more; if (more) extras.renderPanel(); localStorage.setItem('tsl.sideTab', more ? 'more' : 'playing'); };
+  const sideTab = (more) => { $('#tabMore').classList.toggle('on', more); $('#tabPlaying').classList.toggle('on', !more); $('#players').hidden = more; $('#morePanel').hidden = !more; if (more && state.project) extras.renderPanel(); localStorage.setItem('tsl.sideTab', more ? 'more' : 'playing'); };
   $('#tabPlaying').onclick = () => sideTab(false); $('#tabMore').onclick = () => sideTab(true);
-  if (localStorage.getItem('tsl.sideTab') === 'more') sideTab(true);
+  // La pestaña «Más» se recuerda, pero se abre cuando ya hay proyecto: antes se dibujaba sin proyecto,
+  // el arranque se cortaba y el programa (o el proyecto abierto con doble clic) aparecía vacío.
+  const reopenMore = localStorage.getItem('tsl.sideTab') === 'more';
   $('#btnLights').onclick = () => normalLights();
   $('#btnHuePanel').onclick = () => toggleHuePanel();
   state.library = (await window.tsl.storeGet('efectos')) || [];
@@ -2489,6 +2519,7 @@ async function init() {
   if (!ok) { state.project = newProject(); state.savedJson = projJson(state.project); }
   await afterProjectChange();
   checkUnsaved(); renderTitle();
+  if (reopenMore) sideTab(true);
   const rc = remoteCfg(); if (rc.autostart) startRemote(rc);
   requestAnimationFrame(tick);
   // El mando móvil se actualiza aparte del dibujo de la ventana: así funciona aunque el PC
