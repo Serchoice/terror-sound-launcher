@@ -73,6 +73,13 @@
       const ico = src && mode !== 'bg' ? `<img class="pimg" src="${src}" alt="">` : it.icon ? `<span class="ico">${esc(it.icon)}</span>` : '';
       d.innerHTML = `${it.tag ? `<span class="tag">${esc(it.tag)}</span>` : ''}<span class="lbl ${mode}">${mode === 'bottom' ? '' : ico}<span class="nm">${esc(it.name)}</span>${mode === 'bottom' ? ico : ''}</span><div class="bar"></div>`;
       let t, long = false;
+      // Botones «mientras lo mantienes pulsado» (estrobo): empieza al pulsar y para al soltar.
+      if (it.hold) {
+        const rel = () => { if (!d.classList.contains('pressed')) return; d.classList.remove('pressed'); if (!editing) send({ cmd: 'release', id: it.id }); };
+        d.addEventListener('pointerdown', (e) => { e.preventDefault(); d.setPointerCapture?.(e.pointerId); d.classList.add('pressed'); if (editing) return; send({ cmd: 'hold', id: it.id }); });
+        d.addEventListener('pointerup', () => { if (editing) { d.classList.remove('pressed'); return openEditor(it); } rel(); });
+        d.addEventListener('pointercancel', rel); d.oncontextmenu = (e) => e.preventDefault(); g.appendChild(d); continue;
+      }
       d.addEventListener('pointerdown', (e) => { e.preventDefault(); d.classList.add('pressed'); long = false; if (editing) return; t = setTimeout(() => { long = true; send({ cmd: 'trigger', id: it.id, button: 'right' }); }, 550); });
       const up = () => { d.classList.remove('pressed'); clearTimeout(t); };
       d.addEventListener('pointerup', () => { up(); if (editing) return openEditor(it); if (!long) send({ cmd: 'trigger', id: it.id, button: 'left' }); });
