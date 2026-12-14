@@ -60,6 +60,14 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **📦 Compilar proyecto**: carpeta con el proyecto y copia de todos sus sonidos, imágenes y efectos, para llevarlo a otro PC. Si faltan sonidos, se buscan y reenlazan.
 - **Copia local automática**: los sonidos de discos externos se copian a «Escritorio › proyecto _ (nombre)» y el proyecto pasa a usar esa copia.
 
+## Novedades v0.9.1
+
+- **Guardar con el nombre del proyecto**: si cambias el nombre en ⚙ Configuración y guardas, la carpeta «proyecto _ nombre» y el `.tsl` pasan a llamarse igual (con sus sonidos e imágenes y las rutas al día). Si ya existe una carpeta con ese nombre, pregunta. Al guardar con el diálogo, el nombre que escribes es el del proyecto.
+- Guardar dentro de una carpeta cualquiera siempre crea «proyecto _ nombre» (antes no se creaba si esa carpeta tenía una subcarpeta «sonidos»).
+- **Arranque cortado** si se cerró el programa con la pestaña «Más» abierta: la ventana salía vacía y no se abría el proyecto del doble clic. Arreglado.
+- Si no se puede guardar, sale un aviso con el motivo (antes no pasaba nada).
+- Prueba: `TSL_TEST=1 xvfb-run -a electron --no-sandbox tests/smoke-v9-guardar.js <muestras>`.
+
 ## Novedades v0.9
 
 - **Proyecto vacío al abrirlo (arreglado)**: lo que añadías sin pulsar Guardar solo quedaba en el borrador interno, y el `.tsl` seguía vacío. Ahora el título marca ● «sin guardar», al cerrar pregunta si guardar, Abrir y Ctrl+O preguntan antes, y al abrir un proyecto con cambios sin guardar de la última vez ofrece recuperarlos.
