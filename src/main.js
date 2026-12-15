@@ -149,34 +149,73 @@ ipcMain.handle('pick-audio', async () => {
   return r.canceled ? [] : r.filePaths;
 });
 
-// ---------- Buscador de sonidos (v0.12) ----------
-// Índice en memoria de los archivos de audio de las carpetas elegidas en ⚙ Configuración. Se lee una vez
-// (y al pulsar «Volver a leer»); la búsqueda se hace en la ventana sobre esta lista, al instante.
-const soundIndex = new Map(); // carpeta -> { at, files }
-async function scanAudio(root, out, limit = 400000) {
-  const stack = [root];
-  while (stack.length && out.length < limit) {
-    const dir = stack.pop(); let ents;
-    try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
-    for (const e of ents) {
-      if (e.name.startsWith('.') || e.name === '$RECYCLE.BIN' || e.name === 'System Volume Information') continue;
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) stack.push(full);
-      else if (AUDIO_EXT.includes(path.extname(e.name).slice(1).toLowerCase())) out.push(full);
-    }
-  }
+// ---------- Buscador de sonidos (v0.12.1) ----------
+// Índice de los archivos de audio de las carpetas elegidas en ⚙ Configuración. Se guarda en disco
+// (buscador-indice.json): tras la primera lectura, abrir el buscador es instantáneo aunque los sonidos
+// estén en un disco externo lento. La lectura va en segundo plano y por partes: la ventana recibe los
+// archivos según aparecen ('sound-index-progress') y puede buscar desde el primer momento.
+const indexPath = () => path.join(app.getPath('userData'), 'buscador-indice.json');
+let soundIndex = null; // carpeta -> { at, files }
+function loadIndex() {
+  if (soundIndex) return soundIndex;
+  soundIndex = new Map();
+  try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(indexPath(), 'utf8')))) soundIndex.set(k, v); } catch {}
+  return soundIndex;
+}
+let saveT = null;
+const saveIndex = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { fs.writeFileSync(indexPath(), JSON.stringify(Object.fromEntries(soundIndex))); } catch {} }, 500); };
+const SKIP_DIRS = new Set(['$RECYCLE.BIN', 'System Volume Information', 'node_modules', '.git', 'Windows', 'ProgramData']);
+// Lectura con muchas carpetas a la vez (en discos lentos va bastante más rápido que una a una).
+async function scanAudio(root, onBatch, limit = 600000) {
+  const out = []; const queue = [root]; let active = 0; let batch = [];
+  const flush = () => { if (batch.length) { onBatch?.(batch); batch = []; } };
+  const flushT = setInterval(flush, 250);
+  await new Promise((resolve) => {
+    const next = () => {
+      if (!queue.length && !active) return resolve();
+      while (queue.length && active < 24 && out.length < limit) {
+        const dir = queue.shift(); active++;
+        fs.promises.readdir(dir, { withFileTypes: true }).then((ents) => {
+          for (const e of ents) {
+            if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+            const full = path.join(dir, e.name);
+            if (e.isDirectory()) queue.push(full);
+            else if (AUDIO_EXT.includes(path.extname(e.name).slice(1).toLowerCase())) { out.push(full); batch.push(full); }
+          }
+        }).catch(() => {}).finally(() => { active--; next(); });
+      }
+      if (!queue.length && !active) resolve();
+      if (out.length >= limit && !active) resolve();
+    };
+    next();
+  });
+  clearInterval(flushT); flush();
   return out;
 }
+const scanning = new Map(); // carpeta -> promesa
+function rescan(folder) {
+  if (scanning.has(folder)) return scanning.get(folder);
+  const send = (msg) => { if (win && !win.isDestroyed()) win.webContents.send('sound-index-progress', msg); };
+  send({ folder, start: true });
+  const job = scanAudio(folder, (files) => send({ folder, files })).then((files) => {
+    loadIndex().set(folder, { at: Date.now(), files }); saveIndex();
+    send({ folder, done: true, count: files.length });
+    scanning.delete(folder); return files;
+  });
+  scanning.set(folder, job); return job;
+}
+// Devuelve al instante lo que ya se conoce; las carpetas sin leer (o si se pide «volver a leer») se leen en segundo plano.
 ipcMain.handle('sound-index', async (_e, folders = [], force = false) => {
-  const t0 = Date.now(); const files = []; const missing = [];
+  const idx = loadIndex(); const files = []; const missing = []; const pending = [];
   for (const f of folders || []) {
     if (!f) continue;
     if (!fs.existsSync(f)) { missing.push(f); continue; }
-    let c = soundIndex.get(f);
-    if (!c || force) { c = { at: Date.now(), files: await scanAudio(f, []) }; soundIndex.set(f, c); }
-    files.push(...c.files);
+    const c = idx.get(f);
+    if (c) files.push(...c.files);
+    if (!c || force) { pending.push(f); rescan(f); }
+    else if (scanning.has(f)) pending.push(f);
   }
-  return { files: [...new Set(files)], missing, ms: Date.now() - t0 };
+  return { files: [...new Set(files)], missing, pending };
 });
 
 ipcMain.handle('pick-folder', async () => {
