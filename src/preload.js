@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('tsl', {
   pickFile: (o) => ipcRenderer.invoke('pick-file', o),
   pickMedia: () => ipcRenderer.invoke('pick-media'),
   saveRecording: (o) => ipcRenderer.invoke('save-recording', o),
+  streamdeckInfo: () => ipcRenderer.invoke('streamdeck-info'),
+  saveSdIcon: (o) => ipcRenderer.invoke('save-sd-icon', o),
   screenDisplays: () => ipcRenderer.invoke('screen-displays'),
   screenCmd: (c) => ipcRenderer.invoke('screen-cmd', c),
   onScreenEnded: (fn) => ipcRenderer.on('screen-ended', (_e, id) => fn(id)),

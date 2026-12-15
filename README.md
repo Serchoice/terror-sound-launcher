@@ -134,6 +134,12 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
 - Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.
 
+## v0.14
+- «Sonando» en el escritorio se aparta de las imágenes del tapiz y va por delante.
+- Copiar, pegar, copiar a y mover a otra categoría las imágenes del tapiz.
+- Stream Deck: órdenes `--boton=<id> [--derecho]`, `--parar`, `--fundir`, `--go` (segunda instancia, sin traer la ventana) y API del mando `GET /api/boton/<id>?k=CLAVE`, `/api/parar`, `/api/fundir`, `/api/go`. Diálogo «Llevar a Stream Deck…» con icono PNG 288×288.
+- Móvil: los nombres largos ya no empujan el icono fuera del botón.
+
 ## v0.13
 - Las ventanas de abrir recuerdan la última carpeta usada (por tipo) y el buscador recuerda la última búsqueda.
 - «Todos» en altavoces fijos (5 altavoces y subwoofer a la vez).

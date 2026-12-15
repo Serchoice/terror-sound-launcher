@@ -104,6 +104,21 @@ class RemoteServer {
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
       return fs.createReadStream(f).pipe(res);
     }
+    // API sencilla para Stream Deck (plugins «Web Requests», «API Ninja»…): GET o POST con la clave.
+    //   /api/boton/<id>[?b=derecho]  /api/parar  /api/fundir  /api/go
+    if (p.startsWith('/api/')) {
+      const ip = req.socket.remoteAddress; const f = this.failures.get(ip) || { n: 0, until: 0 };
+      const json = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+      if (Date.now() < f.until) return json(429, { ok: false, error: 'espera' });
+      if (!safeEqual(u.searchParams.get('k') || req.headers['x-tsl-key'] || '', this.key)) { f.n++; if (f.n >= 5) { f.until = Date.now() + 30000; f.n = 0; } this.failures.set(ip, f); return json(403, { ok: false, error: 'clave' }); }
+      const parts = p.split('/').filter(Boolean); let msg = null;
+      if (parts[1] === 'boton' && parts[2]) msg = { cmd: 'trigger', id: parts[2], button: /^(derecho|right)$/i.test(u.searchParams.get('b') || '') ? 'right' : 'left', from: 'Stream Deck' };
+      else if (parts[1] === 'parar') msg = { cmd: 'stopAll' };
+      else if (parts[1] === 'fundir') msg = { cmd: 'fadeAll' };
+      else if (parts[1] === 'go') msg = { cmd: 'go' };
+      if (!msg) return json(404, { ok: false, error: 'orden desconocida' });
+      this.onCommand(msg); return json(200, { ok: true });
+    }
     if (p === '/' || p === '') p = '/index.html';
     if (p === '/index.html') {
       // La página lleva la versión del programa: si el móvil tenía una antigua guardada, se recarga sola.

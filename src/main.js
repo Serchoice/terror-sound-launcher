@@ -30,8 +30,18 @@ const tslArg = (argv) => argv.slice(1).find(a => /\.tsl$/i.test(a) && fs.existsS
 let pendingOpen = tslArg(process.argv);
 // Una sola copia del programa: si ya está abierto, el doble clic en un .tsl lo abre en esa ventana.
 if (!process.env.TSL_TEST && !app.requestSingleInstanceLock()) app.quit();
+// Órdenes por línea de comandos (Stream Deck › Sistema › Abrir): --boton=<id> [--derecho], --parar, --fundir, --go.
+const cmdArg = (argv) => {
+  const a = argv.slice(1); const b = a.find(x => /^--boton=/.test(x));
+  if (b) return { cmd: 'trigger', id: b.slice(8).replace(/^"|"$/g, ''), button: a.includes('--derecho') ? 'right' : 'left', from: 'Stream Deck' };
+  if (a.includes('--parar')) return { cmd: 'stopAll' };
+  if (a.includes('--fundir')) return { cmd: 'fadeAll' };
+  if (a.includes('--go')) return { cmd: 'go' };
+  return null;
+};
 app.on('second-instance', (_e, argv) => {
   if (!win || win.isDestroyed()) return;
+  const c = cmdArg(argv); if (c) { win.webContents.send('remote-cmd', c); return; } // sin traer la ventana al frente
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
   const f = tslArg(argv); if (f) win.webContents.send('open-file', f);
@@ -651,6 +661,17 @@ ipcMain.handle('pick-media', async () => {
   return r.canceled ? [] : r.filePaths;
 });
 // Grabaciones: se guardan en la carpeta del proyecto (o en Documentos si aún no se ha guardado).
+// Stream Deck: la orden para la acción «Abrir» y los iconos de los botones (PNG 288×288).
+ipcMain.handle('streamdeck-info', () => ({ exe: process.execPath, packaged: app.isPackaged, app: app.isPackaged ? '' : path.join(__dirname, '..') }));
+ipcMain.handle('save-sd-icon', async (_e, { projectFile, name, data }) => {
+  try {
+    const base = projectFile ? path.dirname(projectFile) : path.join(app.getPath('documents'), 'Terror Sound Launcher');
+    const dir = path.join(base, 'iconos Stream Deck'); fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, safeName(name || 'boton') + '.png');
+    fs.writeFileSync(f, Buffer.from(String(data).replace(/^data:image\/png;base64,/, ''), 'base64'));
+    shell.showItemInFolder(f); return { path: f };
+  } catch (e) { return { error: e.message }; }
+});
 ipcMain.handle('save-recording', async (_e, { projectFile, name, data }) => {
   try {
     const base = projectFile ? path.dirname(projectFile) : path.join(app.getPath('documents'), 'Terror Sound Launcher');

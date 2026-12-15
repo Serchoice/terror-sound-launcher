@@ -546,6 +546,8 @@ function applyImgReserve(c) {
   const W = wrap.clientWidth; const r = imgReserve(c, W);
   g.style.marginLeft = r.left ? Math.max(0, r.left - 10) + 'px' : '';
   g.style.marginRight = r.right ? Math.max(0, r.right - 10) + 'px' : '';
+  // «Sonando» en el escritorio también se aparta de la imagen (y si aun así coincide, va por delante).
+  const mp = $('#mainPlaying'); if (mp) { mp.style.marginLeft = g.style.marginLeft; mp.style.marginRight = g.style.marginRight; }
 }
 function renderImages(c) {
   const wrap = $('#gridWrap'); if (!wrap) return;
@@ -584,8 +586,24 @@ function renderImages(c) {
     wrap.appendChild(d);
   }
 }
+function copyImageTo(im, target, move = false, from = null) {
+  const cp = move ? im : { ...structuredClone(im), id: uid() };
+  if (move && from) from.images = from.images.filter(x => x !== im);
+  target.images = target.images || []; target.images.push(cp); dirty(); render();
+  status(`🖼 Imagen ${move ? 'movida' : 'copiada'} a «${target.name}»`);
+}
+function pasteImage() {
+  if (!state.imgClip) return; const c = cat(); const cp = { ...structuredClone(state.imgClip), id: uid() };
+  if ((c.images || []).some(x => x.x === cp.x && x.y === cp.y)) { cp.x += 24; cp.y += 24; }
+  c.images = c.images || []; c.images.push(cp); dirty(); render(); status('🖼 Imagen pegada');
+}
 function imageMenu(e, c, im) {
+  const others = state.project.categories.filter(x => x !== c);
   showMenu(e, [
+    { label: '📋 Copiar imagen (pégala con clic derecho en otra categoría)', run: () => { state.imgClip = structuredClone(im); status('🖼 Imagen copiada: ve a otra categoría y clic derecho › Pegar imagen'); } },
+    { label: '⧉ Copiar a', sub: others.map(t => ({ label: (t.hidden ? '🔒 ' : '') + t.name, run: () => copyImageTo(im, t) })) },
+    { label: '➜ Mover a', sub: others.map(t => ({ label: (t.hidden ? '🔒 ' : '') + t.name, run: () => copyImageTo(im, t, true, c) })) },
+    '-',
     { label: `${im.keep !== false ? '☑' : '☐'} Mantener la proporción al redimensionar`, run: () => { im.keep = im.keep === false; dirty(); } },
     { label: im.front ? '⬇ Detrás: los botones le dejan sitio' : '⬆ Delante de los botones (encima, sin apartarlos)', run: () => { im.front = !im.front; dirty(); renderImages(c); } },
     { label: '↺ Tamaño original (proporción de la imagen)', run: () => { if (im.ratio) { im.h = Math.round(im.w / im.ratio); dirty(); renderImages(c); } } },
@@ -830,6 +848,7 @@ function padMenu(e, it) {
   const ac = state.attrClip; const sameType = ac && ac.type === (it.type || 'sound');
   showMenu(e, [
     { label: '✎ Editar…', run: () => editAny(it) },
+    { label: '🎛 Llevar a Stream Deck…', run: () => streamDeckDialog(it) },
     { label: '📋 Copiar <small>Ctrl+C</small>', run: () => copyItems([it.id]) },
     { label: '✂ Cortar <small>Ctrl+X</small>', run: () => copyItems([it.id], true) },
     { label: '⧉ Duplicar aquí', run: () => { placeItems(cat(), [it], { copy: true, before: it.id, pos: cat().layout === 'free' ? it.pos + 1 : null }); dirty(); render(); } },
@@ -844,9 +863,74 @@ function padMenu(e, it) {
     { label: '⧉ Copiar a', sub: others.map(c => ({ label: (c.hidden ? '🔒 ' : '') + c.name, run: () => { placeItems(c, [it], { copy: true }); dirty(); render(); status(`✔ Copia de «${it.name}» en «${c.name}»`); } })) },
   ].filter(x => !x.sub || x.sub.length));
 }
+// ---------------- Stream Deck ----------------
+// Dos formas, sin instalar nada raro: (1) acción «Sistema › Abrir» del propio Stream Deck con la orden
+// del programa (--boton=<id>), funciona siempre que la app esté abierta; (2) un plugin de peticiones web
+// («Web Requests», «API Ninja»…) con la dirección del mando (/api/boton/<id>), útil desde otro PC.
+async function sdIconPng(it) {
+  const S = 288; const cv = document.createElement('canvas'); cv.width = cv.height = S; const x = cv.getContext('2d');
+  x.fillStyle = it.color || '#891200'; x.fillRect(0, 0, S, S);
+  const g = x.createLinearGradient(0, 0, 0, S); g.addColorStop(0, 'rgba(255,255,255,.12)'); g.addColorStop(1, 'rgba(0,0,0,.45)'); x.fillStyle = g; x.fillRect(0, 0, S, S);
+  const icon = it.icon || ''; const hasIcon = !!icon;
+  const load = (src) => new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+  try {
+    if (icon.startsWith('img:')) {
+      const im = await load(mediaUrl(icon.slice(4)));
+      if (im) { const r = Math.max(S / im.width, S / im.height); const w = im.width * r, h = im.height * r; x.drawImage(im, (S - w) / 2, (S - h) / 2, w, h); x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(0, S - 90, S, 90); }
+    } else if (icon.startsWith('svg:') && SVG_ICONS[icon.slice(4)]) {
+      const im = await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="150" height="150">${SVG_ICONS[icon.slice(4)].svg}</svg>`));
+      if (im) x.drawImage(im, (S - 150) / 2, 30, 150, 150);
+    } else if (hasIcon) { x.font = '130px "Segoe UI Emoji", "Noto Color Emoji", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(icon, S / 2, 112); }
+  } catch {}
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'alphabetic'; x.shadowColor = '#000'; x.shadowBlur = 6;
+  const words = String(it.name || '').split(/\s+/);
+  // El nombre entero: si no cabe, la letra se hace más pequeña (y como mucho se recorta con «…»).
+  const maxL = hasIcon ? 2 : 4; let fs = hasIcon ? 38 : 54; let lines = [];
+  const wrap = () => { x.font = `800 ${fs}px Montserrat, sans-serif`; lines = []; let line = ''; for (const w of words) { const t = line ? line + ' ' + w : w; if (x.measureText(t).width > S - 24 && line) { lines.push(line); line = w; } else line = t; } if (line) lines.push(line); };
+  wrap(); while (lines.length > maxL && fs > 24) { fs -= 2; wrap(); }
+  const L = lines.slice(0, maxL); if (lines.length > maxL) L[maxL - 1] += '…'; const lh = fs * 1.1;
+  const y0 = hasIcon ? S - 22 - (L.length - 1) * lh : S / 2 - (L.length - 1) * lh / 2 + fs / 3;
+  L.forEach((t, i) => x.fillText(t, S / 2, y0 + i * lh, S - 16));
+  try { return cv.toDataURL('image/png'); } catch { return null; }
+}
+async function streamDeckDialog(it) {
+  const info = await window.tsl.streamdeckInfo();
+  const exe = `"${info.exe}"${info.app ? ` "${info.app}"` : ''}`;
+  const cmd = (extra) => `${exe} ${extra}`;
+  const r = await window.tsl.remoteInfo().catch(() => null);
+  const k = r?.running ? new URL(r.url).searchParams.get('k') : null;
+  const api = (path) => r?.running ? `http://127.0.0.1:${r.port}/api/${path}?k=${encodeURIComponent(k)}` : '';
+  const png = await sdIconPng(it);
+  const dlg = document.createElement('dialog'); dlg.className = 'modal wide';
+  const row = (label, val) => `<label>${label}</label><div class="inline"><input type="text" readonly value="${esc(val)}" style="flex:1;font-family:monospace;font-size:12px"><button type="button" data-copy="${esc(val)}">📋 Copiar</button></div>`;
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>🎛 Stream Deck: <em>${esc(it.name)}</em></header><div class="body"><div class="form">
+    <div class="full inline" style="gap:14px;align-items:flex-start">${png ? `<img src="${png}" width="96" height="96" style="border-radius:10px;flex:none">` : ''}
+      <div class="hint" style="flex:1">Para lanzar este botón desde tu Stream Deck:<br>
+      <b>1.</b> En la aplicación Stream Deck arrastra a una tecla la acción <b>Sistema › Abrir</b> (System › Open).<br>
+      <b>2.</b> En «Aplicación / archivo» pega la <b>orden</b> de abajo (con las comillas).<br>
+      <b>3.</b> En la tecla, «Elegir imagen desde archivo» y usa el icono que te guardo con <b>🖼 Guardar icono</b>.<br>
+      El programa tiene que estar abierto con este proyecto: la tecla lo lanza sin traer la ventana al frente.</div></div>
+    <h4 class="full">Orden para «Sistema › Abrir»</h4>
+    ${row('Pulsar el botón', cmd('--boton=' + it.id))}
+    ${row('Clic derecho', cmd('--boton=' + it.id + ' --derecho'))}
+    ${row('Parar todo', cmd('--parar'))}
+    ${row('Fundir todo', cmd('--fundir'))}
+    ${row('GO', cmd('--go'))}
+    <h4 class="full">Con un plugin de peticiones web (opcional)</h4>
+    ${r?.running ? row('Dirección (GET)', api('boton/' + it.id)) + `<label></label><div class="hint">Para plugins como «Web Requests» o «API Ninja» (gratis en Elgato Marketplace). Sirve también desde otro PC de la misma red cambiando 127.0.0.1 por la IP de este PC. Necesita el 📱 Mando encendido.</div>`
+      : `<label></label><div class="hint">Enciende el 📱 Mando y vuelve a abrir esta ventana para ver la dirección web (útil con plugins como «Web Requests» o desde otro PC).</div>`}
+  </div></div><footer><button type="button" data-a="icon">🖼 Guardar icono (PNG)</button><span style="flex:1"></span><button value="ok">Cerrar</button></footer></form>`;
+  document.body.appendChild(dlg);
+  dlg.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { await navigator.clipboard.writeText(b.dataset.copy).catch(() => {}); b.textContent = '✔ Copiado'; setTimeout(() => { b.textContent = '📋 Copiar'; }, 1500); });
+  dlg.querySelector('[data-a=icon]').onclick = async () => { if (!png) return status('No se pudo crear el icono'); const res = await window.tsl.saveSdIcon({ projectFile: state.filePath, name: it.name, data: png }); status(res.path ? '🖼 Icono guardado: ' + res.path : 'No se pudo guardar: ' + res.error); };
+  dlg.onclose = () => dlg.remove();
+  dlg.__sd = { png, cmd: cmd('--boton=' + it.id), api: api('boton/' + it.id) };
+  dlg.showModal(); return dlg;
+}
 function slotMenu(e, pos) {
   showMenu(e, [
     { label: '📥 Pegar aquí', disabled: !state.clip, run: () => pasteItems(pos) },
+    ...(state.imgClip ? [{ label: '🖼 Pegar imagen', run: pasteImage }] : []),
     { label: '+ Añadir botón aquí…', run: () => addChooser(pos) },
   ]);
 }
@@ -2965,7 +3049,7 @@ function publishStatus(playingItems) {
 function handleRemote(msg) {
   const fade = state.project.settings.defaultFade;
   switch (msg.cmd) {
-    case 'trigger': { const it = findItem(msg.id); if (it) trigger(it, msg.button === 'right' ? it.right : it.left, 'Móvil'); break; }
+    case 'trigger': { const it = findItem(msg.id); if (it) trigger(it, msg.button === 'right' ? it.right : it.left, msg.from || 'Móvil'); break; }
     case 'hold': { const it = findItem(msg.id); if (it) holdStart(it); break; }
     case 'release': { const it = findItem(msg.id); if (it) holdEnd(it); break; }
     case 'stopAll': stopEverything(0); break;
@@ -3306,6 +3390,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
+  window.__tsl = { streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }
 init();
