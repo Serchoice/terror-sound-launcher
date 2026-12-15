@@ -1,5 +1,6 @@
 // Terror Sound Launcher — interfaz
 // © Sergio Moral. Todos los derechos reservados.
+import { LiveMic } from './mic.js';
 import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } from './audio.js';
 import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSegments, trackDuration, eventSpans } from './sequencer.js';
 import { Lights } from './lights.js';
@@ -419,7 +420,7 @@ function renderGrid() {
     if (it.type === 'light') badges.push(`<span class="badge type" title="${esc(lights.label(it.hue?.effect))} · ${esc(lights.lightNames(it.hue?.lights))}">💡 LUZ</span>`);
     if (it.type === 'show') badges.push(`<span class="badge type" title="Línea de tiempo con ${it.events?.length || 0} eventos">🎬 SHOW ${it.events?.length || 0}</span>`);
     if (it.type === 'show') d.classList.add('is-show');
-    if (isExtraType(it.type)) badges.push(`<span class="badge type" title="${esc(EXTRA_TYPES[it.type].label)}">${EXTRA_TYPES[it.type].icon} ${esc(it.type === 'net' ? (it.netMode || 'osc').toUpperCase() : it.type === 'qlc' ? 'QLC+' : it.type === 'video' ? (/\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(it.file || '') ? 'IMAGEN' : 'VÍDEO') : it.type === 'playlist' ? 'LISTA ' + (it.tracks?.length || 0) : it.type === 'tts' ? 'VOZ' : it.type === 'run' ? 'PROGRAMA' : 'ENLACE')}</span>`);
+    if (isExtraType(it.type)) badges.push(`<span class="badge type" title="${esc(EXTRA_TYPES[it.type].label)}">${EXTRA_TYPES[it.type].icon} ${esc(it.type === 'net' ? (it.netMode || 'osc').toUpperCase() : it.type === 'qlc' ? 'QLC+' : it.type === 'video' ? (/\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(it.file || '') ? 'IMAGEN' : 'VÍDEO') : it.type === 'playlist' ? 'LISTA ' + (it.tracks?.length || 0) : it.type === 'tts' ? 'VOZ' : it.type === 'run' ? 'PROGRAMA' : it.type === 'mic' ? (it.micAction === 'onoff' ? 'MICRO' : it.micAction === 'mute' ? 'SILENCIO' : 'VOZ' + (it.hold ? ' ⏺' : '')) : 'ENLACE')}</span>`);
     if (it.fav) badges.push('<span class="badge" title="Favorito">⭐</span>');
     if (it.midi) badges.push(`<span class="badge" title="MIDI: ${esc(extras.midiName(it.midi))}">🎹</span>`);
     if (it.type === 'sound' && fxActive(it.fx)) badges.push('<span class="badge" title="Con efectos de audio">🎛</span>');
@@ -1353,7 +1354,10 @@ function applyLimit() {
   if (proj !== '' && proj != null) vals.push(Number(proj));
   engine.setLimit(vals.length ? Math.min(...vals) : null);
 }
+const mic = new LiveMic(engine);
+mic.onChange = () => { try { renderGrid(); } catch {} };
 extras = createExtras({
+  mic, channelNames,
   state, engine, sequencer, lights, findItem, allItems, status, dirty, esc, fmt, uid, basename,
   isActive: (it) => isActive(it), trigger: (it, a, how) => trigger(it, a, how), playItem: (it, o) => playItem(it, o), playSound: (it, o) => playItem(it, o),
   stopItem: (id, f) => stopItem(id, f), stopEverything: (f) => stopEverything(f), go: () => sequencer.go(), setMaster: (v) => setMaster(v),
@@ -3067,7 +3071,7 @@ function publishState() {
     lightCap: state.lightCap ?? 100, huePaired: !!lights.paired,
     categories: state.project.categories.filter(c => !c.hidden).map(c => ({
       name: c.name, color: c.color,
-      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? (it.icon.startsWith('svg:') ? SVG_ICONS[it.icon.slice(4)]?.alt || '' : it.icon) : '', hold: it.type === 'light' && !!it.hue?.hold, img: imgs[it.id] ? hash(imgs[it.id]) : '', iconMode: it.iconMode || 'bg', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : isExtraType(it.type) ? EXTRA_TYPES[it.type].icon : (it.key || ''),
+      items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? (it.icon.startsWith('svg:') ? SVG_ICONS[it.icon.slice(4)]?.alt || '' : it.icon) : '', hold: isHold(it), img: imgs[it.id] ? hash(imgs[it.id]) : '', iconMode: it.iconMode || 'bg', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : isExtraType(it.type) ? EXTRA_TYPES[it.type].icon : (it.key || ''),
         volume: it.volume, loop: !!it.loop, fadeIn: it.fadeIn, fadeOut: it.fadeOut, left: it.left, right: it.right })),
     })),
     actions: ACTIONS,
@@ -3266,13 +3270,14 @@ function setupKeys() {
 }
 
 // Botones de luz «mientras lo mantienes pulsado» (estrobos): se encienden al pulsar y paran al soltar.
-const isHold = (it) => it?.type === 'light' && !!it.hue?.hold;
+const isHold = (it) => (it?.type === 'light' && !!it.hue?.hold) || (it?.type === 'mic' && it.micAction === 'voice' && !!it.hold);
 function holdStart(it) {
+  if (it.type === 'mic') { extras.log?.(it, 'mantener'); return extras.micVoice(it, true); }
   if (state.monitor) { status('🎧 Monitorizando: las luces no se disparan'); return; }
   if (lights.isRunning(it.id)) return;
   extras.log?.(it, 'mantener'); lights.start(it.id, { ...it.hue, strobe: { ...(it.hue.strobe || {}), count: 0 } });
 }
-function holdEnd(it) { if (isHold(it)) lights.stop(it.id, true); }
+function holdEnd(it) { if (!isHold(it)) return; if (it.type === 'mic') return extras.micVoice(it, false); lights.stop(it.id, true); }
 window.addEventListener('keyup', (e) => {
   if (!state.project || document.querySelector('dialog[open]') || e.target.matches?.('input, select, textarea')) return;
   const k = normKey(e); const it = cat().items.find(x => x.key === k) || allItems().find(x => x.key === k);
@@ -3455,6 +3460,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
+  window.__tsl = { mic, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }
 init();

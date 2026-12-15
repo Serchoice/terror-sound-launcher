@@ -11,6 +11,7 @@ export const EXTRA_TYPES = {
   qlc: { label: 'QLC+ (luces DMX)', icon: '🎛', desc: 'Lanza o para una función de QLC+ (escena, chaser, show) o mueve un botón/deslizador de su consola virtual.' },
   net: { label: 'OSC / HTTP / MIDI', icon: '📡', desc: 'Envía un mensaje OSC, abre una dirección web (HTTP) o manda una nota/CC MIDI a otros aparatos y programas.' },
   run: { label: 'Ejecutar programa', icon: '🖥', desc: 'Abre un programa, un acceso directo o un archivo (por ejemplo, un vídeo en VLC).' },
+  mic: { label: 'Micrófono / cambio de voz', icon: '🎤', desc: 'Para el micrófono en directo (Más › Micrófono): cambia la voz de la actriz al pulsarlo (monstruo, fantasma, reverb…), o enciende y apaga el micrófono.' },
   link: { label: 'Enlace a otro botón', icon: '🔗', desc: 'Un botón que lanza otro botón (de cualquier categoría). Útil para tener a mano los favoritos.' },
 };
 export const isExtraType = (t) => t in EXTRA_TYPES;
@@ -23,7 +24,8 @@ export function newExtra(type, base) {
     qlc: { qlcMode: 'function', qlcId: '', qlcName: '', qlcAction: 'toggle', qlcValue: 255, color: '#16324f' },
     net: { netMode: 'osc', host: '127.0.0.1', port: 8000, address: '/tsl/1', args: '1', url: 'http://', method: 'GET', body: '', midiOut: '', midiType: 'note', midiCh: 1, midiNum: 60, midiVal: 127, color: '#33363a' },
     run: { file: '', args: '', color: '#1e1e1e' },
-    link: { target: '', color: '#4a4a4a' } }[type];
+    link: { target: '', color: '#4a4a4a' },
+    mic: { micAction: 'voice', hold: false, duration: 0, color: '#4a1060', fx: { ...FX_DEFAULT, ...FX_PRESETS.demonio } } }[type];
   return { ...base, type, name: EXTRA_TYPES[type].label, icon: EXTRA_TYPES[type].icon, left: 'toggle', right: 'stop', ...d };
 }
 
@@ -47,11 +49,31 @@ export function createExtras(api) {
     if (it.type === 'qlc') return qlcOn.has(it.id);
     if (it.type === 'link') { const t = findItem(it.target); return t && t.type !== 'link' ? api.isActive(t) : false; }
     if (it.type === 'playlist') return playlists.has(it.id) && !playlists.get(it.id).stopped;
+    if (it.type === 'mic') return it.micAction === 'onoff' ? api.mic.on : it.micAction === 'mute' ? !!api.mic.muted : api.mic.override?.id === it.id;
     return false;
   };
   const outDevice = (outId) => { const o = engine.output(outId); return o?.cfg?.deviceId || 'default'; };
+  // ---------------- Micrófono en directo ----------------
+  const micCfg = () => { const s = state.project.settings; s.mic ||= { deviceId: 'default', output: state.project.outputs[0]?.id, route: [], volume: 100, fxKey: '__soft', fx: { ...FX_DEFAULT, reverb: 15, reverbSize: 1.6 } }; return s.mic; };
+  X.micStart = async () => { const ok = await api.mic.start(micCfg()); status(ok ? `🎤 Micrófono abierto · retardo aprox. ${api.mic.latencyMs ?? '?'} ms` : '🎤 ' + api.mic.error); return ok; };
+  X.micStop = () => { api.mic.stop(); status('🎤 Micrófono cerrado'); };
+  let micT = 0;
+  X.micVoice = (it, on) => {
+    clearTimeout(micT);
+    if (!on) { if (api.mic.override?.id === it.id) api.mic.setOverride(null); api.renderGrid(); return; }
+    if (!api.mic.on) status('🎤 El micrófono está cerrado: ábrelo en Más › Micrófono (el cambio de voz queda preparado)');
+    api.mic.setOverride(it.id, it.fx || null, it.name); api.renderGrid();
+    if (Number(it.duration) > 0 && !it.hold) micT = setTimeout(() => X.micVoice(it, false), Number(it.duration) * 1000);
+  };
+  X.micMute = (on) => { api.mic.muted = on; api.mic.setVolume(on ? 0 : micCfg().volume); api.renderGrid(); };
   X.play = async (it, opts = {}) => {
     switch (it.type) {
+      case 'mic': {
+        if (it.micAction === 'onoff') { if (api.mic.on) X.micStop(); else await X.micStart(); }
+        else if (it.micAction === 'mute') X.micMute(!api.mic.muted);
+        else X.micVoice(it, api.mic.override?.id !== it.id);
+        if (X.panelOpen('mic')) X.renderMic(); return [];
+      }
       case 'video': {
         if (!it.file) { status('El botón de vídeo no tiene archivo'); return []; }
         const kind = IMG_RE.test(it.file) ? 'image' : 'video';
@@ -86,6 +108,7 @@ export function createExtras(api) {
   };
   X.stop = (id, fade = 0) => {
     const it = findItem(id); if (!it) return;
+    if (it.type === 'mic') { if (it.micAction === 'voice' && api.mic.override?.id === id) X.micVoice(it, false); else if (it.micAction === 'mute' && api.mic.muted) X.micMute(false); else if (it.micAction === 'onoff' && api.mic.on) X.micStop(); if (X.panelOpen('mic')) X.renderMic(); return; }
     if (it.type === 'video') { videoOn.delete(id); window.tsl.screenCmd({ op: 'stop', id, fade: fade || Number(it.fade) || 0 }); }
     else if (it.type === 'qlc' && it.qlcMode === 'function' && qlcOn.has(id)) { qlcOn.delete(id); window.tsl.qlcRun({ mode: 'function', id: it.qlcId, action: 'stop' }); }
     else if (it.type === 'playlist') { const st = playlists.get(id); if (st) st.stopped = true; playlists.delete(id); engine.stopItem(id, fade); }
@@ -327,6 +350,7 @@ export function createExtras(api) {
     ['screen', '🎞 Pantalla de vídeo e imágenes'],
     ['qlc', '🎛 QLC+ (luces DMX)'],
     ['io', '📡 OSC y MIDI'],
+    ['mic', '🎤 Micrófono en directo'],
     ['sd', '🎛 Stream Deck'],
     ['deps', '🧰 Programas complementarios'],
     ['time', '⏱ Reloj y temporizadores'],
@@ -346,7 +370,7 @@ export function createExtras(api) {
     el.querySelectorAll('details').forEach(d => d.ontoggle = () => { if (d.open) openSet.add(d.dataset.k); else openSet.delete(d.dataset.k); localStorage.setItem('tsl.moreOpen', JSON.stringify([...openSet])); if (d.open) renderSection(d.dataset.k); });
     for (const k of openSet) renderSection(k);
   };
-  const renderSection = (k) => ({ mix: X.renderMix, screen: X.renderScreen, qlc: X.renderQlc, io: X.renderIo, sd: X.renderSd, deps: X.renderDeps, time: X.renderTimes, sched: X.renderSched, notes: X.renderNotes, rec: X.renderRec, voice: X.renderVoice, hist: X.renderHistory, recent: X.renderRecent })[k]?.();
+  const renderSection = (k) => ({ mix: X.renderMix, screen: X.renderScreen, qlc: X.renderQlc, io: X.renderIo, mic: X.renderMic, sd: X.renderSd, deps: X.renderDeps, time: X.renderTimes, sched: X.renderSched, notes: X.renderNotes, rec: X.renderRec, voice: X.renderVoice, hist: X.renderHistory, recent: X.renderRecent })[k]?.();
   const box = (k) => $('#m-' + k);
 
   // Plugin de Stream Deck: instalarlo desde la app y ver si está conectado.
@@ -357,6 +381,38 @@ export function createExtras(api) {
       <div class="inline"><button type="button" id="sdInst" ${st.plugin ? '' : 'disabled title="Esta copia no lleva el plugin (solo va en el instalador)"'}>⬇ Instalar plugin de Stream Deck</button></div>
       <div class="hint">Al instalarlo, en la aplicación Stream Deck aparece la categoría <b>Terror Sound Launcher</b>: arrastra <b>Botón</b> a una tecla y elige el botón de la lista (se ilumina mientras suena). También hay Parar todo, Fundir todo, GO y los deslizadores <b>Volumen general</b> e <b>Intensidad de luces</b> (en un Stream Deck + van en los diales). Clic derecho en un botón › Llevar a Stream Deck… para la forma sin plugin.</div>`;
     const i = $('#sdInst', b); if (i) i.onclick = async () => { const r = await window.tsl.sdInstall(); status(r.ok ? '🎛 Abriendo el plugin: Stream Deck te preguntará si quieres instalarlo' : 'No se pudo abrir el plugin: ' + (r.error || 'no encontrado')); };
+  };
+  X.renderMic = async () => {
+    const b = box('mic'); if (!b) return; const m = api.mic; const c = micCfg();
+    let devs = []; try { devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch {}
+    const out = engine.output(c.output); const n = out?.channels || 2; const names = api.channelNames(n);
+    const presetOpts = (sel) => `<option value="">— Ninguno —</option><option value="__soft" ${sel === '__soft' ? 'selected' : ''}>🎙 Un poco de reverb (natural)</option>` + Object.entries(FX_PRESETS).map(([k, v]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('') + `<option value="__custom" ${sel === '__custom' ? 'selected' : ''}>🎛 Personalizado…</option>`;
+    b.innerHTML = `<div class="inline"><button type="button" id="micOn" class="${m.on ? 'danger' : ''}" style="flex:1;font-size:15px">${m.on ? '■ Cerrar micrófono' : '🎤 Abrir micrófono'}</button><button type="button" id="micMute" ${m.on ? '' : 'disabled'}>${m.muted ? '🔈 Activar' : '🔇 Silenciar'}</button></div>
+      <div class="micmeter"><i id="micLvl"></i></div>
+      <div class="hint" id="micInfo">${m.on ? `Abierto · retardo aprox. <b>${m.latencyMs ?? '?'} ms</b>${m.override ? ` · voz: <b>${esc(m.override.label)}</b>` : ''}` : m.error ? `<span style="color:var(--red)">${esc(m.error)}</span>` : 'Cerrado'}</div>
+      <label>Micrófono</label><select id="micDev"><option value="default">Predeterminado de Windows</option>${devs.filter(d => d.deviceId !== 'default').map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === c.deviceId ? 'selected' : ''}>${esc(d.label || 'Micrófono')}</option>`).join('')}</select>
+      <label>Sale por</label><select id="micOut">${state.project.outputs.map(o => `<option value="${o.id}" ${o.id === c.output ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+      <label>Altavoces</label><div class="chgrid" id="micRoute"><label style="font-weight:700;color:var(--orange)"><input type="checkbox" data-all ${c.route?.length === n ? 'checked' : ''}> Todos</label>${names.map((nm, i) => `<label><input type="checkbox" data-ch="${i}" ${c.route?.includes(i) ? 'checked' : ''}> ${nm}</label>`).join('')}</div>
+      <div class="hint">Sin marcar: ${n > 2 ? 'delanteros izquierdo y derecho' : 'los dos altavoces'}.</div>
+      <label>Volumen <b id="micVolV">${c.volume}%</b></label><input type="range" id="micVol" min="0" max="200" value="${c.volume}">
+      <label>Efecto base (siempre)</label><select id="micFx">${presetOpts(c.fxKey || (fxActive(c.fx) ? '__custom' : ''))}</select>
+      <div class="hint">Para cambiar la voz en un momento concreto, crea un botón <b>🎤 Micrófono / cambio de voz</b> (Añadir botón › Más tipos). Usa auriculares de diadema o corbata y aleja el micrófono de los altavoces para evitar acoples.</div>`;
+    const lvl = $('#micLvl', b); const tick = () => { if (!lvl.isConnected) return; lvl.style.width = Math.min(100, m.level() * 140) + '%'; lvl.classList.toggle('hot', m.level() > 0.9); requestAnimationFrame(tick); }; tick();
+    $('#micOn', b).onclick = async () => { if (m.on) X.micStop(); else await X.micStart(); X.renderMic(); api.renderGrid(); };
+    $('#micMute', b).onclick = () => { X.micMute(!m.muted); X.renderMic(); };
+    $('#micDev', b).onchange = async (e) => { c.deviceId = e.target.value; dirty(); if (m.on) { await X.micStart(); X.renderMic(); } };
+    $('#micOut', b).onchange = async (e) => { c.output = e.target.value; c.route = []; dirty(); if (m.on) await X.micStart(); X.renderMic(); };
+    const rb = $('#micRoute', b); const all = rb.querySelector('[data-all]');
+    const readR = () => { c.route = [...rb.querySelectorAll('input[data-ch]:checked')].map(x => Number(x.dataset.ch)); all.checked = c.route.length === n; dirty(); m.setRoute(c.route); };
+    rb.querySelectorAll('input[data-ch]').forEach(x => x.onchange = readR);
+    all.onchange = () => { rb.querySelectorAll('input[data-ch]').forEach(x => { x.checked = all.checked; }); readR(); };
+    $('#micVol', b).oninput = (e) => { c.volume = Number(e.target.value); $('#micVolV', b).textContent = c.volume + '%'; if (!m.muted) m.setVolume(c.volume); dirty(); };
+    $('#micFx', b).onchange = (e) => {
+      const v = e.target.value; c.fxKey = v;
+      if (v === '__custom') return X.fxDialog(c.fx || { ...FX_DEFAULT }, (fx) => { c.fx = fx; dirty(); m.setBaseFx(fx); });
+      c.fx = v === '' ? null : v === '__soft' ? { ...FX_DEFAULT, reverb: 15, reverbSize: 1.6 } : { ...FX_DEFAULT, ...FX_PRESETS[v] };
+      dirty(); m.setBaseFx(c.fx);
+    };
   };
   X.renderDeps = async () => {
     const b = box('deps'); if (!b) return; const st = await window.tsl.depsStatus();
@@ -581,6 +637,12 @@ export function createExtras(api) {
           <label>Salida MIDI</label><select name="midiOut"><option value="">La primera</option>${midi ? [...midi.outputs.values()].map(o => `<option value="${esc(o.id)}" ${o.id === it.midiOut ? 'selected' : ''}>${esc(o.name)}</option>`).join('') : ''}</select></div>`; break;
       case 'run': body = `<label>Programa o archivo</label><div class="inline"><span class="fileinfo fpath" style="flex:1;word-break:break-all">${esc(it.file || '—')}</span><button type="button" data-a="pickr">Elegir…</button></div>
         <label>Argumentos</label><input type="text" name="args" value="${esc(it.args || '')}" placeholder='--fullscreen "C:\\vídeos\\susto.mp4"'>`; break;
+      case 'mic': body = `<label>Al pulsar</label><select name="micAction"><option value="voice" ${it.micAction !== 'onoff' && it.micAction !== 'mute' ? 'selected' : ''}>Cambiar la voz del micrófono</option><option value="onoff" ${it.micAction === 'onoff' ? 'selected' : ''}>Abrir / cerrar el micrófono</option><option value="mute" ${it.micAction === 'mute' ? 'selected' : ''}>Silenciar / activar el micrófono</option></select>
+        <div class="full form sub" data-ma="voice">
+          <label>Voz</label><div class="inline"><select name="micPreset" style="flex:1"><option value="">— elige —</option>${Object.entries(FX_PRESETS).map(([k, v]) => `<option value="${k}" ${it.fx?.preset === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select><span class="fxsum hint">${fxActive(fx) ? 'con efectos' : 'sin efectos'}</span><button type="button" data-a="fx">🎛 Ajustar…</button></div>
+          <label>Duración</label><div class="inline"><label class="inline"><input type="checkbox" name="hold" ${it.hold ? 'checked' : ''}> Solo mientras se mantiene pulsado</label><input type="number" name="duration" min="0" step="0.5" value="${it.duration || 0}" style="width:70px"> s<span class="hint">0 = hasta volver a pulsar</span></div>
+          <label></label><div class="hint">Se pone encima del efecto base del micrófono (Más › Micrófono) con un fundido muy corto. Los cambios de tono (monstruo, fantasma…) añaden unos 20 ms de retardo.</div>
+        </div>`; break;
       case 'link': body = `<label>Botón enlazado</label><select name="target">${api.itemOptions(it.target, { exclude: it.id, empty: '— elige un botón —' })}</select>`; break;
     }
     dlg.innerHTML = `<form method="dialog" class="dlg"><header>${EXTRA_TYPES[it.type].icon} Editar <em>${esc(EXTRA_TYPES[it.type].label.toLowerCase())}</em></header>
@@ -598,6 +660,10 @@ export function createExtras(api) {
     $('[data-a=pickr]', dlg)?.addEventListener('click', async () => { const r = await window.tsl.pickFile({ title: 'Programa, acceso directo o archivo' }); if (r) { file = r; $('.fpath', dlg).textContent = r; if (!f.name.value || f.name.value === EXTRA_TYPES.run.label) f.name.value = api.basename(r); } });
     $('[data-a=fx]', dlg)?.addEventListener('click', () => X.fxDialog(fx, (v) => { fx = v; $('.fxsum', dlg).textContent = fxActive(fx) ? 'con efectos' : 'sin efectos'; }));
     if (it.type === 'tts') window.tsl.ttsVoices().then(vs => { if (f.voice) f.voice.innerHTML = `<option value="">Predeterminada de Windows</option>` + vs.map(v => `<option value="${esc(v.name)}" ${v.name === it.voice ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join(''); });
+    if (it.type === 'mic') {
+      const sh = () => { const v = dlg.querySelector('[data-ma=voice]'); v.hidden = f.micAction.value !== 'voice'; }; f.micAction.onchange = sh; sh();
+      f.micPreset.onchange = () => { if (!f.micPreset.value) return; fx = { ...FX_DEFAULT, ...FX_PRESETS[f.micPreset.value], preset: f.micPreset.value }; $('.fxsum', dlg).textContent = 'con efectos'; if (!f.name.value || f.name.value === EXTRA_TYPES.mic.label || Object.values(FX_PRESETS).some(p => p.label === f.name.value)) f.name.value = FX_PRESETS[f.micPreset.value].label; };
+    }
     if (it.type === 'net') { const sh = () => dlg.querySelectorAll('.sub').forEach(d => { d.hidden = d.dataset.m !== f.netMode.value; }); f.netMode.onchange = () => { sh(); if (f.netMode.value === 'midi') X.midiInit(); }; sh(); }
     if (it.type === 'qlc') { f.qlcPick.onchange = () => { if (f.qlcPick.value) f.qlcId.value = f.qlcPick.value; }; f.qlcMode.onchange = () => { const l = f.qlcMode.value === 'widget' ? qlcInfo.widgets : qlcInfo.functions; f.qlcPick.innerHTML = '<option value="">— elige —</option>' + l.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''); }; }
     const val = (n, d) => f[n] ? (f[n].type === 'checkbox' ? f[n].checked : f[n].type === 'number' || f[n].type === 'range' ? Number(f[n].value) : f[n].value) : d;
@@ -608,6 +674,7 @@ export function createExtras(api) {
       if (it.type === 'video' || it.type === 'run') o.file = file;
       if (it.type === 'playlist') o.tracks = tracks;
       if (it.type === 'tts') o.fx = fx;
+      if (it.type === 'mic') { o.micAction = f.micAction.value; o.hold = f.hold.checked; o.fx = fx; }
       return o;
     };
     dlg.querySelector('[data-a=test]').onclick = () => { const tmp = collect(); tmp.id = it.id; X.play(tmp); };
