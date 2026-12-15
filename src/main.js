@@ -149,6 +149,36 @@ ipcMain.handle('pick-audio', async () => {
   return r.canceled ? [] : r.filePaths;
 });
 
+// ---------- Buscador de sonidos (v0.12) ----------
+// Índice en memoria de los archivos de audio de las carpetas elegidas en ⚙ Configuración. Se lee una vez
+// (y al pulsar «Volver a leer»); la búsqueda se hace en la ventana sobre esta lista, al instante.
+const soundIndex = new Map(); // carpeta -> { at, files }
+async function scanAudio(root, out, limit = 400000) {
+  const stack = [root];
+  while (stack.length && out.length < limit) {
+    const dir = stack.pop(); let ents;
+    try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of ents) {
+      if (e.name.startsWith('.') || e.name === '$RECYCLE.BIN' || e.name === 'System Volume Information') continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) stack.push(full);
+      else if (AUDIO_EXT.includes(path.extname(e.name).slice(1).toLowerCase())) out.push(full);
+    }
+  }
+  return out;
+}
+ipcMain.handle('sound-index', async (_e, folders = [], force = false) => {
+  const t0 = Date.now(); const files = []; const missing = [];
+  for (const f of folders || []) {
+    if (!f) continue;
+    if (!fs.existsSync(f)) { missing.push(f); continue; }
+    let c = soundIndex.get(f);
+    if (!c || force) { c = { at: Date.now(), files: await scanAudio(f, []) }; soundIndex.set(f, c); }
+    files.push(...c.files);
+  }
+  return { files: [...new Set(files)], missing, ms: Date.now() - t0 };
+});
+
 ipcMain.handle('pick-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Importar carpeta como categoría', properties: ['openDirectory'] });
   if (r.canceled) return null;
@@ -399,7 +429,7 @@ ipcMain.handle('confirm', async (_e, { message, detail, buttons }) => {
 });
 
 // ---------- Datos del usuario comunes a todos los proyectos ----------
-const STORES = { efectos: 'biblioteca-efectos.json', plantillas: 'plantillas.json', predeterminado: 'proyecto-predeterminado.json' };
+const STORES = { buscador: 'buscador-sonidos.json', efectos: 'biblioteca-efectos.json', plantillas: 'plantillas.json', predeterminado: 'proyecto-predeterminado.json' };
 const storePath = (n) => path.join(app.getPath('userData'), STORES[n]);
 ipcMain.handle('store-get', (_e, n) => { if (!STORES[n]) return null; try { return JSON.parse(fs.readFileSync(storePath(n), 'utf8')); } catch { return null; } });
 ipcMain.handle('store-set', (_e, n, data) => { if (!STORES[n]) return false; fs.writeFileSync(storePath(n), JSON.stringify(data, null, 2)); return true; });

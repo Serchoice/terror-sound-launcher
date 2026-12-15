@@ -209,27 +209,69 @@ export function headerInfo(ab, size = 0) {
   return {};
 }
 // Fuente en streaming con la misma forma que un AudioBufferSourceNode.
+// Bucle con fundido (item.loopXfade): dos reproductores que se relevan; poco antes del final entra el
+// principio mientras el final se apaga, así la vuelta no se nota.
 function streamSource(ctx, url, item, start, end) {
-  const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto'; el.preservesPitch = false; el.src = url;
-  const node = ctx.createMediaElementSource(el);
-  node.channelCountMode = 'max';
+  const xf = item.loop ? Math.max(0, Number(item.loopXfade) || 0) : 0;
+  const mk = () => {
+    const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto'; el.preservesPitch = false; el.src = url;
+    const node = ctx.createMediaElementSource(el); node.channelCountMode = 'max';
+    const g = ctx.createGain(); g.channelCountMode = 'max'; node.connect(g);
+    return { el, node, g };
+  };
+  const out = ctx.createGain(); out.channelCountMode = 'max';
+  const A = mk(); A.g.connect(out);
+  const B = xf > 0 && end - start > 2 * xf + 0.5 ? mk() : null; if (B) { B.g.gain.value = 0; B.g.connect(out); }
+  let cur = A, other = B, xfading = false;
   let stopT = null, ended = false;
-  const finish = () => { if (ended) return; ended = true; el.pause(); clearInterval(watch); try { node.disconnect(); } catch {} el.removeAttribute('src'); el.load(); src.onended?.(); };
+  const finish = () => {
+    if (ended) return; ended = true; clearInterval(watch);
+    for (const x of [A, B]) if (x) { x.el.pause(); try { x.node.disconnect(); x.g.disconnect(); } catch {} x.el.removeAttribute('src'); x.el.load(); }
+    src.onended?.();
+  };
   const watch = setInterval(() => {
-    if (el.currentTime >= end - 0.01) { if (item.loop) el.currentTime = start; else finish(); }
+    const el = cur.el;
+    if (B && !xfading && !el.paused && el.currentTime >= end - xf - 0.02) {
+      xfading = true; const rate = el.playbackRate || 1; const secs = xf / rate; const t = ctx.currentTime;
+      other.el.playbackRate = rate; other.el.currentTime = start; other.el.play().catch(() => {});
+      cur.g.gain.cancelScheduledValues(t); cur.g.gain.setValueAtTime(1, t); cur.g.gain.linearRampToValueAtTime(0, t + secs);
+      other.g.gain.cancelScheduledValues(t); other.g.gain.setValueAtTime(0, t); other.g.gain.linearRampToValueAtTime(1, t + secs);
+      const old = cur; cur = other; other = old;
+      setTimeout(() => { if (!ended) old.el.pause(); xfading = false; }, secs * 1000 + 60);
+      return;
+    }
+    if (!B && el.currentTime >= end - 0.01) { if (item.loop) el.currentTime = start; else finish(); }
   }, 20);
-  el.onended = () => { if (item.loop) { el.currentTime = start; el.play().catch(() => {}); } else finish(); };
+  for (const x of [A, B]) if (x) x.el.onended = () => { if (x !== cur) return; if (item.loop) { x.el.currentTime = start; x.el.play().catch(() => {}); } else finish(); };
   const src = {
-    element: el, onended: null, playbackRate: { value: 1 },
-    connect: (n) => node.connect(n),
+    get element() { return cur.el; }, onended: null, playbackRate: { value: 1 },
+    connect: (n) => out.connect(n),
     start: (_when, offset) => {
-      el.playbackRate = src.playbackRate.value;
+      const el = cur.el; el.playbackRate = src.playbackRate.value;
       const go = () => { el.currentTime = offset || 0; el.play().catch(() => finish()); };
       if (el.readyState >= 1) go(); else el.addEventListener('loadedmetadata', go, { once: true });
     },
     stop: (when) => { clearTimeout(stopT); const ms = Math.max(0, (when - ctx.currentTime) * 1000); stopT = setTimeout(finish, ms); },
   };
   return src;
+}
+// Bucle con fundido en un sonido cargado en memoria: se prepara una copia en la que el final ya va
+// fundido con el principio. Suena entera la primera vez y luego repite desde xf hasta el final (periodo
+// = duración − xf), de modo que cada vuelta entra fundiéndose sin corte.
+const xfCache = new WeakMap();
+function loopXfadeBuffer(ctx, buf, start, end, xf) {
+  const key = `${start}|${end}|${xf}`; let m = xfCache.get(buf); if (!m) { m = new Map(); xfCache.set(buf, m); }
+  if (m.has(key)) return m.get(key);
+  const sr = buf.sampleRate; const s0 = Math.floor(start * sr); const L = Math.max(1, Math.floor((end - start) * sr)); const X = Math.max(1, Math.floor(xf * sr)); const P = L - X;
+  const out = ctx.createBuffer(buf.numberOfChannels, L, sr);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const a = buf.getChannelData(c), o = out.getChannelData(c);
+    o.set(a.subarray(s0, s0 + L));
+    // Últimos X: la cola se apaga y el principio entra (curvas de igual potencia).
+    for (let i = 0; i < X; i++) { const k = i / X; const tail = a[s0 + P + i] || 0, head = a[s0 + i] || 0; o[P + i] = tail * Math.cos(k * Math.PI / 2) + head * Math.sin(k * Math.PI / 2); }
+  }
+  const r = { buffer: out, loopStart: X / sr, loopEnd: L / sr, period: P / sr };
+  m.set(key, r); return r;
 }
 
 // ---------- Efectos de audio (v0.8) ----------
@@ -410,14 +452,19 @@ export class AudioEngine {
     const endRaw = Number(item.end) > 0 ? Math.min(Number(item.end), total) : total;
     const end = endRaw > start ? endRaw : total;
     const src = buf ? ctx.createBufferSource() : streamSource(ctx, mediaUrl((await this.prepare(item.file)).path), item, start, end);
-    if (buf) src.buffer = buf;
+    // (el bucle con fundido usa su propia copia del sonido: se asigna más abajo)
+    const lxf0 = item.loop && buf ? Math.max(0, Number(item.loopXfade) || 0) : 0;
+    if (buf && !(lxf0 > 0 && end - start > 2 * lxf0 + 0.1)) src.buffer = buf;
     // Variación aleatoria (gritos y golpes que no suenan siempre igual).
     const vp = Math.max(0, Number(item.varyPitch) || 0) / 100;
     const vv = Math.max(0, Number(item.varyVol) || 0);
     const fx = item.fx && fxActive(item.fx) ? item.fx : null;
     const rate = (Number(item.speed) > 0 ? Number(item.speed) : 1) * (1 + (Math.random() * 2 - 1) * vp) * (fx && Number(fx.pitch) ? Math.pow(2, Number(fx.pitch) / 12) : 1);
     src.playbackRate.value = rate;
-    if (item.loop && buf) { src.loop = true; src.loopStart = start; src.loopEnd = end; }
+    const lxf = item.loop && buf ? Math.max(0, Number(item.loopXfade) || 0) : 0;
+    const xfl = lxf > 0 && end - start > 2 * lxf + 0.1 ? loopXfadeBuffer(ctx, buf, start, end, lxf) : null;
+    if (xfl) { src.buffer = xfl.buffer; src.loop = true; src.loopStart = xfl.loopStart; src.loopEnd = xfl.loopEnd; }
+    else if (item.loop && buf) { src.loop = true; src.loopStart = start; src.loopEnd = end; }
 
     const gain = ctx.createGain();
     // La ganancia conserva todos los canales del archivo (5.1 -> 6 canales).
@@ -491,11 +538,12 @@ export class AudioEngine {
         if (this.pausedAt != null) return this.pausedAt;
         if (this.src.element) return Math.max(0, this.src.element.currentTime - start);
         const el = (ctx.currentTime - this.startCtx) * this.rate;
+        if (this.xfl) return el < this.duration ? el : this.xfl.loopStart + ((el - this.xfl.loopStart) % this.xfl.period);
         if (item.loop) return this.duration > 0 ? (el % this.duration) : 0;
         return Math.min(el, this.duration);
       },
     };
-    player.buf = buf; player.volPct = Number(volPct); player.mix = mix; player.fx = fxChain;
+    player.buf = buf; player.xfl = xfl; player.volPct = Number(volPct); player.mix = mix; player.fx = fxChain;
     // Para dibujar el fundido en la forma de onda: entrada (s) y salida automática al final.
     player.fadeIn = fadeIn; player.autoFade = (!item.loop && Number(item.fadeOut) > 0 && item.autoFadeOut) ? Number(item.fadeOut) : 0;
     src.onended = player.onEnd = () => {
@@ -510,7 +558,7 @@ export class AudioEngine {
       }
       this.players.delete(id); this.updateMix(); this.onChange();
     };
-    if (item.loop) src.start(now, start); else src.start(now, start, end - start);
+    if (xfl) src.start(now, 0); else if (item.loop) src.start(now, start); else src.start(now, start, end - start);
     player.stream = !buf;
     // Fundido de salida automático al final (si el sonido lo tiene configurado).
     const fo = Number(item.fadeOut) || 0;
@@ -570,12 +618,13 @@ export class AudioEngine {
   restartAt(p, pos) {
     const ctx = p.out.ctx; const now = ctx.currentTime;
     const old = p.src; old.onended = null; try { old.stop(); old.disconnect(); } catch {}
-    const src = ctx.createBufferSource(); src.buffer = p.buf; src.playbackRate.value = p.rate;
-    if (p.item.loop) { src.loop = true; src.loopStart = p.offset; src.loopEnd = p.end; }
+    const src = ctx.createBufferSource(); src.buffer = p.xfl ? p.xfl.buffer : p.buf; src.playbackRate.value = p.rate;
+    if (p.xfl) { src.loop = true; src.loopStart = p.xfl.loopStart; src.loopEnd = p.xfl.loopEnd; }
+    else if (p.item.loop) { src.loop = true; src.loopStart = p.offset; src.loopEnd = p.end; }
     src.connect(p.gain); src.onended = p.onEnd; p.src = src;
     // Quita el fundido automático programado para el final antiguo.
     p.gain.gain.cancelScheduledValues(now); p.gain.gain.setValueAtTime(this.soloId && this.soloId !== p.id ? 0 : p.target, now);
-    if (p.item.loop) src.start(now, p.offset + pos); else src.start(now, p.offset + pos, p.end - p.offset - pos);
+    if (p.xfl) src.start(now, pos); else if (p.item.loop) src.start(now, p.offset + pos); else src.start(now, p.offset + pos, p.end - p.offset - pos);
     p.startCtx = now - pos / p.rate;
   }
   // Pausa y continuar.

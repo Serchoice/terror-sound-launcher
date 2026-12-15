@@ -123,3 +123,13 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Biblioteca de efectos**: gestionar (renombrar, borrar varios, exportar) y aviso para sobrescribir si el nombre ya existe (también en importar y plantillas).
 - **Mando móvil**: el botón que suena se ilumina y «Sonando» se actualiza aunque el PC esté minimizado; menú ☰ que se cierra; control en directo de cada sonido (forma de onda, volumen, velocidad, solo, fundir, parar); **✎ Editar** botones desde el móvil; elegir la red del QR para usarlo con la **zona wifi del móvil** cuando no hay wifi.
 - Prueba: `xvfb-run -a electron --no-sandbox tests/smoke-v6.js <carpeta con estereo.wav, mono.wav, prueba-5.1.wav y video.mp4>`.
+
+## Novedades v0.12
+
+- **Copiar y pegar atributos** (clic derecho en modo edición): todo lo de un botón menos su sonido, para pegarlo en otros.
+- **🔍 Buscar sonido tecleando** al añadir un botón, al instante y con escucha al pasar el ratón. Las carpetas se eligen en ⚙ Configuración y valen para todos los proyectos.
+- **Editor de forma de onda** con Reproducir / Pausa (Espacio), Parar y línea blanca que se mueve también mientras suena.
+- **Bucle con fundido**: el final se funde con el principio (1-2 s) para que la vuelta no se note. También en pistas largas.
+- **Luz Hue con pestañas** «Efecto de luz» y «Luz fija» (color e intensidad).
+- **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
+- Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.

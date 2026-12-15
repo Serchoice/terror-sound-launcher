@@ -49,6 +49,15 @@ export function trackDuration(item, engine) {
   const st = Number(item.start) || 0, en = Number(item.end) || 0;
   return Math.max(0, (en > st ? en : full) - st);
 }
+// Lo que dura cada sonido que lanza un evento del show (para la línea de tiempo y la duración del show).
+export function eventSpans(events, findItem, engine) {
+  return events.map(e => {
+    if (!['play', 'playFade'].includes(e.action)) return null;
+    const it = findItem(e.target); if (!it || it.type !== 'sound') return null;
+    const sp = Number(it.speed) > 0 ? Number(it.speed) : 1;
+    return { item: it, dur: trackDuration(it, engine) / sp, loop: !!it.loop };
+  });
+}
 export function showSegments(show, findItem, engine) {
   const out = []; let t = 0;
   for (const [k, m] of showMasters(show).entries()) {
@@ -188,8 +197,13 @@ export class Sequencer {
     if (target && target.type === 'sound' && st.vol != null && st.vol !== '' && ['play', 'playFade'].includes(st.action)) target = { ...target, volume: Number(st.vol) };
     try {
       switch (st.action) {
-        case 'play': return target ? await this.playItem(target, { parent: owner }) : [];
-        case 'playFade': return target ? await this.playItem(target, { parent: owner, fadeIn: Number(st.fade) || 2 }) : [];
+        case 'play': case 'playFade': {
+          if (!target) return [];
+          const ps = [].concat(await this.playItem(target, { parent: owner, ...(st.action === 'playFade' && !(st.at > 0) ? { fadeIn: Number(st.fade) || 2 } : st.at > 0 ? { fadeIn: 0.05 } : {}) }) || []).filter(Boolean);
+          // Empezar a mitad (probar un show desde el cabezal): cada sonido salta a su punto.
+          if (st.at > 0) for (const p of ps) if (p?.id != null && this.engine.players.has(p.id)) this.engine.seek(p.id, st.at * (p.rate || 1));
+          return ps;
+        }
         case 'master': case 'tab': case 'black': case 'pause': case 'next': this.extra(owner, st); break;
         case 'stop': if (target) this.stopItem(target.id, 0); break;
         case 'fade': if (target) this.stopItem(target.id, Number(st.fade) || 2); break;
@@ -262,9 +276,21 @@ export class Sequencer {
     // Bucle con fundido: la vuelta empieza antes de acabar y se funde con el final.
     const loopFade = Number(show.repeat) === -1 ? Math.max(0, Number(show.loopFade) || 0) : 0;
     const events = [...(show.events || [])].filter(e => !maxDur || e.t < maxDur).sort((a, b) => a.t - b.t);
+    // Antes de calcular tiempos, lee la duración de las pistas que aún no se conocen (si no, una pista
+    // maestra sin leer duraba «0 s» y el show se saltaba la maestra o acababa enseguida).
+    const need = [...showMasters(show).map(m => this.findItem(m.id)), ...events.filter(e => ['play', 'playFade'].includes(e.action)).map(e => this.findItem(e.target))]
+      .filter(it => it?.type === 'sound' && it.file && !this.engine.info?.get(it.file));
+    if (need.length && this.engine.probe) await Promise.all(need.map(it => this.engine.probe(it.file, it.output).catch(() => null)));
+    const spans = eventSpans(events, (id) => this.findItem(id), this.engine);
     const run = { seq: show, show: true, idx: 0, loop: 0, timers: new Set(), cancelled: false, waitingGo: false, fired: new Set(), base: performance.now() - from * 1000, master: null, masters: [], from, paused: false };
     events.forEach((e, i) => { if (e.t < from - 0.001) run.fired.add(i); });
     this.runs.set(show.id, run);
+    // Probar desde el cabezal (o saltar): los sonidos lanzados antes de ese punto que seguirían sonando
+    // arrancan ya, por el sitio que les toca (un ambiente lanzado en 0:05 suena si pruebas desde 0:20).
+    if (from > 0) events.forEach((e, i) => {
+      const sp = spans[i]; if (!sp || e.t >= from - 0.001 || (!sp.loop && e.t + sp.dur <= from + 0.05)) return;
+      this.doAction(show.id, { ...e, action: 'play', at: sp.loop && sp.dur > 0 ? (from - e.t) % sp.dur : from - e.t });
+    });
     // Pistas maestras en orden; cada una entra fundiéndose con la anterior (crossfade).
     const segs = showSegments(show, (id) => this.findItem(id), this.engine).filter(sg => !maxDur || sg.start < maxDur);
     run.segs = segs;
@@ -289,7 +315,9 @@ export class Sequencer {
       return (performance.now() - run.base) / 1000;
     };
     const lastSeg = segs[segs.length - 1];
-    const duration = Math.max(Number(show.duration) || 0, lastSeg ? lastSeg.start + lastSeg.dur : 0, events.length ? events[events.length - 1].t + 0.5 : 0);
+    // El show dura hasta que acaba lo último: maestras, eventos y los sonidos que lanzan los eventos.
+    const duration = Math.max(Number(show.duration) || 0, lastSeg ? lastSeg.start + lastSeg.dur : 0, events.length ? events[events.length - 1].t + 0.5 : 0,
+      ...events.map((e, i) => spans[i] && !spans[i].loop ? e.t + spans[i].dur : 0));
     run.duration = maxDur || duration;
     this.onChange();
     const iv = setInterval(() => {

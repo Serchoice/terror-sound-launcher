@@ -1,7 +1,7 @@
 // Terror Sound Launcher — interfaz
 // © Sergio Moral. Todos los derechos reservados.
 import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } from './audio.js';
-import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSegments, trackDuration } from './sequencer.js';
+import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSegments, trackDuration, eventSpans } from './sequencer.js';
 import { Lights } from './lights.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
@@ -450,12 +450,22 @@ function renderGrid() {
     d.draggable = state.editing;
     d.ondragstart = (e) => { dragItemId = it.id; dragFromCat = c; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', it.id); d.classList.add('dragging-me'); };
     d.ondragend = () => { dragItemId = null; dragFromCat = null; d.classList.remove('dragging-me'); clearTimeout(tabHoverT); };
-    d.ondragover = (e) => { if (dragItemId && dragItemId !== it.id) { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; d.classList.add('drag-over'); } };
-    d.ondragleave = () => d.classList.remove('drag-over');
+    // Soltar sobre la mitad izquierda = colocarlo delante; mitad derecha = detrás (entre dos botones).
+    // En el centro de un botón (colocación libre) se intercambian, como antes.
+    const zone = (e) => { const r = d.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width; return free && x > 0.3 && x < 0.7 ? 'swap' : x < 0.5 ? 'before' : 'after'; };
+    const clearDrop = () => d.classList.remove('drag-over', 'drop-before', 'drop-after');
+    d.ondragover = (e) => {
+      if (!dragItemId || dragItemId === it.id) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+      const z = zone(e); d.classList.toggle('drag-over', z === 'swap'); d.classList.toggle('drop-before', z === 'before'); d.classList.toggle('drop-after', z === 'after');
+    };
+    d.ondragleave = clearDrop;
     d.ondrop = (e) => {
-      d.classList.remove('drag-over');
+      const z = zone(e); clearDrop();
       if (!dragItemId) return; e.preventDefault(); e.stopPropagation();
-      dropItem(c, e.ctrlKey, free ? { pos: it.pos } : { before: it.id });
+      if (free) dropItem(c, e.ctrlKey, z === 'swap' ? { pos: it.pos } : { pos: z === 'before' ? it.pos : it.pos + 1, insert: true });
+      else { const list = c.items; const k = list.indexOf(it); const next = list.slice(k + 1).find(x => x.id !== dragItemId);
+        dropItem(c, e.ctrlKey, z === 'before' ? { before: it.id } : next ? { before: next.id } : { end: true }); }
     };
     return d;
   };
@@ -513,7 +523,7 @@ function dropItem(c, copy, where) {
 }
 // Coloca botones en una categoría (moviéndolos o copiándolos). Al mover conservan su identidad,
 // así las secuencias, grupos y shows que los usan siguen funcionando.
-function placeItems(c, list, { copy = false, from = null, pos = null, before = null, end = false } = {}) {
+function placeItems(c, list, { copy = false, from = null, pos = null, before = null, end = false, insert = false } = {}) {
   const placed = [];
   for (const orig of list) {
     let it = orig;
@@ -524,7 +534,12 @@ function placeItems(c, list, { copy = false, from = null, pos = null, before = n
       let target = pos != null ? pos + placed.length : null;
       const occupant = target != null ? c.items.find(x => x.pos === target) : null;
       if (target == null) target = firstFree(c);
-      else if (occupant) { if (!copy && from === c && orig.pos != null) occupant.pos = orig.pos; else occupant.pos = firstFree(c, target + 1); }
+      else if (occupant && insert) {
+        // Insertar: los botones seguidos a partir de esa casilla se corren uno a la derecha (hasta el primer hueco).
+        const chain = []; let k = target; const at = (q) => c.items.find(x => x.pos === q);
+        while (at(k)) { chain.push(at(k)); k++; }
+        for (const x of chain.reverse()) x.pos += 1;
+      } else if (occupant) { if (!copy && from === c && orig.pos != null) occupant.pos = orig.pos; else occupant.pos = firstFree(c, target + 1); }
       it.pos = target; c.items.push(it);
     } else {
       it.pos = null;
@@ -688,14 +703,37 @@ function showMenu(e, entries) {
   const close = (ev) => { if (!m.contains(ev.target)) { m.hidden = true; document.removeEventListener('mousedown', close, true); } };
   setTimeout(() => document.addEventListener('mousedown', close, true), 0);
 }
+// ---- Copiar y pegar atributos: todo lo de un botón (efectos, volumen, fundidos, bucle, salida, luces,
+// color, icono…) salvo su sonido, para dárselo a otros botones que tienen otro sonido.
+const ATTR_KEEP = ['id', 'type', 'file', 'name', 'start', 'end', 'markers', 'pos', 'key', 'midi', 'children', 'steps', 'events', 'masters', 'master', 'tracks', 'duration'];
+function copyAttrs(it) {
+  const attrs = structuredClone(it); for (const k of ATTR_KEEP) delete attrs[k];
+  state.attrClip = { type: it.type || 'sound', from: it.name, attrs };
+  status(`🎨 Atributos de «${it.name}» copiados. Clic derecho en otro botón › Pegar atributos.`);
+}
+function pasteAttrs(targets) {
+  const c = state.attrClip; if (!c) return;
+  const ok = targets.filter(t => (t.type || 'sound') === c.type);
+  for (const t of ok) {
+    for (const k of Object.keys(t)) if (!ATTR_KEEP.includes(k) && !(k in c.attrs)) delete t[k]; // lo que el original no tenía, fuera
+    Object.assign(t, structuredClone(c.attrs));
+  }
+  dirty(); render(); extras.renderFavs();
+  status(ok.length ? `🎨 Atributos de «${c.from}» pegados en ${ok.length} botón(es)${ok.length < targets.length ? ` (${targets.length - ok.length} de otro tipo no se tocan)` : ''}` : 'Los atributos copiados son de otro tipo de botón.');
+}
 function padMenu(e, it) {
   const others = state.project.categories.filter(c => !c.items.includes(it));
+  const targets = state.sel.size > 1 && state.sel.has(it.id) ? selItems() : [it];
+  const ac = state.attrClip; const sameType = ac && ac.type === (it.type || 'sound');
   showMenu(e, [
     { label: '✎ Editar…', run: () => editAny(it) },
     { label: '📋 Copiar <small>Ctrl+C</small>', run: () => copyItems([it.id]) },
     { label: '✂ Cortar <small>Ctrl+X</small>', run: () => copyItems([it.id], true) },
     { label: '⧉ Duplicar aquí', run: () => { placeItems(cat(), [it], { copy: true, before: it.id, pos: cat().layout === 'free' ? it.pos + 1 : null }); dirty(); render(); } },
     { label: '📥 Pegar aquí', disabled: !state.clip, run: () => pasteItems(cat().layout === 'free' ? it.pos : null) },
+    '-',
+    { label: '🎨 Copiar atributos <small>todo menos el sonido</small>', run: () => copyAttrs(it) },
+    { label: `🖌 Pegar atributos${ac ? ` <small>de «${esc(ac.from)}»${targets.length > 1 ? ` en ${targets.length}` : ''}</small>` : ''}`, disabled: !sameType || ac.from === undefined, run: () => pasteAttrs(targets) },
     '-',
     { label: '🗑 Eliminar <small>Supr</small>', danger: true, run: () => deleteItems([it.id]) },
     '-',
@@ -710,54 +748,73 @@ function slotMenu(e, pos) {
   ]);
 }
 
-function renderPlayers() {
+function renderPlayers(rebuild = false) {
   const el = $('#players');
+  if (rebuild) for (const r of [...el.querySelectorAll(':scope > [data-key]')]) r.remove(); // p. ej. al activar Monitorizar (candados)
   const list = [...engine.players.values()];
   const runs = [...sequencer.runs.values()];
   // Animación tipo «lower third»: la onda de un sonido que entra crece de izquierda a derecha; la del que
-  // se va se recoge al revés (los que desaparecen de golpe dejan una copia que se recoge y se borra).
-  // Solo dejan copia los que se cortan de golpe (los que se funden ya se recogieron), y en su mismo sitio.
-  const rows = [...el.children];
-  const ghosts = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.matches('.player[data-pid]:not(.ghost):not(.leaving)') && !engine.players.has(Number(r.dataset.pid)));
-  const keepGhosts = () => { for (const { r, i } of ghosts) { const c = r.cloneNode(true); c.classList.remove('entering', 'noanim'); c.classList.add('ghost', 'leaving'); c.style.setProperty('--leave', '.6s'); c.style.setProperty('--ldelay', '0s'); el.insertBefore(c, el.children[i] || null); setTimeout(() => c.remove(), 650); } };
-  if (!list.length && !runs.length) { el.innerHTML = '<div class="empty">Nada sonando</div>'; el.dataset.ids = ''; keepGhosts(); layoutPlaying(); return; }
-  const ids = runs.map(r => 's' + r.seq.id).concat(list.map(p => p.id + (p.pausedAt != null ? 'p' : ''))).join(',') + '|' + engine.soloId;
-  if (el.dataset.ids === ids) return;
-  el.dataset.ids = ids; el.innerHTML = '';
-  state.seenPids ||= new Set();
-  for (const r of runs) {
-    const d = document.createElement('div'); d.className = 'player seq';
-    d.innerHTML = `<div class="row"><span class="t">${r.show ? '🎬' : '▶▶'} ${esc(r.seq.name)}</span><span class="time seqstep"></span>
-      <button data-a="stop" class="danger" title="Parar la secuencia y fundir sus sonidos">■</button></div>`;
-    d.dataset.seq = r.seq.id;
-    d.querySelector('[data-a=stop]').onclick = () => sequencer.stop(r.seq.id, true, state.project.settings.defaultFade);
-    el.appendChild(d);
+  // se va se recoge al revés, en su sitio. Las filas NO se redibujan enteras cuando entra o sale otro sonido
+  // (antes se borraba y rehacía la lista y, al lanzar un show, las ondas aparecían un instante en otro
+  // sitio y saltaban): cada fila se crea una vez, se actualiza en su sitio y solo se añade o se quita la que cambia.
+  const want = [...runs.map(r => ['s' + r.seq.id, r]), ...list.map(p => ['p' + p.id, p])];
+  const keys = new Set(want.map(w => w[0]));
+  if (want.length) el.querySelector(':scope > .empty')?.remove();
+  for (const row of [...el.children]) {
+    const k = row.dataset.key; if (!k || keys.has(k) || row.dataset.gone) continue;
+    row.dataset.gone = '1'; delete row.dataset.key;
+    // Las que ya se estaban recogiendo (fundido) o las de secuencia se quitan ya; las cortadas de golpe se recogen en su sitio.
+    if (row.classList.contains('leaving') || row.classList.contains('seq')) { row.remove(); continue; }
+    row.classList.remove('entering', 'noanim'); row.style.setProperty('--leave', '.6s'); row.style.setProperty('--ldelay', '0s'); row.classList.add('leaving');
+    setTimeout(() => row.remove(), 650);
   }
-  for (const p of list) {
-    const locked = isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent));
-    const d = document.createElement('div'); d.className = 'player' + (engine.soloId === p.id ? ' solo' : '') + (p.preview ? ' preview' : '') + (locked ? ' mlocked' : '') + (state.seenPids.has(p.id) ? ' noanim' : ' entering'); d.dataset.pid = p.id;
-    state.seenPids.add(p.id);
-    d.style.setProperty('--pc', p.item.color === '#000000' ? '#bf190d' : p.item.color);
-    d.innerHTML = `<div class="row"><span class="t">${locked ? '<span title="Bloqueado mientras monitorizas">🔒</span> ' : ''}${p.preview ? '🎧 ' : ''}${esc(p.item.name)}</span><span class="time"></span>
-      <button data-a="pause" title="Pausa / continuar (Espacio = todos)">${p.pausedAt != null ? '▶' : '❚❚'}</button><button data-a="solo" title="Solo: silencia los demás mientras está activo">S</button>
-      <button data-a="fade" title="Fundir y parar" ${locked ? 'disabled' : ''}>Fade</button><button data-a="stop" class="danger" title="Parar" ${locked ? 'disabled' : ''}>■</button></div>
-      <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto"><canvas></canvas><i class="seg"></i>${(p.item.markers || []).map(m => `<i class="mk" data-t="${m.t}" title="📍 ${esc(m.name)} (${fmt(m.t)}) · clic = saltar" style="left:${Math.max(0, Math.min(100, m.t / fileDuration(p) * 100))}%"></i>`).join('')}<i class="hov"></i><i class="head"></i><span class="tip"></span></div>
-      <div class="row ctl"><span title="Volumen">🔊</span><input type="range" data-a="vol" min="0" max="150" value="${Math.round(p.volPct ?? p.item.volume ?? 100)}" title="Volumen de este reproductor"><span title="Velocidad y tono">⏩</span><input type="range" data-a="rate" min="50" max="200" value="${Math.round(p.rate * 100)}" title="Velocidad y tono (doble clic = normal)" class="rate"></div>`;
-    d.querySelector('[data-a=solo]').onclick = () => engine.solo(p.id);
-    d.querySelector('[data-a=pause]').onclick = (e) => { engine.pause(p.id); e.target.textContent = p.pausedAt != null ? '▶' : '❚❚'; };
-    d.querySelectorAll('.wave .mk').forEach(m => m.onpointerdown = (e) => { e.stopPropagation(); engine.seek(p.id, Number(m.dataset.t) - p.offset); });
-    d.querySelector('[data-a=fade]').onclick = () => engine.stopPlayer(p.id, Number(p.item.fadeOut) || state.project.settings.defaultFade);
-    d.querySelector('[data-a=stop]').onclick = () => engine.stopPlayer(p.id, 0);
-    d.querySelector('[data-a=vol]').oninput = (e) => engine.setPlayerVolume(p.id, e.target.value);
-    const rate = d.querySelector('[data-a=rate]');
-    rate.oninput = () => engine.setPlayerRate(p.id, rate.value / 100);
-    rate.ondblclick = () => { rate.value = 100; engine.setPlayerRate(p.id, 1); };
-    drawWave(d.querySelector('.wave'), p);
-    el.appendChild(d);
+  let prev = null;
+  for (const [k, obj] of want) {
+    let row = el.querySelector(`:scope > [data-key="${k}"]`);
+    if (!row) {
+      row = k[0] === 's' ? runRow(obj) : playerRow(obj); row.dataset.key = k;
+      el.insertBefore(row, prev ? prev.nextSibling : el.firstChild);
+      if (k[0] === 'p') drawWave(row.querySelector('.wave'), obj);
+    } else if (k[0] === 'p') updatePlayerRow(row, obj);
+    prev = row;
   }
-  keepGhosts();
-  for (const id of [...state.seenPids]) if (!engine.players.has(id)) state.seenPids.delete(id);
+  if (!want.length && !el.querySelector(':scope > .empty')) el.insertAdjacentHTML('beforeend', '<div class="empty">Nada sonando</div>');
+  el.dataset.ids = [...keys].join(',');
   layoutPlaying();
+}
+function runRow(r) {
+  const d = document.createElement('div'); d.className = 'player seq';
+  d.innerHTML = `<div class="row"><span class="t">${r.show ? '🎬' : '▶▶'} ${esc(r.seq.name)}</span><span class="time seqstep"></span>
+    <button data-a="stop" class="danger" title="Parar la secuencia y fundir sus sonidos">■</button></div>`;
+  d.dataset.seq = r.seq.id;
+  d.querySelector('[data-a=stop]').onclick = () => sequencer.stop(r.seq.id, true, state.project.settings.defaultFade);
+  return d;
+}
+function updatePlayerRow(d, p) {
+  d.classList.toggle('solo', engine.soloId === p.id);
+  const b = d.querySelector('[data-a=pause]'); if (b) b.textContent = p.pausedAt != null ? '▶' : '❚❚';
+}
+function playerRow(p) {
+  const locked = isMonitorLocked(p.item.id) || (p.parent && isMonitorLocked(p.parent));
+  const d = document.createElement('div'); d.className = 'player entering' + (engine.soloId === p.id ? ' solo' : '') + (p.preview ? ' preview' : '') + (locked ? ' mlocked' : ''); d.dataset.pid = p.id;
+  // Al acabar la entrada se quita la animación (si la lista cambia de sitio no vuelve a empezar).
+  d.addEventListener('animationend', (e) => { if (e.target === d && e.animationName === 'ltIn') d.classList.replace('entering', 'noanim'); });
+  d.style.setProperty('--pc', p.item.color === '#000000' ? '#bf190d' : p.item.color);
+  d.innerHTML = `<div class="row"><span class="t">${locked ? '<span title="Bloqueado mientras monitorizas">🔒</span> ' : ''}${p.preview ? '🎧 ' : ''}${esc(p.item.name)}</span><span class="time"></span>
+    <button data-a="pause" title="Pausa / continuar (Espacio = todos)">${p.pausedAt != null ? '▶' : '❚❚'}</button><button data-a="solo" title="Solo: silencia los demás mientras está activo">S</button>
+    <button data-a="fade" title="Fundir y parar" ${locked ? 'disabled' : ''}>Fade</button><button data-a="stop" class="danger" title="Parar" ${locked ? 'disabled' : ''}>■</button></div>
+    <div class="wave" title="Haz clic o arrastra para llevar el sonido a ese punto" style="--lv:${engine.levelOf(p).toFixed(3)}"><canvas></canvas><i class="seg"></i>${(p.item.markers || []).map(m => `<i class="mk" data-t="${m.t}" title="📍 ${esc(m.name)} (${fmt(m.t)}) · clic = saltar" style="left:${Math.max(0, Math.min(100, m.t / fileDuration(p) * 100))}%"></i>`).join('')}<i class="hov"></i><i class="head" style="left:${(waveFrac(p, p.position()) * 100).toFixed(2)}%"></i><span class="tip"></span></div>
+    <div class="row ctl"><span title="Volumen">🔊</span><input type="range" data-a="vol" min="0" max="150" value="${Math.round(p.volPct ?? p.item.volume ?? 100)}" title="Volumen de este reproductor"><span title="Velocidad y tono">⏩</span><input type="range" data-a="rate" min="50" max="200" value="${Math.round(p.rate * 100)}" title="Velocidad y tono (doble clic = normal)" class="rate"></div>`;
+  d.querySelector('[data-a=solo]').onclick = () => engine.solo(p.id);
+  d.querySelector('[data-a=pause]').onclick = (e) => { engine.pause(p.id); e.target.textContent = p.pausedAt != null ? '▶' : '❚❚'; };
+  d.querySelectorAll('.wave .mk').forEach(m => m.onpointerdown = (e) => { e.stopPropagation(); engine.seek(p.id, Number(m.dataset.t) - p.offset); });
+  d.querySelector('[data-a=fade]').onclick = () => engine.stopPlayer(p.id, Number(p.item.fadeOut) || state.project.settings.defaultFade);
+  d.querySelector('[data-a=stop]').onclick = () => engine.stopPlayer(p.id, 0);
+  d.querySelector('[data-a=vol]').oninput = (e) => engine.setPlayerVolume(p.id, e.target.value);
+  const rate = d.querySelector('[data-a=rate]');
+  rate.oninput = () => engine.setPlayerRate(p.id, rate.value / 100);
+  rate.ondblclick = () => { rate.value = 100; engine.setPlayerRate(p.id, 1); };
+  return d;
 }
 // «Sonando» en el escritorio principal: cuando hay pocos botones y sobra sitio debajo (o siempre, o nunca:
 // ⚙ Configuración), la lista pasa a ocupar todo el ancho bajo los botones.
@@ -765,10 +822,14 @@ function layoutPlaying() {
   const mode = state.project?.settings?.playingMain || 'auto';
   const wrap = $('#gridWrap'), grid = $('#grid'), main = $('#mainPlaying'), pl = $('#players'); if (!wrap || !main || !pl) return;
   let want = mode === 'always';
-  if (mode === 'auto') { const free = wrap.clientHeight - grid.offsetHeight - 30; want = free >= 220 && !state.editing; }
-  if (want && pl.parentElement !== main) { main.appendChild(pl); main.hidden = false; $('#sidePlayingNote').hidden = false; }
-  else if (!want && pl.parentElement === main) { $('#sidePlayingNote').after(pl); main.hidden = true; $('#sidePlayingNote').hidden = true; }
+  // Con margen (entra a partir de 240 px libres y sale por debajo de 200) para que no salte de un sitio a otro.
+  if (mode === 'auto') { const free = wrap.clientHeight - grid.offsetHeight - 30; const inMain = pl.parentElement === main; want = (inMain ? free >= 200 : free >= 240) && !state.editing; }
+  let moved = false;
+  if (want && pl.parentElement !== main) { main.appendChild(pl); main.hidden = false; $('#sidePlayingNote').hidden = false; moved = true; }
+  else if (!want && pl.parentElement === main) { $('#sidePlayingNote').after(pl); main.hidden = true; $('#sidePlayingNote').hidden = true; moved = true; }
   document.body.classList.toggle('playing-main', want);
+  // Al cambiar de sitio, las filas no repiten la entrada y las ondas se redibujan a su nuevo tamaño.
+  if (moved) for (const row of pl.querySelectorAll('.player[data-pid]:not([data-gone])')) { row.classList.replace('entering', 'noanim'); const p = engine.players.get(Number(row.dataset.pid)); if (p) drawWave(row.querySelector('.wave'), p); }
 }
 function renderPlayersValues() {
   for (const p of engine.players.values()) {
@@ -1088,7 +1149,8 @@ function addChooser(pos = null) {
   const put = (x) => { if (pos != null && cat().layout === 'free' && !cat().items.some(y => y.pos === pos)) x.pos = pos; cat().items.push(x); return x; };
   const dlg = $('#dlgCategory');
   dlg.innerHTML = `<form method="dialog" class="dlg"><header>Añadir <em>botón</em></header><div class="body chooser">
-    <button value="sound"><b>🔊 Sonidos</b><span>Uno o varios archivos (WAV 5.1, MP3, OGG, FLAC…). También puedes arrastrarlos a la rejilla.</span></button>
+    <button value="sound"><b>📂 Sonidos con el explorador</b><span>Uno o varios archivos (WAV 5.1, MP3, OGG, FLAC…). También puedes arrastrarlos a la rejilla.</span></button>
+    <button value="search"><b>🔍 Buscar sonido tecleando</b><span>Escribe parte del nombre y aparecen al instante los sonidos de tus carpetas (⚙ Configuración › Buscador). Puedes escucharlos al pasar el ratón.</span></button>
     <button value="group"><b>🎲 Grupo</b><span>Un botón que lanza un sonido al azar de una lista (gritos variados) o varios a la vez.</span></button>
     <button value="sequence"><b>▶▶ Secuencia (cues con GO)</b><span>Pasos uno tras otro o a la vez, con esperas aleatorias, GO, bucles, fundidos y luces: «cuervo cada 10–30 s», «susto → espera → golpe».</span></button>
     <button value="show"><b>🎬 Show (línea de tiempo)</b><span>Una pista y eventos en segundos exactos: el relámpago justo en el trueno, un grito a los 2:35, apagón al final…</span></button>
@@ -1099,6 +1161,7 @@ function addChooser(pos = null) {
   dlg.onclose = async () => {
     const v = dlg.returnValue;
     if (v === 'sound') { addFiles(await window.tsl.pickAudio(), pos); }
+    if (v === 'search') soundSearch(pos);
     if (v === 'group') { const g = put(newGroup()); dirty(); render(); editGroup(g, true); }
     if (v === 'sequence') { const s = put(newSequence()); dirty(); render(); editSequence(s, true); }
     if (v === 'show') { const s = put(newShow()); dirty(); render(); editShow(s, true); }
@@ -1106,6 +1169,93 @@ function addChooser(pos = null) {
     if (isExtraType(v)) { const s = put(newExtra(v, baseItem())); dirty(); render(); extras.editExtra(s, true); }
   };
   dlg.returnValue = ''; dlg.showModal();
+}
+// ---------------- Buscador de sonidos (tipo «Everything») ----------------
+const fileName = (p) => String(p).split(/[\\/]/).pop();
+const normTxt = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+async function searchFolders() { return (await window.tsl.storeGet('buscador'))?.folders || []; }
+async function setSearchFolders(folders) { const cur = (await window.tsl.storeGet('buscador')) || {}; await window.tsl.storeSet('buscador', { ...cur, folders }); }
+async function addSearchFolder() { const d = await window.tsl.chooseDir('Carpeta donde buscar sonidos'); if (!d) return false; const f = await searchFolders(); if (!f.includes(d)) { f.push(d); await setSearchFolders(f); } return true; }
+async function soundSearch(pos = null) {
+  const dlg = document.createElement('dialog'); dlg.className = 'modal wide';
+  let hoverOn = localStorage.getItem('tsl.searchHover') !== '0';
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>🔍 Buscar <em>sonido</em></header><div class="body">
+    <div class="inline"><input type="search" id="sq" placeholder="Escribe parte del nombre: trueno, grito mujer, puerta…" style="flex:1;font-size:16px;padding:8px 10px" autofocus>
+      <button type="button" id="sHover" class="${hoverOn ? 'on' : ''}" title="Escuchar cada sonido al pasar el ratón por encima">🎧 Escuchar al pasar</button></div>
+    <div class="inline"><span class="hint" id="sInfo" style="flex:1">Leyendo las carpetas…</span><button type="button" data-a="folders">📁 Carpetas…</button><button type="button" data-a="reindex" title="Vuelve a leer las carpetas (si has añadido sonidos nuevos)">↻ Volver a leer</button></div>
+    <div class="sres" id="sRes"></div>
+  </div><footer><button type="button" data-a="explorer" class="left">📂 Usar el explorador…</button><button value="cancel">Cancelar</button><button type="button" data-a="add" class="danger" disabled>Añadir</button></footer></form>`;
+  document.body.appendChild(dlg);
+  const q = (x) => dlg.querySelector(x);
+  let all = [], norm = [], shown = [], hi = 0; const picked = new Set();
+  const load = async (force = false) => {
+    const folders = await searchFolders();
+    if (!folders.length) { all = []; norm = []; q('#sInfo').innerHTML = 'Todavía no has elegido carpetas para el buscador. Pulsa <b>📁 Carpetas…</b> (se guardan para todos los proyectos).'; draw(); return; }
+    q('#sInfo').textContent = 'Leyendo las carpetas…';
+    const r = await window.tsl.soundIndex(folders, force);
+    all = r.files; norm = all.map(f => { const n = fileName(f); return [normTxt(n), normTxt(f)]; });
+    q('#sInfo').textContent = `${all.length.toLocaleString('es')} sonidos en ${folders.length} carpeta(s)${r.missing.length ? ` · no se encuentra: ${r.missing.join(', ')}` : ''}`;
+    draw();
+  };
+  const stopPrev = () => { clearTimeout(hoverT); engine.stopItem('searchprev'); };
+  let hoverT = 0;
+  const preview = (file) => {
+    clearTimeout(hoverT); if (!hoverOn) return;
+    hoverT = setTimeout(() => { engine.stopItem('searchprev'); const out = engine.previewOutput()?.cfg.id || state.project.outputs[0]?.id; engine.resumeAll(); engine.play({ id: 'searchprev', name: basename(file), file, volume: 100, output: out, color: '#16324f' }, { outputId: engine.previewOutput()?.cfg.id }).catch(() => {}); }, 120);
+  };
+  const draw = () => {
+    const words = normTxt(q('#sq').value.trim()).split(/\s+/).filter(Boolean);
+    const hits = [];
+    if (words.length) {
+      for (let i = 0; i < all.length && hits.length < 5000; i++) { const [n, f] = norm[i]; if (words.every(w => f.includes(w))) hits.push([words.every(w => n.includes(w)) ? (n.startsWith(words[0]) ? 0 : 1) : 2, i]); }
+      hits.sort((a, b) => a[0] - b[0] || norm[a[1]][0].localeCompare(norm[b[1]][0]));
+    }
+    shown = hits.slice(0, 300).map(h => all[h[1]]); hi = Math.min(hi, Math.max(0, shown.length - 1));
+    const box = q('#sRes');
+    box.innerHTML = !words.length ? `<div class="hint">${all.length ? 'Empieza a escribir…' : ''}</div>` : shown.length
+      ? shown.map((f, i) => `<div class="sr${i === hi ? ' hi' : ''}${picked.has(f) ? ' on' : ''}" data-i="${i}"><span class="ck">${picked.has(f) ? '☑' : '☐'}</span><b>${esc(fileName(f))}</b><span class="sp">${esc(f.slice(0, f.length - fileName(f).length))}</span></div>`).join('') + (hits.length > shown.length ? `<div class="hint">… y ${(hits.length - shown.length).toLocaleString('es')} más: escribe algo más concreto</div>` : '')
+      : '<div class="hint">Ningún sonido coincide.</div>';
+    box.querySelectorAll('.sr').forEach(r => {
+      const f = shown[Number(r.dataset.i)];
+      r.onmouseenter = () => { hi = Number(r.dataset.i); box.querySelectorAll('.sr.hi').forEach(x => x.classList.remove('hi')); r.classList.add('hi'); preview(f); };
+      r.onclick = () => { if (picked.has(f)) picked.delete(f); else picked.add(f); draw(); };
+      r.ondblclick = () => { picked.add(f); finish(); };
+    });
+    box.onmouseleave = () => stopPrev();
+    const b = q('[data-a=add]'); b.disabled = !picked.size && !shown.length; b.textContent = picked.size ? `Añadir ${picked.size} sonido(s)` : 'Añadir el marcado';
+  };
+  const finish = () => { const list = picked.size ? [...picked] : shown[hi] ? [shown[hi]] : []; stopPrev(); dlg.close(); if (list.length) addFiles(list, pos); };
+  q('#sq').oninput = () => { hi = 0; draw(); };
+  q('#sq').onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, Math.min(shown.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); draw(); q('.sr.hi')?.scrollIntoView({ block: 'nearest' }); if (shown[hi]) preview(shown[hi]); }
+    if (e.key === 'Enter') { e.preventDefault(); finish(); }
+  };
+  q('#sHover').onclick = () => { hoverOn = !hoverOn; localStorage.setItem('tsl.searchHover', hoverOn ? '1' : '0'); q('#sHover').classList.toggle('on', hoverOn); if (!hoverOn) stopPrev(); };
+  q('[data-a=add]').onclick = finish;
+  q('[data-a=folders]').onclick = () => searchFoldersDialog(() => load(true));
+  q('[data-a=reindex]').onclick = () => load(true);
+  q('[data-a=explorer]').onclick = async () => { stopPrev(); dlg.close(); addFiles(await window.tsl.pickAudio(), pos); };
+  dlg.onclose = () => { stopPrev(); dlg.remove(); };
+  dlg.showModal(); q('#sq').focus();
+  dlg.__search = { load, draw, get shown() { return shown; }, preview, finish, picked }; // para pruebas automáticas
+  await load();
+  return dlg;
+}
+// Carpetas del buscador (para todos los proyectos): se eligen aquí o en ⚙ Configuración.
+async function searchFoldersDialog(onChange) {
+  const dlg = document.createElement('dialog'); dlg.className = 'modal';
+  const draw = async () => {
+    const f = await searchFolders();
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>📁 Carpetas del <em>buscador</em></header><div class="body">
+      <div class="hint">El buscador de sonidos mira en estas carpetas y en todas sus subcarpetas. Se guardan para todos los proyectos.</div>
+      <div class="list">${f.map((x, i) => `<div class="li"><span style="word-break:break-all">📁 ${esc(x)}</span><button type="button" data-rm="${i}">✕ Quitar</button></div>`).join('') || '<div class="hint">Ninguna carpeta todavía.</div>'}</div>
+      <div class="inline"><button type="button" data-a="add">+ Añadir carpeta…</button></div>
+    </div><footer><button value="ok" class="danger">Guardar y cerrar</button></footer></form>`;
+    dlg.querySelector('[data-a=add]').onclick = async () => { if (await addSearchFolder()) { draw(); onChange?.(); } };
+    dlg.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { const l = await searchFolders(); l.splice(Number(b.dataset.rm), 1); await setSearchFolders(l); draw(); onChange?.(); });
+  };
+  document.body.appendChild(dlg); await draw();
+  dlg.onclose = () => dlg.remove(); dlg.showModal();
 }
 const VIDEO_RE = /\.(mp4|mkv|vob|mpg|mpeg|m2ts|ts|avi|mov|wmv|m4v)$/i;
 const AUDIO_RE = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus|webm|ac3|eac3|vob|dts|mkv|mka|mp4|mpg|mpeg|m2ts|ts|wma)$/i;
@@ -1201,13 +1351,17 @@ function lightsSelectOptions(selIds) {
 function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
   const sb = cfg.strobe || {};
   const warn = lights.paired ? '' : `<label></label><div class="hint" style="color:var(--orange)">Philips Hue todavía no está vinculado. Pulsa <b>💡 Hue</b> arriba para conectarlo. Puedes dejarlo preparado igualmente.</div>`;
-  return `<label>Efecto de luz</label><select name="hueEffect">${effectOptions(cfg.effect, withStop ? '— sin luz —' : '')}</select>
+  const fixed = cfg.mode === 'fixed' || (cfg.mode == null && cfg.effect === 'color');
+  const FIXC = ['#ffffff', '#ffd9a0', '#ff9900', '#ff0000', '#bf190d', '#00ff00', '#00b4ff', '#3a3aff', '#8a2be2', '#ff00aa'];
+  return `<label>Tipo de luz</label><div class="seg huetabs"><button type="button" data-hm="fx" class="${fixed ? '' : 'on'}">✨ Efecto de luz</button><button type="button" data-hm="fixed" class="${fixed ? 'on' : ''}">🎨 Luz fija</button><input type="hidden" name="hueMode" value="${fixed ? 'fixed' : 'fx'}"></div>
+    <label class="hm-fx">Efecto de luz</label><select name="hueEffect" class="hm-fx">${effectOptions(fixed ? '' : cfg.effect, withStop ? '— sin luz —' : '')}</select>
+    <label class="hm-fixed">Color fijo</label><div class="inline hm-fixed"><input type="color" name="hueFixColor" value="${esc(cfg.color || '#ffd9a0')}" title="Cualquier color">${FIXC.map(c => `<i class="fixsw" data-fc="${c}" style="background:${c}" title="${c}"></i>`).join('')}</div>
     <label>Luces</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights)}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
     <label>Intensidad</label><div class="inline"><input type="range" name="hueInt" min="1" max="100" value="${cfg.intensity ?? 100}" style="flex:1"><b>${cfg.intensity ?? 100}%</b></div>
-    <label>Color · velocidad</label><div class="inline"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> × <button type="button" data-a="huefx">🎛 Mis efectos…</button></div>
+    <label class="hm-fx">Color · velocidad</label><div class="inline hm-fx"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> × <button type="button" data-a="huefx">🎛 Mis efectos…</button></div>
     <label class="only-strobe">Estrobo</label><div class="inline only-strobe"><span title="0 = sin fin (hasta que lo pares)">destellos <input type="number" name="sbCount" min="0" max="500" placeholder="sin fin" value="${sb.count ?? ''}" style="width:72px"></span> <span>por segundo <input type="number" name="sbRate" min="0.5" max="10" step="0.5" value="${sb.rate ?? 4}" style="width:64px"></span> <span>color <input type="color" name="sbColor" value="${esc(sb.color || '#ffffff')}"></span></div>
     <label class="only-strobe"></label><div class="hint only-strobe">Hue no es un estrobo profesional: con 1 luz llega a unos 4-5 destellos por segundo; con más luces el programa baja el ritmo para no atascar el puente.</div>
-    ${withHold ? `<label>Modo</label><label class="inline"><input type="checkbox" name="hueHold" ${cfg.hold ? 'checked' : ''}> Solo <b>mientras lo mantienes pulsado</b> (ratón, tecla o móvil): al soltar, para y vuelve la luz de antes</label>` : ''}
+    ${withHold ? `<label class="hm-fx">Modo</label><label class="inline hm-fx"><input type="checkbox" name="hueHold" ${cfg.hold ? 'checked' : ''}> Solo <b>mientras lo mantienes pulsado</b> (ratón, tecla o móvil): al soltar, para y vuelve la luz de antes</label>` : ''}
     <label>Al terminar</label><div class="inline"><label class="inline"><input type="checkbox" name="hueRestore" ${cfg.restoreAfter !== false ? 'checked' : ''}> volver a como estaban las luces</label> con fundido de <input type="number" name="hueRestFade" min="0" max="30" step="0.5" value="${cfg.restoreFade ?? 2}" style="width:64px"> s</div>
     <label>Duración</label><div class="inline"><input type="number" name="hueDur" min="0" step="0.5" placeholder="hasta apagarlo" value="${Number(cfg.duration) > 0 ? cfg.duration : ''}" style="width:110px"> s <span class="hint">Para efectos en bucle o fijos: al pasar ese tiempo se apagan solos y vuelven las luces de antes.</span></div>
     ${withStop ? `<label></label><label class="inline"><input type="checkbox" name="hueStop" ${cfg.stopWithSound ? 'checked' : ''}> Parar el efecto y restaurar las luces cuando termine o pares el sonido</label>` : ''}${warn}`;
@@ -1215,8 +1369,18 @@ function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
 function bindHue(dlg) {
   const f = dlg.querySelector('form');
   f.hueInt.oninput = () => { f.hueInt.nextElementSibling.textContent = f.hueInt.value + '%'; };
-  const syncStrobe = () => { const on = fxGroupOf(f.hueEffect.value) === 'strobe'; dlg.querySelectorAll('.only-strobe').forEach(x => { x.style.display = on ? '' : 'none'; }); };
-  f.hueEffect.addEventListener('change', syncStrobe); syncStrobe();
+  const isFixed = () => f.hueMode.value === 'fixed';
+  const syncStrobe = () => { const on = !isFixed() && fxGroupOf(f.hueEffect.value) === 'strobe'; dlg.querySelectorAll('.only-strobe').forEach(x => { x.style.display = on ? '' : 'none'; }); };
+  // Pestañas «Efecto de luz» / «Luz fija».
+  const syncMode = () => {
+    dlg.querySelectorAll('.huetabs [data-hm]').forEach(b => b.classList.toggle('on', b.dataset.hm === f.hueMode.value));
+    dlg.querySelectorAll('.hm-fx').forEach(x => { x.style.display = isFixed() ? 'none' : ''; });
+    dlg.querySelectorAll('.hm-fixed').forEach(x => { x.style.display = isFixed() ? '' : 'none'; });
+    syncStrobe();
+  };
+  dlg.querySelectorAll('.huetabs [data-hm]').forEach(b => b.onclick = () => { f.hueMode.value = b.dataset.hm; syncMode(); });
+  dlg.querySelectorAll('.fixsw').forEach(x => x.onclick = () => { f.hueFixColor.value = x.dataset.fc; });
+  f.hueEffect.addEventListener('change', syncStrobe); syncMode();
   $('[data-a=huefx]', dlg).onclick = () => effectsDialog(() => { const v = f.hueEffect.value; f.hueEffect.innerHTML = effectOptions(v, f.hueEffect.querySelector('option[value=""]') ? '— sin luz —' : ''); });
   $('[data-a=huemulti]', dlg).onclick = () => {
     if (!lights.list.length) { status('No hay luces Hue: vincula el puente con el botón 💡 Hue.'); return; }
@@ -1231,8 +1395,10 @@ function bindHue(dlg) {
   };
   return () => {
     const v = f.hueLights.value;
+    if (isFixed()) return { mode: 'fixed', effect: 'color', lights: v === 'all' ? ['all'] : v.split(','), color: f.hueFixColor.value, speed: 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
+      hold: undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
     const strobe = fxGroupOf(f.hueEffect.value) === 'strobe' ? { count: f.sbCount.value === '' ? '' : Number(f.sbCount.value), rate: Number(f.sbRate.value) || 4, color: f.sbColor.value } : undefined;
-    return { effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
+    return { mode: 'fx', effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
       strobe, hold: f.hueHold ? f.hueHold.checked : undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
   };
 }
@@ -1292,7 +1458,9 @@ function editItem(it) {
       <label class="only51">Altavoces fijos</label><div id="routeBox" class="full only51"></div>
       <label>Panorama (estéreo)</label><input type="range" name="pan" min="-100" max="100" value="${it.pan || 0}">
       <h4 class="full">Reproducción</h4>
-      <label>Bucle</label><label class="inline"><input type="checkbox" name="loop" ${it.loop ? 'checked' : ''}> Repetir en bucle</label>
+      <label>Bucle</label><div class="inline"><label class="inline"><input type="checkbox" name="loop" ${it.loop ? 'checked' : ''}> Repetir en bucle</label>
+        <label class="inline loopx" title="El final se va apagando mientras vuelve a entrar el principio: la vuelta del bucle no se nota"><input type="checkbox" name="loopX" ${Number(it.loopXfade) > 0 ? 'checked' : ''}> fundir el final con el principio</label>
+        <span class="loopx"><input type="number" name="loopXfade" min="0.2" max="10" step="0.1" value="${Number(it.loopXfade) > 0 ? it.loopXfade : 1.5}" style="width:64px"> s</span></div>
       <label>Fade in (s)</label><input type="number" name="fadeIn" min="0" step="0.1" value="${it.fadeIn}">
       <label>Fade out (s)</label><div class="inline"><input type="number" name="fadeOut" min="0" step="0.1" value="${it.fadeOut}" style="width:90px"><label class="inline"><input type="checkbox" name="autoFadeOut" ${it.autoFadeOut ? 'checked' : ''}> fundir solo al final</label></div>
       <label>Inicio / fin (s)</label><div class="inline"><input type="number" name="start" min="0" step="0.01" value="${it.start}" style="width:90px"> → <input type="number" name="end" min="0" step="0.01" value="${it.end}" style="width:90px"><span class="hint">0 = hasta el final</span><button type="button" data-a="wedit">✂ Editor de forma de onda…</button></div>
@@ -1315,6 +1483,8 @@ function editItem(it) {
   keyCapture(dlg, key, (k) => { key = k; });
   const getIcon = bindIcon(dlg, it);
   const getHue = bindHue(dlg);
+  const syncLoop = () => { dlg.querySelectorAll('.loopx').forEach(x => { x.style.display = f.loop.checked ? '' : 'none'; }); f.loopXfade.disabled = !f.loopX.checked; };
+  f.loop.addEventListener('change', syncLoop); f.loopX.addEventListener('change', syncLoop); syncLoop();
   f.volume.oninput = () => { f.volumeN.value = f.volume.value; };
   f.volumeN.oninput = () => { f.volume.value = f.volumeN.value; };
   const showInfo = async () => {
@@ -1344,7 +1514,7 @@ function editItem(it) {
   };
   const collect = () => ({
     ...it, name: f.name.value.trim() || basename(file), file, color, volume: Number(f.volumeN.value), output: f.output.value, route,
-    pan: Number(f.pan.value), loop: f.loop.checked, fadeIn: Number(f.fadeIn.value), fadeOut: Number(f.fadeOut.value), autoFadeOut: f.autoFadeOut.checked,
+    pan: Number(f.pan.value), loop: f.loop.checked, loopXfade: f.loop.checked && f.loopX.checked ? Math.max(0.2, Number(f.loopXfade.value) || 1.5) : 0, fadeIn: Number(f.fadeIn.value), fadeOut: Number(f.fadeOut.value), autoFadeOut: f.autoFadeOut.checked,
     start: Number(f.start.value), end: Number(f.end.value), speed: Number(f.speed.value) || 1, left: f.left.value, right: f.right.value, key, locked: f.locked.checked,
     motion: f.motion.value, motionTime: Number(f.motionTime.value) || 6, varyPitch: Number(f.varyPitch.value) || 0, varyVol: Number(f.varyVol.value) || 0,
     icon: getIcon(), hue: getHue().effect ? getHue() : null,
@@ -1572,17 +1742,53 @@ function editShow(it, isNew = false) {
   const segments = () => showSegments({ masters }, findItem, { info: new Map([...trackInfo].map(([id, t]) => [findItem(id)?.file, { duration: t.full }])) });
   const mEnd = () => { const sg = segments(); const l = sg[sg.length - 1]; return l ? l.start + l.dur : 0; };
   const maxDurV = () => { const v = f?.maxDur?.value.trim(); return v ? Math.max(0, parseT(v)) : 0; };
-  const duration = () => maxDurV() || Math.max(mEnd(), ...events.map(e => e.t + 2), 10);
+  // Sonidos que lanzan los eventos: se dibujan debajo de las maestras, con su forma de onda y lo que duran.
+  const evInfo = new Map(); // id del botón -> { peaks, full }
+  const evEngine = () => ({ info: new Map([...evInfo].map(([id, t]) => [findItem(id)?.file, { duration: t.full }])) });
+  const clips = () => {
+    const sp = eventSpans(events, findItem, evEngine()); const out = [];
+    sp.forEach((x, i) => { if (x) out.push({ i, ev: events[i], item: x.item, dur: x.dur, loop: x.loop }); });
+    return out;
+  };
+  const loadEv = async (id) => {
+    if (!id || evInfo.has(id)) return; const m = findItem(id); if (!m?.file || m.type !== 'sound') return;
+    evInfo.set(id, { peaks: null, full: engine.info.get(m.file)?.duration || 0 });
+    const r = await window.tsl.mediaPeaks(m.file, 1500).catch(() => null);
+    if (!r || r.error) return;
+    const mx = Math.max(0.05, ...r.peaks); evInfo.set(id, { peaks: r.peaks.map(v => v / mx), full: r.duration }); if (dlg.open) drawTl();
+  };
+  const loadEvAll = () => events.forEach(e => { if (['play', 'playFade'].includes(e.action)) loadEv(e.target); });
+  const duration = () => maxDurV() || Math.max(mEnd(), ...events.map(e => e.t + 2), ...clips().filter(c => !c.loop).map(c => c.ev.t + c.dur), 10);
   const evColor = (e) => e.action === 'light' ? '#ffcc00' : e.action === 'lightStop' ? '#7fa7ff' : ['stop', 'fade', 'fadeAll', 'stopAll'].includes(e.action) ? '#db0000' : '#ff9900';
   const SEG_COLORS = ['#5c0d07', '#16324f', '#1d4d2b', '#3d1a4f', '#5a3a10'];
   const xOf = (t) => (t / duration()) * canvas.width;
   const drawTl = () => {
     const w = Math.max(wrap.clientWidth - 2, 300) * zoom; canvas.width = w; canvas.style.width = w + 'px';
-    const g = canvas.getContext('2d'), h = canvas.height, d = duration();
+    const d = duration();
+    // Carriles para los sonidos de los eventos (si se solapan, uno debajo de otro).
+    const cl = clips(); const laneEnd = []; const LH = 22, H0 = 130;
+    for (const c of cl) { const end = c.loop ? d : c.ev.t + c.dur; let ln = laneEnd.findIndex(t => t <= c.ev.t + 0.01); if (ln < 0) { ln = laneEnd.length; laneEnd.push(0); } laneEnd[ln] = end; c.lane = ln; c.end = Math.min(d, end); }
+    canvas.height = H0 + (laneEnd.length ? laneEnd.length * LH + 6 : 0);
+    const g = canvas.getContext('2d'), h = canvas.height;
     g.fillStyle = '#0d0d0d'; g.fillRect(0, 0, w, h);
+    for (const c of cl) {
+      const x0 = (c.ev.t / d) * w, x1 = (c.end / d) * w, y = H0 + 2 + c.lane * LH, hh = LH - 4;
+      const col = c.item.color && c.item.color !== '#000000' ? c.item.color : '#ff9900';
+      g.fillStyle = col + '55'; g.fillRect(x0, y, Math.max(2, x1 - x0), hh);
+      const inf = evInfo.get(c.item.id);
+      if (inf?.peaks && inf.full) {
+        g.fillStyle = col; const n = inf.peaks.length; const st = Number(c.item.start) || 0; const sp = Number(c.item.speed) > 0 ? Number(c.item.speed) : 1;
+        for (let x = Math.max(0, Math.floor(x0)); x < x1; x++) {
+          let tt = ((x - x0) / Math.max(1, x1 - x0)) * (c.end - c.ev.t) * sp; if (c.loop && c.dur > 0) tt %= c.dur * sp;
+          const i = Math.floor(((st + tt) / inf.full) * n); if (i >= n) break;
+          const v = inf.peaks[i] * (hh / 2 - 1); g.fillRect(x, y + hh / 2 - v, 1, v * 2 || 1);
+        }
+      }
+      g.fillStyle = '#fff'; g.font = 'bold 10px Montserrat, sans-serif'; g.fillText(`${c.i + 1}. ${c.item.name}${c.loop ? ' ↻' : ''}`, x0 + 3, y + 11);
+    }
     segments().forEach((sg, k) => {
       const inf = trackInfo.get(sg.item.id); const x0 = (sg.start / d) * w, x1 = ((sg.start + sg.dur) / d) * w;
-      g.fillStyle = SEG_COLORS[k % SEG_COLORS.length] + '55'; g.fillRect(x0, 14, x1 - x0, h - 28);
+      g.fillStyle = SEG_COLORS[k % SEG_COLORS.length] + '55'; g.fillRect(x0, 14, x1 - x0, H0 - 28);
       if (inf?.peaks) {
         g.fillStyle = ['#b3260f', '#2d6fb5', '#2f9a52', '#8a3fb5', '#c98a1e'][k % 5];
         const n = inf.peaks.length; const off = (Number(sg.item.start) || 0) / (inf.full || 1);
@@ -1591,15 +1797,15 @@ function editShow(it, isNew = false) {
           // Envolvente de los fundidos entre pistas.
           let k2 = 1; if (sg.xfade && tt < sg.xfade) k2 = tt / sg.xfade;
           const nx = segments()[k + 1]; if (nx?.xfade && tt > sg.dur - nx.xfade) k2 = Math.min(k2, (sg.dur - tt) / nx.xfade);
-          const v = inf.peaks[i] * (h / 2 - 16) * k2; g.fillRect(x, h / 2 - v, 1, v * 2 || 1);
+          const v = inf.peaks[i] * (H0 / 2 - 16) * k2; g.fillRect(x, H0 / 2 - v, 1, v * 2 || 1);
         }
       }
       g.fillStyle = '#ddd'; g.font = 'bold 10px Montserrat, sans-serif'; g.fillText(`${k + 1}. ${sg.item.name}`, x0 + 4, 11);
-      if (sg.xfade) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(x0, 14, (sg.xfade / d) * w, h - 28); }
+      if (sg.xfade) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(x0, 14, (sg.xfade / d) * w, H0 - 28); }
     });
     g.fillStyle = '#777'; g.font = '10px Montserrat, sans-serif';
     const step = d / zoom > 600 ? 60 : d / zoom > 120 ? 10 : d / zoom > 30 ? 5 : 1;
-    for (let t = 0; t <= d; t += step) { const x = (t / d) * w; g.fillRect(x, h - 10, 1, 10); g.fillText(fmtT(t).replace(/\.\d+$/, ''), x + 2, h - 1); }
+    for (let t = 0; t <= d; t += step) { const x = (t / d) * w; g.fillRect(x, H0 - 10, 1, 10); g.fillText(fmtT(t).replace(/\.\d+$/, ''), x + 2, H0 - 1); }
     events.forEach((e, i) => {
       const x = (e.t / d) * w; const on = sel.has(i);
       g.fillStyle = evColor(e); g.fillRect(x - (on ? 2 : 1), 14, on ? 4 : 2, h - 26);
@@ -1685,6 +1891,7 @@ function editShow(it, isNew = false) {
   const newEv = (o = {}) => ({ t: Number(head.toFixed(2)), action: 'play', target: '', fade: 2, ...o });
   const sortEv = () => resort();
   const drawEvents = () => {
+    loadEvAll();
     const box = $('#events', dlg); box.innerHTML = events.length ? '' : '<div class="hint">Sin eventos todavía.</div>';
     events.forEach((ev, i) => {
       const row = document.createElement('div'); row.className = 'step' + (sel.has(i) ? ' sel' : '');
@@ -1697,6 +1904,7 @@ function editShow(it, isNew = false) {
         <label title="Duración del fundido">fade <input type="number" data-k="fade" min="0" step="0.1" value="${ev.fade ?? 2}"></label>
         <button type="button" data-a="go" title="Llevar el cabezal aquí">⏵</button><button type="button" data-a="dup" title="Duplicar en el cabezal">⧉</button><button type="button" data-a="rm">✕</button>`;
       bindRow(row, ev, () => { drawEvents(); drawTl(); });
+      $('[data-k=target]', row)?.addEventListener('change', () => { loadEv(ev.target); drawTl(); });
       $('[data-sel]', row).onchange = (e) => { if (e.target.checked) sel.add(i); else sel.delete(i); row.classList.toggle('sel', e.target.checked); drawTl(); };
       $('[data-t]', row).onchange = (e) => { ev.t = Math.max(0, parseT(e.target.value)); sortEv(); drawTl(); };
       $('[data-a=go]', row).onclick = () => { head = ev.t; drawTl(); };
@@ -2188,6 +2396,8 @@ async function configDialog() {
         <label>Botón «Luces normales»</label><div class="inline"><span class="hint" style="flex:1">${esc(normalLabel())}</span><button type="button" data-a="normalcfg">Configurar…</button></div>
         <label>Pantalla encendida</label><label class="inline"><input type="checkbox" id="cAwake" ${s.keepAwake !== false ? 'checked' : ''}> Evitar que el PC se suspenda durante el espectáculo</label>
       </div>
+      <h4>Buscador de sonidos <small class="hint">(para todos los proyectos)</small></h4>
+      <div class="inline"><span class="hint" id="cSearchF" style="flex:1">…</span><button type="button" data-a="searchf">📁 Elegir carpetas…</button></div>
       <h4>Llevar el proyecto a otro PC</h4>
       <div class="hint">«Compilar» crea una carpeta con el proyecto y una copia de todos sus sonidos, iconos, fondo y efectos de luz. En el otro PC se abre con «Abrir». Si allí falta algún sonido, el programa te pregunta dónde está y lo vuelve a enlazar.</div>
       <div class="inline"><button type="button" data-a="pack">📦 Compilar proyecto…</button><button type="button" data-a="relink">🔗 Buscar sonidos no encontrados (${state.missing.size})</button></div>
@@ -2201,6 +2411,8 @@ async function configDialog() {
       <div class="hint" style="color:var(--orange)">${esc(msg)}</div>
     </div><footer><button value="ok" class="danger">Cerrar</button></footer></form>`;
     const q = (x) => dlg.querySelector(x);
+    const showSF = async () => { const f = await searchFolders(); const el = q('#cSearchF'); if (el) el.textContent = f.length ? f.join(' · ') : 'Sin carpetas: elige dónde tienes tus sonidos para poder buscarlos tecleando al añadir un botón.'; };
+    showSF(); q('[data-a=searchf]').onclick = () => searchFoldersDialog(showSF);
     q('#cName').oninput = (e) => { state.project.name = e.target.value; dirty(); };
     q('#cFade').onchange = (e) => { s.defaultFade = Number(e.target.value) || 0; dirty(); };
     q('#cCols').onchange = (e) => { s.cols = Math.max(1, Math.min(16, Number(e.target.value) || 6)); dirty(); renderGrid(); };
@@ -2261,7 +2473,7 @@ function toggleMonitor(force) {
     for (const p of engine.players.values()) if (!p.stopping) { state.monitorLocked.add(p.item.id); if (p.parent) state.monitorLocked.add(p.parent); }
     for (const id of sequencer.runs.keys()) state.monitorLocked.add(id);
   }
-  $('#players').dataset.ids = ''; renderPlayers(); renderGrid();
+  renderPlayers(true); renderGrid();
   document.body.classList.toggle('monitoring', on);
   $('#btnMonitor').classList.toggle('on', on);
   $('#btnMonitor').innerHTML = on ? '🎧 MONITORIZANDO <small>solo tú lo oyes · pulsa para volver</small>' : '🎧 Monitorizar <small>escuchar solo por auriculares</small>';
@@ -2922,6 +3134,6 @@ async function init() {
   // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
-  window.__tsl = { applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
+  window.__tsl = { soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }
 init();

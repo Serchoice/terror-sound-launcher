@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('tsl', {
   pickAudio: () => ipcRenderer.invoke('pick-audio'),
+  soundIndex: (folders, force) => ipcRenderer.invoke('sound-index', folders, force),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   readFile: (p) => ipcRenderer.invoke('read-file', p),
   fileExists: (p) => ipcRenderer.invoke('file-exists', p),
