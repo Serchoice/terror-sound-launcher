@@ -285,13 +285,15 @@ ipcMain.handle('everything-search', async (_e, { words = [], folders = [], max =
   return { ok: !bad, code: bad?.code ?? 0, files: [...new Set(list.flatMap(x => x.files))] };
 });
 // Instalar Everything (gratis) con winget, el instalador de programas de Windows. Si no hay winget, se abre su web.
-ipcMain.handle('everything-install', async () => {
-  const ok = await new Promise((resolve) => execFile('winget', ['install', '--id', 'voidtools.Everything', '-e', '--accept-source-agreements', '--accept-package-agreements'], { windowsHide: true, timeout: 10 * 60 * 1000 }, (err) => resolve(!err)));
+const winget = (id) => new Promise((resolve) => execFile('winget', ['install', '--id', id, '-e', '--silent', '--accept-source-agreements', '--accept-package-agreements'], { windowsHide: true, timeout: 15 * 60 * 1000 }, (err, out) => resolve(!err || /already installed|ya está instalado/i.test(String(out || '')))));
+async function installEverything() {
+  const ok = await winget('voidtools.Everything');
   if (!ok) { shell.openExternal('https://www.voidtools.com/downloads/'); return { ok: false, web: true }; }
   evStartTried = false; const exe = everythingExe();
   if (exe) try { require('child_process').spawn(exe, ['-startup'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
   return { ok: true };
-});
+}
+ipcMain.handle('everything-install', () => installEverything());
 
 // Devuelve al instante lo que ya se conoce; las carpetas sin leer (o si se pide «volver a leer») se leen en segundo plano.
 ipcMain.handle('sound-index', async (_e, folders = [], force = false) => {
@@ -673,6 +675,62 @@ app.on('will-quit', () => sdServer.stop());
 const sdPluginFile = () => [path.join(process.resourcesPath || '', 'streamdeck', 'TerrorSoundLauncher.streamDeckPlugin'), path.join(__dirname, '..', 'vendor', 'streamdeck', 'TerrorSoundLauncher.streamDeckPlugin')].find(f => { try { return fs.existsSync(f); } catch { return false; } }) || null;
 ipcMain.handle('sd-status', () => ({ running: !!sdServer.server, port: sdServer.port, error: sdServer.error, clients: sdServer.count(), plugin: !!sdPluginFile() }));
 ipcMain.handle('sd-install', async () => { const f = sdPluginFile(); if (!f) return { ok: false }; const err = await shell.openPath(f); return { ok: !err, error: err }; });
+// ---------- Asistente de programas complementarios (v0.15) ----------
+// Comprueba qué tiene este PC y lo instala con un clic. IMPORTANTE: cuando la app empiece a usar otro
+// programa externo, añádelo aquí (DEPS) para que el asistente de primera vez lo ofrezca.
+const exists = (f) => { try { return !!f && fs.existsSync(f); } catch { return false; } };
+const sdAppExe = () => PF.map(d => path.join(d, 'Elgato', 'StreamDeck', 'StreamDeck.exe')).find(exists) || null;
+const sdPluginsDir = () => path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Elgato', 'StreamDeck', 'Plugins');
+const readVer = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')).Version || ''; } catch { return ''; } };
+const bundledSdVersion = () => readVer(path.join(__dirname, '..', 'streamdeck', 'com.sergiomoral.tsl.sdPlugin', 'manifest.json')) || (sdPluginFile() ? '?' : '');
+const vbCableInstalled = () => { try { const d = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers'); return fs.readdirSync(d).some(f => /^vbaudio_cable/i.test(f)); } catch { return false; } };
+async function depsStatus() {
+  const win32 = process.platform === 'win32' || !!process.env.TSL_FAKE_WIN;
+  const evExe = everythingExe(); const sdApp = sdAppExe();
+  const plugDir = path.join(sdPluginsDir(), 'com.sergiomoral.tsl.sdPlugin');
+  const plugVer = readVer(path.join(plugDir, 'manifest.json')); const bundled = bundledSdVersion();
+  return {
+    win32,
+    items: [
+      { id: 'everything', name: 'Everything', why: 'Buscador de sonidos instantáneo (también en discos externos).', installed: !!evExe, recommended: true },
+      { id: 'sdapp', name: 'Aplicación Stream Deck (Elgato)', why: 'Solo si tienes un Stream Deck: es el programa de Elgato para configurarlo.', installed: !!sdApp, recommended: false },
+      { id: 'sdplugin', name: 'Plugin de Stream Deck', why: 'Lanzar botones, volumen y luces desde un Stream Deck.', installed: !!plugVer && (!bundled || bundled === '?' || plugVer === bundled), update: !!plugVer && bundled && bundled !== '?' && plugVer !== bundled, needs: sdApp ? '' : 'sdapp', available: !!sdPluginFile(), recommended: !!sdApp },
+      { id: 'vbcable', name: 'Cable virtual (VB-Cable)', why: 'Opcional: una salida de audio virtual para mandar el sonido de la app a otro programa (OBS, grabación, videollamada).', installed: vbCableInstalled(), recommended: false, admin: true },
+    ],
+  };
+}
+const VBCABLE_ZIP = 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip';
+async function installVbCable() {
+  try {
+    const dir = path.join(os.tmpdir(), 'tsl-vbcable'); fs.mkdirSync(dir, { recursive: true });
+    const zip = path.join(dir, 'vbcable.zip');
+    const r = await net.fetch(VBCABLE_ZIP); if (!r.ok) throw new Error('HTTP ' + r.status);
+    fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
+    await new Promise((res, rej) => execFile('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${dir}' -Force`], { windowsHide: true }, (e) => e ? rej(e) : res()));
+    const setup = path.join(dir, process.arch === 'x64' || process.arch === 'arm64' ? 'VBCABLE_Setup_x64.exe' : 'VBCABLE_Setup.exe');
+    if (!exists(setup)) throw new Error('no está el instalador en el zip');
+    // El instalador del controlador necesita permisos de administrador: Windows pedirá confirmación.
+    await new Promise((res) => execFile('powershell', ['-NoProfile', '-Command', `Start-Process -FilePath '${setup}' -ArgumentList '-i','-h' -Verb RunAs -Wait`], { windowsHide: true, timeout: 10 * 60 * 1000 }, () => res()));
+    return { ok: vbCableInstalled(), restart: true };
+  } catch (e) { shell.openExternal('https://vb-audio.com/Cable/'); return { ok: false, web: true, error: e.message }; }
+}
+ipcMain.handle('deps-status', () => depsStatus());
+ipcMain.handle('deps-install', async (_e, id) => {
+  if (process.env.TSL_FAKE_WIN) return { ok: true, fake: true };
+  if (id === 'everything') return installEverything();
+  if (id === 'sdapp') { const ok = await winget('Elgato.StreamDeck'); if (!ok) shell.openExternal('https://www.elgato.com/downloads'); return { ok, web: !ok }; }
+  if (id === 'sdplugin') {
+    const f = sdPluginFile(); if (!f) return { ok: false, error: 'Esta copia no lleva el plugin' };
+    if (!sdAppExe()) return { ok: false, error: 'Primero hace falta la aplicación Stream Deck' };
+    const err = await shell.openPath(f); return { ok: !err, error: err, confirm: true };
+  }
+  if (id === 'vbcable') return installVbCable();
+  return { ok: false, error: 'desconocido' };
+});
+// Recordar si el asistente ya se mostró (y con qué versión de la lista).
+const assistantPath = () => path.join(app.getPath('userData'), 'asistente.json');
+ipcMain.handle('assistant-get', () => { try { return JSON.parse(fs.readFileSync(assistantPath(), 'utf8')); } catch { return {}; } });
+ipcMain.handle('assistant-set', (_e, o) => { try { fs.writeFileSync(assistantPath(), JSON.stringify(o || {})); } catch {} return true; });
 // Stream Deck: la orden para la acción «Abrir» y los iconos de los botones (PNG 288×288).
 ipcMain.handle('streamdeck-info', () => ({ exe: process.execPath, packaged: app.isPackaged, app: app.isPackaged ? '' : path.join(__dirname, '..') }));
 ipcMain.handle('save-sd-icon', async (_e, { projectFile, name, data }) => {

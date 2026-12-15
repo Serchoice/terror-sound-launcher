@@ -1,7 +1,7 @@
 {
   "name": "terror-sound-launcher",
   "productName": "Terror Sound Launcher",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Lanzador de sonidos para espectáculos y pasajes del terror. © Sergio Moral",
   "author": "Sergio Moral",
   "license": "UNLICENSED",
@@ -21,7 +21,8 @@
     "files": [
       "src/**/*",
       "build/icon.png",
-      "package.json"
+      "package.json",
+      "streamdeck/com.sergiomoral.tsl.sdPlugin/manifest.json"
     ],
     "win": {
       "target": [

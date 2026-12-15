@@ -863,6 +863,54 @@ function padMenu(e, it) {
     { label: '⧉ Copiar a', sub: others.map(c => ({ label: (c.hidden ? '🔒 ' : '') + c.name, run: () => { placeItems(c, [it], { copy: true }); dirty(); render(); status(`✔ Copia de «${it.name}» en «${c.name}»`); } })) },
   ].filter(x => !x.sub || x.sub.length));
 }
+// ---------------- Asistente de primera vez: programas complementarios ----------------
+// Se abre solo la primera vez en un PC (o cuando la lista de programas cambia) si falta algo recomendado.
+// Si la app empieza a usar otro programa externo, se añade en main.js (depsStatus) y se sube ASSISTANT_REV.
+const ASSISTANT_REV = 1;
+async function depsAssistant(auto = false) {
+  const st = await window.tsl.depsStatus();
+  if (auto) {
+    const seen = await window.tsl.assistantGet();
+    if (!st.win32 || seen.rev >= ASSISTANT_REV) return null;
+    if (!st.items.some(x => x.recommended && (!x.installed || x.update))) { window.tsl.assistantSet({ rev: ASSISTANT_REV }); return null; }
+  }
+  const dlg = document.createElement('dialog'); dlg.className = 'modal wide';
+  const row = (x) => {
+    const state = x.installed && !x.update ? '<b style="color:#2ecc40">✔ Instalado</b>' : x.update ? '<b style="color:var(--orange)">Hay versión nueva</b>' : x.needs ? '<span class="hint">Necesita la aplicación Stream Deck</span>' : x.available === false ? '<span class="hint">No incluido en esta copia</span>' : '<span style="color:var(--orange)">No instalado</span>';
+    const can = (!x.installed || x.update) && x.available !== false;
+    return `<label class="deprow" data-id="${x.id}" style="display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px">
+      <input type="checkbox" data-id="${x.id}" ${can ? '' : 'disabled'} ${can && (x.recommended || x.update) ? 'checked' : ''} style="margin-top:3px">
+      <span style="flex:1"><b>${esc(x.name)}</b>${x.recommended ? ' <span class="hint">(recomendado)</span>' : ''}<br><span class="hint">${esc(x.why)}${x.admin ? ' Windows pedirá permiso de administrador y quizá reiniciar.' : ''}</span></span>
+      <span class="dstate" style="white-space:nowrap">${state}</span></label>`;
+  };
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>🧰 Programas <em>complementarios</em></header><div class="body">
+    <p class="hint" style="margin-top:0">Terror Sound Launcher funciona sin ellos, pero con ellos va mejor. Marca los que quieras y pulsa <b>Instalar lo marcado</b>: se descargan e instalan solos (gratis).${st.win32 ? '' : ' <b>Solo disponible en Windows.</b>'}</p>
+    <div id="depList">${st.items.map(row).join('')}</div>
+    <div class="hint">Puedes volver aquí cuando quieras desde ➕ Más › 🧰 Programas complementarios.</div>
+  </div><footer><label class="inline" style="flex:1"><input type="checkbox" id="depNo" ${auto ? 'checked' : ''}> No volver a mostrar al abrir</label><button value="cancel">Ahora no</button><button type="button" data-a="go" class="danger" ${st.win32 ? '' : 'disabled'}>⬇ Instalar lo marcado</button></footer></form>`;
+  document.body.appendChild(dlg);
+  const q = (x) => dlg.querySelector(x);
+  q('[data-a=go]').onclick = async () => {
+    const ids = [...dlg.querySelectorAll('input[data-id]:checked')].map(c => c.dataset.id);
+    // La aplicación Stream Deck va antes que su plugin.
+    ids.sort((a, b) => (a === 'sdapp' ? -1 : b === 'sdapp' ? 1 : 0));
+    if (!ids.length) return;
+    const b = q('[data-a=go]'); b.disabled = true; let restart = false; const fails = [];
+    for (const id of ids) {
+      const cell = dlg.querySelector(`.deprow[data-id="${id}"] .dstate`); cell.innerHTML = '⏳ Instalando…';
+      const r = await window.tsl.depsInstall(id).catch(e => ({ ok: false, error: e.message }));
+      if (r.restart) restart = true;
+      cell.innerHTML = r.ok ? (r.confirm ? '<b style="color:#2ecc40">✔ Acepta en Stream Deck</b>' : '<b style="color:#2ecc40">✔ Listo</b>') : r.web ? '<span style="color:var(--orange)">Abierta su página de descarga</span>' : `<span style="color:var(--red)">✖ ${esc(r.error || 'No se pudo')}</span>`;
+      if (!r.ok) fails.push(id);
+      dlg.querySelector(`input[data-id="${id}"]`).checked = false;
+    }
+    b.disabled = false; b.textContent = '⬇ Instalar lo marcado';
+    status(fails.length ? '🧰 Algunos programas no se pudieron instalar solos: mira la ventana' : '🧰 Programas instalados' + (restart ? ' (el cable virtual puede necesitar reiniciar el PC)' : ''));
+  };
+  dlg.onclose = () => { if (q('#depNo').checked) window.tsl.assistantSet({ rev: ASSISTANT_REV }); dlg.remove(); };
+  dlg.__deps = { st };
+  dlg.showModal(); return dlg;
+}
 // ---------------- Stream Deck ----------------
 // Dos formas, sin instalar nada raro: (1) acción «Sistema › Abrir» del propio Stream Deck con la orden
 // del programa (--boton=<id>), funciona siempre que la app esté abierta; (2) un plugin de peticiones web
@@ -1309,6 +1357,7 @@ extras = createExtras({
   state, engine, sequencer, lights, findItem, allItems, status, dirty, esc, fmt, uid, basename,
   isActive: (it) => isActive(it), trigger: (it, a, how) => trigger(it, a, how), playItem: (it, o) => playItem(it, o), playSound: (it, o) => playItem(it, o),
   stopItem: (id, f) => stopItem(id, f), stopEverything: (f) => stopEverything(f), go: () => sequencer.go(), setMaster: (v) => setMaster(v),
+  depsAssistant: (x) => depsAssistant(x),
   render: () => render(), renderGrid: () => renderGrid(), itemOptions: (a, b) => itemOptions(a, b), baseItem: () => baseItem(),
   flash: (id) => { const pd = document.querySelector(`.pad[data-id="${id}"]`); if (pd) { pd.classList.add('flash'); setTimeout(() => pd.classList.remove('flash'), 300); } },
   addItem: (x) => { cat().items.push(x); dirty(); render(); },
@@ -1496,6 +1545,7 @@ async function soundSearch(pos = null) {
   return dlg;
 }
 // Al arrancar, el índice del buscador se prepara en segundo plano (si una carpeta aún no se ha leído).
+setTimeout(() => { depsAssistant(true).catch(() => {}); }, 2500);
 setTimeout(async () => { try { const f = await searchFolders(); if (!f.length) return; const st = await window.tsl.everythingStatus?.(); if (!st?.ok) window.tsl.soundIndex(f, false); } catch {} }, 4000);
 // Carpetas del buscador (para todos los proyectos): se eligen aquí o en ⚙ Configuración.
 async function searchFoldersDialog(onChange) {
@@ -3405,6 +3455,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
+  window.__tsl = { depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }
 init();

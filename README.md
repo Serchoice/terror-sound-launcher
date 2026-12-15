@@ -134,6 +134,9 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
 - Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.
 
+## v0.15
+- Asistente de programas complementarios (primera vez en cada PC y en ➕ Más): Everything (winget), aplicación Stream Deck (winget Elgato.StreamDeck), plugin de Stream Deck (incluido, con aviso de versión nueva) y VB-Cable (descarga oficial, pide administrador). Lista en `src/main.js` (depsStatus); si la app empieza a usar otro programa externo, añadirlo ahí y subir `ASSISTANT_REV` en app.js. Prueba `tests/smoke-v15.js` (TSL_FAKE_WIN=1).
+
 ## v0.14
 - «Sonando» en el escritorio se aparta de las imágenes del tapiz y va por delante.
 - Copiar, pegar, copiar a y mover a otra categoría las imágenes del tapiz.
