@@ -630,3 +630,6 @@ body.in-showmode { overflow: hidden; }
 .tab.cat-before { box-shadow: inset 4px 0 0 var(--orange); }
 .tab.cat-after { box-shadow: inset -4px 0 0 var(--orange); }
 .main-playing { position: relative; z-index: 3; background: var(--bg, #0b0b0b); border-radius: 8px; }
+.micmeter { height: 8px; background: #222; border-radius: 4px; overflow: hidden; margin: 6px 0; }
+.micmeter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #2ecc40, #ff9900 75%, #db0000); transition: width .05s; }
+.micmeter i.hot { box-shadow: 0 0 8px #db0000; }
