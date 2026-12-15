@@ -133,3 +133,7 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Luz Hue con pestañas** «Efecto de luz» y «Luz fija» (color e intensidad).
 - **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
 - Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.
+
+## v0.12.1
+
+- **Buscador de sonidos rápido también en discos externos**: el índice se guarda en disco y al abrir el buscador sale al instante; la primera lectura va en segundo plano (varias carpetas a la vez) y se puede buscar mientras llegan los archivos. Al arrancar el programa se prepara solo.

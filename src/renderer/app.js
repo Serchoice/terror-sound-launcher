@@ -1188,14 +1188,26 @@ async function soundSearch(pos = null) {
   document.body.appendChild(dlg);
   const q = (x) => dlg.querySelector(x);
   let all = [], norm = [], shown = [], hi = 0; const picked = new Set();
+  // Lo ya leído aparece al instante; lo que se está leyendo del disco va llegando y se puede buscar mientras.
+  let pending = new Set(), folderCount = 0, missingTxt = '', seen = new Set(), drawT = 0;
+  const addFiles2 = (files) => { for (const f of files) if (!seen.has(f)) { seen.add(f); all.push(f); const n = fileName(f); norm.push([normTxt(n), normTxt(f)]); } };
+  const info = () => { const el = q('#sInfo'); if (!el) return; el.textContent = `${all.length.toLocaleString('es')} sonidos en ${folderCount} carpeta(s)${pending.size ? ' · leyendo el disco… (ya puedes buscar; la primera vez tarda, luego es instantáneo)' : ''}${missingTxt}`; };
+  const soon = () => { if (drawT) return; drawT = setTimeout(() => { drawT = 0; info(); draw(); }, 300); };
+  const off = window.tsl.onSoundIndex?.((m) => {
+    if (m.files) { addFiles2(m.files); soon(); }
+    if (m.done) { doneSince.add(m.folder); if (pending.has(m.folder)) { pending.delete(m.folder); if (!pending.size) load(false); else soon(); } }
+  });
+  let doneSince = new Set();
   const load = async (force = false) => {
-    const folders = await searchFolders();
-    if (!folders.length) { all = []; norm = []; q('#sInfo').innerHTML = 'Todavía no has elegido carpetas para el buscador. Pulsa <b>📁 Carpetas…</b> (se guardan para todos los proyectos).'; draw(); return; }
-    q('#sInfo').textContent = 'Leyendo las carpetas…';
+    const folders = await searchFolders(); folderCount = folders.length;
+    if (!folders.length) { all = []; norm = []; seen = new Set(); q('#sInfo').innerHTML = 'Todavía no has elegido carpetas para el buscador. Pulsa <b>📁 Carpetas…</b> (se guardan para todos los proyectos).'; draw(); return; }
+    all = []; norm = []; seen = new Set(); doneSince = new Set();
     const r = await window.tsl.soundIndex(folders, force);
-    all = r.files; norm = all.map(f => { const n = fileName(f); return [normTxt(n), normTxt(f)]; });
-    q('#sInfo').textContent = `${all.length.toLocaleString('es')} sonidos en ${folders.length} carpeta(s)${r.missing.length ? ` · no se encuentra: ${r.missing.join(', ')}` : ''}`;
-    draw();
+    addFiles2(r.files); // (lo que ya llegó leyendo el disco se conserva)
+    const finished = [...doneSince]; pending = new Set((r.pending || []).filter(f => !doneSince.has(f)));
+    if (finished.length && !pending.size && (r.pending || []).length) return load(false); // terminó de leer mientras preguntábamos
+    missingTxt = r.missing.length ? ` · no se encuentra: ${r.missing.join(', ')}` : '';
+    info(); draw();
   };
   const stopPrev = () => { clearTimeout(hoverT); engine.stopItem('searchprev'); };
   let hoverT = 0;
@@ -1214,7 +1226,7 @@ async function soundSearch(pos = null) {
     const box = q('#sRes');
     box.innerHTML = !words.length ? `<div class="hint">${all.length ? 'Empieza a escribir…' : ''}</div>` : shown.length
       ? shown.map((f, i) => `<div class="sr${i === hi ? ' hi' : ''}${picked.has(f) ? ' on' : ''}" data-i="${i}"><span class="ck">${picked.has(f) ? '☑' : '☐'}</span><b>${esc(fileName(f))}</b><span class="sp">${esc(f.slice(0, f.length - fileName(f).length))}</span></div>`).join('') + (hits.length > shown.length ? `<div class="hint">… y ${(hits.length - shown.length).toLocaleString('es')} más: escribe algo más concreto</div>` : '')
-      : '<div class="hint">Ningún sonido coincide.</div>';
+      : `<div class="hint">${pending.size ? 'Buscando… todavía estoy leyendo las carpetas.' : 'Ningún sonido coincide.'}</div>`;
     box.querySelectorAll('.sr').forEach(r => {
       const f = shown[Number(r.dataset.i)];
       r.onmouseenter = () => { hi = Number(r.dataset.i); box.querySelectorAll('.sr.hi').forEach(x => x.classList.remove('hi')); r.classList.add('hi'); preview(f); };
@@ -1235,12 +1247,14 @@ async function soundSearch(pos = null) {
   q('[data-a=folders]').onclick = () => searchFoldersDialog(() => load(true));
   q('[data-a=reindex]').onclick = () => load(true);
   q('[data-a=explorer]').onclick = async () => { stopPrev(); dlg.close(); addFiles(await window.tsl.pickAudio(), pos); };
-  dlg.onclose = () => { stopPrev(); dlg.remove(); };
+  dlg.onclose = () => { stopPrev(); off?.(); clearTimeout(drawT); dlg.remove(); };
   dlg.showModal(); q('#sq').focus();
   dlg.__search = { load, draw, get shown() { return shown; }, preview, finish, picked }; // para pruebas automáticas
   await load();
   return dlg;
 }
+// Al arrancar, el índice del buscador se prepara en segundo plano (si una carpeta aún no se ha leído).
+setTimeout(() => { searchFolders().then(f => { if (f.length) window.tsl.soundIndex(f, false); }).catch(() => {}); }, 4000);
 // Carpetas del buscador (para todos los proyectos): se eligen aquí o en ⚙ Configuración.
 async function searchFoldersDialog(onChange) {
   const dlg = document.createElement('dialog'); dlg.className = 'modal';
