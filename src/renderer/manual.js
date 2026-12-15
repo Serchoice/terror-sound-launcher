@@ -8,7 +8,7 @@ export const SECTIONS = [
     <p>Terror Sound Launcher es un lanzador de sonidos y luces para pasajes del terror, espectáculos y eventos. Cada botón de la rejilla lanza un sonido, un grupo de sonidos, una secuencia, un show con línea de tiempo o un efecto de luz Philips Hue.</p>
     ${img('principal.png', 'Pantalla principal: barra superior, pestañas de categorías, rejilla de botones y panel de directo a la derecha')}
     <ul><li><b>Barra superior</b>: Editar (el primero, para tenerlo a mano), Nuevo, Abrir, Guardar, Salidas, Tarjeta, Hue, Aspecto, Mando, Configuración y Manual.</li>
-    <li><b>Pestañas</b>: categorías para ordenar los botones (por escenas, salas, tipo de sonido…).</li>
+    <li><b>Pestañas</b>: categorías para ordenar los botones (por escenas, salas, tipo de sonido…). En modo edición puedes <b>cambiarlas de sitio arrastrando la pestaña</b> y soltándola delante o detrás de otra.</li>
     <li><b>Panel derecho</b>: PARAR TODO, FUNDIR TODO, Monitorizar, Luces normales, Panel de luces, GO, modo al pulsar, volumen general y lo que está sonando (con su forma de onda).</li></ul>
     <p>La ventana se ajusta siempre a tu monitor: nunca se sale de la pantalla.</p>` },
   { id: 'anadir', title: 'Añadir sonidos y botones', html: `
@@ -19,7 +19,8 @@ export const SECTIONS = [
     <li><b>Secuencia</b>: pasos uno tras otro o a la vez, con esperas, GO, luces y más.</li>
     <li><b>Show</b>: una línea de tiempo con eventos en segundos exactos.</li>
     <li><b>Luz Philips Hue</b>: un botón que lanza un efecto de luz.</li></ul>
-    <p>«+ Desde carpeta» crea una categoría con todos los sonidos de una carpeta.</p>
+    <p>«+ Desde carpeta» crea una categoría con todos los sonidos de una carpeta. Las ventanas para elegir archivos se abren en la última carpeta que usaste (una para sonidos, otra para imágenes, otra para carpetas…), y el buscador vuelve con lo último que escribiste.</p>
+    <p><b>🖼 Imagen en el tapiz</b> (Añadir botón › Imagen): un plano o croquis al lado de los botones. En modo edición la arrastras donde quieras y la agrandas tirando de sus esquinas; mantiene la proporción (con ${k('Mayús')} no). Si la dejas a un lado, los botones le hacen sitio. Clic derecho en la imagen: proporción sí/no, delante de los botones, cambiar o quitar.</p>
     <p>Cada botón de sonido lleva una etiqueta con lo que es su archivo: <b>5.1</b> (o 7.1), <b>ESTÉREO</b>, <b>MONO</b> y <b>🎞 VÍDEO</b> si el sonido sale de un archivo de vídeo.</p>` },
   { id: 'colocar', title: 'Mover, copiar y colocar botones', html: `
     ${img('libre.png', 'Modo edición con la barra de colocación y la colocación libre (huecos)')}
@@ -43,7 +44,7 @@ export const SECTIONS = [
     <li><b>Clic izquierdo / derecho</b>: toggle, lanzar otra vez, reiniciar, fade in, toggle con fundido, crossfade, parar, fundir.</li>
     <li><b>Tecla</b>: atajo de teclado. ${k('Mayús')} + tecla hace la acción del clic derecho.</li>
     <li><b>Protegido</b>: no le afectan Parar todo ni Fundir todo (ideal para ambientes de fondo).</li>
-    <li><b>Salida</b>, <b>movimiento surround</b> (el sonido gira alrededor del público), <b>altavoces fijos</b> y <b>panorama</b>.</li>
+    <li><b>Salida</b>, <b>movimiento surround</b> (el sonido gira alrededor del público), <b>altavoces fijos</b> (con <b>Todos</b>, el sonido sale a la vez por los 5 altavoces y el subwoofer) y <b>panorama</b>.</li>
     <li><b>Bucle</b>, con la opción <b>fundir el final con el principio</b> (1-2 s): la vuelta del bucle entra fundiéndose y no se nota el corte.</li>
     <li><b>Fade in/out, inicio y fin, velocidad</b> y <b>variación aleatoria</b> de tono y volumen (cada grito suena distinto).</li>
     <li><b>Luz Philips Hue a la vez</b>: efecto, luces, intensidad, color y velocidad. Puede pararse al terminar el sonido.</li></ul>

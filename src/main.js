@@ -141,6 +141,34 @@ app.on('window-all-closed', () => app.quit());
 const AUDIO_EXT = ['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'aif', 'aiff', 'opus', 'webm', 'ac3', 'eac3', 'vob', 'dts', 'mkv', 'mka', 'mp4', 'mpg', 'mpeg', 'm2ts', 'ts', 'wma'];
 const IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'];
 
+// Cada ventana de «abrir» recuerda la última carpeta usada para su tipo (sonidos, imágenes, carpetas, proyectos…)
+// y vuelve a abrirse allí. Se guarda en ultimas-carpetas.json.
+const lastDirsPath = () => path.join(app.getPath('userData'), 'ultimas-carpetas.json');
+let lastDirs = null;
+const dialogKind = (o = {}) => {
+  const ext = (o.filters || []).flatMap(f => f.extensions || []);
+  if ((o.properties || []).includes('openDirectory')) return 'dir';
+  if (ext.includes('wav')) return 'audio';
+  if (ext.includes('png')) return 'img';
+  if (ext.includes('tsl')) return 'tsl';
+  if (ext.includes('mp4')) return 'video';
+  return 'other';
+};
+const origOpen = dialog.showOpenDialog.bind(dialog);
+dialog.showOpenDialog = async (w, o) => {
+  if (!o && w && !w.webContents) { o = w; w = undefined; }
+  o = { ...(o || {}) }; const kind = dialogKind(o);
+  if (!lastDirs) { try { lastDirs = JSON.parse(fs.readFileSync(lastDirsPath(), 'utf8')); } catch { lastDirs = {}; } }
+  const last = lastDirs[kind] || lastDirs.audio;
+  if (last && fs.existsSync(last) && !o.defaultPath) o.defaultPath = last;
+  const r = w ? await origOpen(w, o) : await origOpen(o);
+  if (!r.canceled && r.filePaths?.[0]) {
+    const p0 = r.filePaths[0]; lastDirs[kind] = kind === 'dir' ? p0 : path.dirname(p0);
+    try { fs.writeFileSync(lastDirsPath(), JSON.stringify(lastDirs, null, 1)); } catch {}
+  }
+  return r;
+};
+
 ipcMain.handle('pick-audio', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: 'Añadir sonidos', properties: ['openFile', 'multiSelections'],

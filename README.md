@@ -134,6 +134,12 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
 - Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.
 
+## v0.13
+- Las ventanas de abrir recuerdan la última carpeta usada (por tipo) y el buscador recuerda la última búsqueda.
+- «Todos» en altavoces fijos (5 altavoces y subwoofer a la vez).
+- Imágenes en el tapiz por categoría (`c.images`): mover, redimensionar por las esquinas (proporcional por defecto, Mayús libre), los botones les dejan sitio; se copian al guardar el proyecto.
+- Mover categorías arrastrando la pestaña en modo edición.
+
 ## v0.12.2
 - El buscador de sonidos usa **Everything** (voidtools) si está instalado: resultados al instante, también en discos externos. Lo abre en segundo plano si está cerrado y, si no está, ofrece instalarlo (winget o su web). Sin Everything, sigue el índice propio.
 - El instalador lleva `es.exe` (línea de comandos de Everything, licencia MIT) en `resources/es`.
