@@ -204,6 +204,56 @@ function rescan(folder) {
   });
   scanning.set(folder, job); return job;
 }
+// ---------- Everything (voidtools) ----------
+// Si Everything está instalado, el buscador le pregunta a él (con es.exe, su programa de línea de
+// comandos, licencia MIT, que va dentro del instalador): busca en su índice del disco y responde al instante.
+const { execFile } = require('child_process');
+const PF = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], 'C:\\Program Files', 'C:\\Program Files (x86)'].filter(Boolean);
+const everythingExe = () => PF.map(d => path.join(d, 'Everything', 'Everything.exe')).concat(PF.map(d => path.join(d, 'Everything 1.5a', 'Everything64.exe'))).find(f => { try { return fs.existsSync(f); } catch { return false; } }) || null;
+const esExe = () => [path.join(process.resourcesPath || '', 'es', 'es.exe'), path.join(__dirname, '..', 'vendor', 'es', 'es.exe'), ...PF.map(d => path.join(d, 'Everything', 'es.exe'))]
+  .find(f => { try { return fs.existsSync(f); } catch { return false; } }) || (process.platform === 'win32' ? 'es.exe' : null);
+const runEs = (args, timeout = 8000) => new Promise((resolve) => {
+  const exe = esExe(); if (!exe) return resolve({ code: -1, out: '' });
+  // Everything 1.5 (alfa) usa su propia «instancia».
+  const ev = everythingExe(); if (ev && /1\.5a/.test(ev)) args = ['-instance', '1.5a', ...args];
+  execFile(exe, args, { windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: stdout || '', err: err && err.message }));
+});
+let evStartTried = false;
+ipcMain.handle('everything-status', async () => {
+  if (process.platform !== 'win32') return { ok: false, installed: false, reason: 'solo Windows' };
+  const exe = everythingExe();
+  let r = await runEs(['-n', '1', 'ext:wav']);
+  // Instalado pero cerrado: se abre en segundo plano (icono junto al reloj) y se vuelve a probar.
+  if (r.code === 8 && exe && !evStartTried) {
+    evStartTried = true;
+    try { require('child_process').spawn(exe, ['-startup'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
+    for (let i = 0; i < 12 && r.code === 8; i++) { await new Promise(res => setTimeout(res, 500)); r = await runEs(['-n', '1', 'ext:wav']); }
+  }
+  return { ok: r.code === 0 || r.code === 9, installed: !!exe || r.code !== 8, code: r.code, es: !!esExe() && r.code !== -1 };
+});
+// Busca con Everything: las palabras, solo archivos de audio y (si las hay) dentro de las carpetas del buscador.
+ipcMain.handle('everything-search', async (_e, { words = [], folders = [], max = 400 } = {}) => {
+  const base = [...words.filter(Boolean), 'ext:' + AUDIO_EXT.join(';'), '-n', String(max), '-sort', 'name'];
+  const run = async (folder) => {
+    const tmp = path.join(os.tmpdir(), `tsl-es-${process.pid}-${Math.random().toString(36).slice(2)}.txt`);
+    const r = await runEs([...base, ...(folder ? ['-path', folder] : []), '-export-txt', tmp, '-utf8-bom']);
+    let files = [];
+    try { files = fs.readFileSync(tmp, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).map(x => x.trim()).filter(Boolean); fs.unlinkSync(tmp); } catch {}
+    return { code: r.code, files };
+  };
+  const list = folders?.length ? await Promise.all(folders.map(run)) : [await run(null)];
+  const bad = list.find(x => x.code !== 0 && x.code !== 9);
+  return { ok: !bad, code: bad?.code ?? 0, files: [...new Set(list.flatMap(x => x.files))] };
+});
+// Instalar Everything (gratis) con winget, el instalador de programas de Windows. Si no hay winget, se abre su web.
+ipcMain.handle('everything-install', async () => {
+  const ok = await new Promise((resolve) => execFile('winget', ['install', '--id', 'voidtools.Everything', '-e', '--accept-source-agreements', '--accept-package-agreements'], { windowsHide: true, timeout: 10 * 60 * 1000 }, (err) => resolve(!err)));
+  if (!ok) { shell.openExternal('https://www.voidtools.com/downloads/'); return { ok: false, web: true }; }
+  evStartTried = false; const exe = everythingExe();
+  if (exe) try { require('child_process').spawn(exe, ['-startup'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
+  return { ok: true };
+});
+
 // Devuelve al instante lo que ya se conoce; las carpetas sin leer (o si se pide «volver a leer») se leen en segundo plano.
 ipcMain.handle('sound-index', async (_e, folders = [], force = false) => {
   const idx = loadIndex(); const files = []; const missing = []; const pending = [];

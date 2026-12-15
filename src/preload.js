@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('tsl', {
   pickAudio: () => ipcRenderer.invoke('pick-audio'),
+  everythingStatus: () => ipcRenderer.invoke('everything-status'),
+  everythingSearch: (o) => ipcRenderer.invoke('everything-search', o),
+  everythingInstall: () => ipcRenderer.invoke('everything-install'),
   soundIndex: (folders, force) => ipcRenderer.invoke('sound-index', folders, force),
   onSoundIndex: (fn) => { const h = (_e, m) => fn(m); ipcRenderer.on('sound-index-progress', h); return () => ipcRenderer.removeListener('sound-index-progress', h); },
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
