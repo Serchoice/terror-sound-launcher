@@ -910,7 +910,9 @@ async function streamDeckDialog(it) {
       <b>2.</b> En «Aplicación / archivo» pega la <b>orden</b> de abajo (con las comillas).<br>
       <b>3.</b> En la tecla, «Elegir imagen desde archivo» y usa el icono que te guardo con <b>🖼 Guardar icono</b>.<br>
       El programa tiene que estar abierto con este proyecto: la tecla lo lanza sin traer la ventana al frente.</div></div>
-    <h4 class="full">Orden para «Sistema › Abrir»</h4>
+    <h4 class="full">Con el plugin (recomendado)</h4>
+    <label></label><div class="inline"><button type="button" data-a="sdinst">⬇ Instalar plugin de Stream Deck</button><span class="hint">Luego arrastra la acción <b>Terror Sound Launcher › Botón</b> a una tecla y elige «${esc(it.name)}» en la lista. Respuesta al instante y la tecla se ilumina mientras suena.</span></div>
+    <h4 class="full">Sin plugin: orden para «Sistema › Abrir»</h4>
     ${row('Pulsar el botón', cmd('--boton=' + it.id))}
     ${row('Clic derecho', cmd('--boton=' + it.id + ' --derecho'))}
     ${row('Parar todo', cmd('--parar'))}
@@ -922,6 +924,7 @@ async function streamDeckDialog(it) {
   </div></div><footer><button type="button" data-a="icon">🖼 Guardar icono (PNG)</button><span style="flex:1"></span><button value="ok">Cerrar</button></footer></form>`;
   document.body.appendChild(dlg);
   dlg.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { await navigator.clipboard.writeText(b.dataset.copy).catch(() => {}); b.textContent = '✔ Copiado'; setTimeout(() => { b.textContent = '📋 Copiar'; }, 1500); });
+  dlg.querySelector('[data-a=sdinst]').onclick = async () => { const r = await window.tsl.sdInstall(); status(r.ok ? '🎛 Abriendo el plugin: Stream Deck te preguntará si quieres instalarlo' : 'No se pudo abrir el plugin: ' + (r.error || 'no encontrado')); };
   dlg.querySelector('[data-a=icon]').onclick = async () => { if (!png) return status('No se pudo crear el icono'); const res = await window.tsl.saveSdIcon({ projectFile: state.filePath, name: it.name, data: png }); status(res.path ? '🖼 Icono guardado: ' + res.path : 'No se pudo guardar: ' + res.error); };
   dlg.onclose = () => dlg.remove();
   dlg.__sd = { png, cmd: cmd('--boton=' + it.id), api: api('boton/' + it.id) };
@@ -2999,6 +3002,7 @@ const remoteCfg = () => {
   if (!c) { c = { port: 8090, key: String(Math.floor(100000 + Math.random() * 900000)), autostart: false }; localStorage.setItem('tsl.remote', JSON.stringify(c)); }
   return c;
 };
+let pubT = 0; const publishLater = () => { clearTimeout(pubT); pubT = setTimeout(publishState, 150); };
 function publishState() {
   if (!state.project) return;
   // Imágenes de los botones: el PC las sirve al móvil por /img/<id> (solo estas, y con la clave).
@@ -3010,6 +3014,7 @@ function publishState() {
   const hash = (t) => { let h = 0; for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
   window.tsl.remoteState({
     master: state.project.settings.masterVolume,
+    lightCap: state.lightCap ?? 100, huePaired: !!lights.paired,
     categories: state.project.categories.filter(c => !c.hidden).map(c => ({
       name: c.name, color: c.color,
       items: orderedItems(c).map(it => ({ id: it.id, type: it.type, name: it.name, color: it.color, icon: it.icon && !it.icon.startsWith('img:') ? (it.icon.startsWith('svg:') ? SVG_ICONS[it.icon.slice(4)]?.alt || '' : it.icon) : '', hold: it.type === 'light' && !!it.hue?.hold, img: imgs[it.id] ? hash(imgs[it.id]) : '', iconMode: it.iconMode || 'bg', tag: it.type === 'group' ? '🎲' : it.type === 'sequence' ? '▶▶' : it.type === 'show' ? '🎬' : it.type === 'light' ? '💡' : isExtraType(it.type) ? EXTRA_TYPES[it.type].icon : (it.key || ''),
@@ -3103,7 +3108,16 @@ function handleRemote(msg) {
     }
     case 'master': {
       const v = Math.max(0, Math.min(100, Number(msg.value) || 0));
-      state.project.settings.masterVolume = v; $('#masterVol').value = v; $('#masterVal').textContent = v + '%'; engine.setMasterVolume(v); dirty(); break;
+      state.project.settings.masterVolume = v; $('#masterVol').value = v; $('#masterVal').textContent = v + '%'; engine.setMasterVolume(v); dirty();
+      if ($('#smVol')) { $('#smVol').value = v; $('#smVolV').textContent = v + '%'; }
+      publishState(); break;
+    }
+    // Intensidad de luces (como el deslizador del Modo Show): tope para todas las luces.
+    case 'lightCap': {
+      const v = Math.max(1, Math.min(100, Number(msg.value) || 1)); state.lightCap = v;
+      clearTimeout(handleRemote._lt); handleRemote._lt = setTimeout(() => window.tsl.hue.cap?.(v), 120);
+      if ($('#smLight')) { $('#smLight').value = v; $('#smLightV').textContent = v + '%'; }
+      publishState(); break;
     }
   }
 }
@@ -3263,9 +3277,9 @@ function renderShowMode() {
     const bar = row.querySelector('i'); const r = bar.getBoundingClientRect(); const run = sequencer.runs.get(row.dataset.id); if (!run) return;
     const k = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); seekShow(row.dataset.id, k * (run.duration || 0));
   };
-  $('#smVol').oninput = (e) => { setMaster(Number(e.target.value)); $('#smVolV').textContent = e.target.value + '%'; };
+  $('#smVol').oninput = (e) => { setMaster(Number(e.target.value)); $('#smVolV').textContent = e.target.value + '%'; publishLater(); };
   let lt = 0;
-  $('#smLight').oninput = (e) => { state.lightCap = Number(e.target.value); $('#smLightV').textContent = e.target.value + '%'; clearTimeout(lt); lt = setTimeout(() => window.tsl.hue.cap?.(state.lightCap), 120); };
+  $('#smLight').oninput = (e) => { state.lightCap = Number(e.target.value); $('#smLightV').textContent = e.target.value + '%'; clearTimeout(lt); lt = setTimeout(() => window.tsl.hue.cap?.(state.lightCap), 120); publishLater(); };
   $('#smPause').onclick = () => {
     const shows = runningShows();
     if (shows.length) { const pause = !shows.every(r => r.paused); shows.forEach(r => sequencer.pauseShow(r.seq.id, pause)); }
@@ -3348,6 +3362,7 @@ async function init() {
   setupDrop(); setupKeys();
   document.addEventListener('pointerdown', () => engine.resumeAll(), { capture: true });
   window.tsl.onRemoteCmd(handleRemote);
+  window.tsl.onSdClients?.((n) => { state.sdClients = n; publishState(); status(n ? '🎛 Stream Deck conectado' : 'Stream Deck desconectado'); if (extras.panelOpen?.('sd')) extras.renderSd(); });
   window.tsl.onRemoteClients((n) => { state.remoteClients = n; $('#btnRemote').dataset.n = n || ''; status(n ? `📱 ${n} móvil(es) conectado(s)` : 'Mando móvil sin conexiones'); });
 
   // Recupera el último proyecto o el borrador (por si la app se cerró de golpe).
@@ -3388,7 +3403,7 @@ async function init() {
   // El mando móvil se actualiza aparte del dibujo de la ventana: así funciona aunque el PC
   // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
-  setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
+  setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
   window.__tsl = { streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }

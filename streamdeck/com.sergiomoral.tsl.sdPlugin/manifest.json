@@ -1,0 +1,137 @@
+{
+  "Actions": [
+    {
+      "Icon": "imgs/action",
+      "Name": "Botón",
+      "States": [
+        {
+          "Image": "imgs/key",
+          "TitleAlignment": "bottom",
+          "ShowTitle": false
+        }
+      ],
+      "SupportedInMultiActions": true,
+      "Tooltip": "Lanza un botón de Terror Sound Launcher. La tecla se ilumina mientras suena.",
+      "UUID": "com.sergiomoral.tsl.boton",
+      "PropertyInspectorPath": "pi.html"
+    },
+    {
+      "Icon": "imgs/stop",
+      "Name": "Parar todo",
+      "States": [
+        {
+          "Image": "imgs/stop_key",
+          "ShowTitle": false
+        }
+      ],
+      "SupportedInMultiActions": true,
+      "Tooltip": "Para todos los sonidos al momento",
+      "UUID": "com.sergiomoral.tsl.parar",
+      "PropertyInspectorPath": "pi.html"
+    },
+    {
+      "Icon": "imgs/fade",
+      "Name": "Fundir todo",
+      "States": [
+        {
+          "Image": "imgs/fade_key",
+          "ShowTitle": false
+        }
+      ],
+      "SupportedInMultiActions": true,
+      "Tooltip": "Apaga todos los sonidos con fundido",
+      "UUID": "com.sergiomoral.tsl.fundir",
+      "PropertyInspectorPath": "pi.html"
+    },
+    {
+      "Icon": "imgs/go",
+      "Name": "GO",
+      "States": [
+        {
+          "Image": "imgs/go_key",
+          "ShowTitle": false
+        }
+      ],
+      "SupportedInMultiActions": true,
+      "Tooltip": "Siguiente paso de la secuencia (GO)",
+      "UUID": "com.sergiomoral.tsl.go",
+      "PropertyInspectorPath": "pi.html"
+    },
+    {
+      "Icon": "imgs/vol",
+      "Name": "Volumen general",
+      "States": [
+        {
+          "Image": "imgs/vol_key",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Encoder",
+        "Keypad"
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Subir / bajar",
+          "Push": "Silenciar / recuperar",
+          "Touch": "Silenciar / recuperar"
+        }
+      },
+      "SupportedInMultiActions": true,
+      "Tooltip": "Gira el dial (Stream Deck +) o pulsa la tecla para subir o bajar el volumen general",
+      "UUID": "com.sergiomoral.tsl.volumen",
+      "PropertyInspectorPath": "pi.html"
+    },
+    {
+      "Icon": "imgs/light",
+      "Name": "Intensidad de luces",
+      "States": [
+        {
+          "Image": "imgs/light_key",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Encoder",
+        "Keypad"
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Subir / bajar",
+          "Push": "Apagar / recuperar",
+          "Touch": "Apagar / recuperar"
+        }
+      },
+      "SupportedInMultiActions": true,
+      "Tooltip": "Gira el dial (Stream Deck +) o pulsa la tecla para subir o bajar la intensidad de todas las luces Hue",
+      "UUID": "com.sergiomoral.tsl.luces",
+      "PropertyInspectorPath": "pi.html"
+    }
+  ],
+  "Author": "Sergio Moral",
+  "Category": "Terror Sound Launcher",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "plugin.html",
+  "Description": "Lanza los botones de Terror Sound Launcher desde el Stream Deck, con la tecla iluminada mientras suenan.",
+  "Icon": "imgs/plugin",
+  "Name": "Terror Sound Launcher",
+  "URL": "https://github.com/Serchoice/terror-sound-launcher",
+  "Version": "1.0.0.0",
+  "SDKVersion": 2,
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "10.15"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "5.0"
+  },
+  "UUID": "com.sergiomoral.tsl"
+}
