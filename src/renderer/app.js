@@ -1183,6 +1183,7 @@ async function soundSearch(pos = null) {
     <div class="inline"><input type="search" id="sq" placeholder="Escribe parte del nombre: trueno, grito mujer, puerta…" style="flex:1;font-size:16px;padding:8px 10px" autofocus>
       <button type="button" id="sHover" class="${hoverOn ? 'on' : ''}" title="Escuchar cada sonido al pasar el ratón por encima">🎧 Escuchar al pasar</button></div>
     <div class="inline"><span class="hint" id="sInfo" style="flex:1">Leyendo las carpetas…</span><button type="button" data-a="folders">📁 Carpetas…</button><button type="button" data-a="reindex" title="Vuelve a leer las carpetas (si has añadido sonidos nuevos)">↻ Volver a leer</button></div>
+    <div class="inline evbar" id="sEv" hidden></div>
     <div class="sres" id="sRes"></div>
   </div><footer><button type="button" data-a="explorer" class="left">📂 Usar el explorador…</button><button value="cancel">Cancelar</button><button type="button" data-a="add" class="danger" disabled>Añadir</button></footer></form>`;
   document.body.appendChild(dlg);
@@ -1198,7 +1199,45 @@ async function soundSearch(pos = null) {
     if (m.done) { doneSince.add(m.folder); if (pending.has(m.folder)) { pending.delete(m.folder); if (!pending.size) load(false); else soon(); } }
   });
   let doneSince = new Set();
+  // ⚡ Everything: si está instalado, se le pregunta a él (instantáneo, también en discos externos).
+  let ev = false, evFiles = [], evSeq = 0, evT = 0, evFolders = [];
+  const evAsk = () => {
+    clearTimeout(evT); const words = q('#sq').value.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) { evFiles = []; draw(); return; }
+    evT = setTimeout(async () => {
+      const my = ++evSeq; const r = await window.tsl.everythingSearch({ words, folders: evFolders, max: 400 });
+      if (my !== evSeq || !dlg.open) return;
+      if (!r.ok) { ev = false; evBar({ ok: false, installed: true, code: r.code }); load(); return; }
+      evFiles = r.files; draw();
+    }, 90);
+  };
+  const evBar = (st) => {
+    const bar = q('#sEv'); if (!bar) return; bar.hidden = false;
+    if (st.ok) { bar.innerHTML = `<span class="hint" style="color:#7fd1ff">⚡ Buscando con <b>Everything</b>: al instante${evFolders.length ? ', en tus carpetas del buscador' : ', en todos tus discos (elige carpetas en 📁 Carpetas… para acotar)'}.</span>`; return; }
+    bar.innerHTML = st.installed
+      ? `<span class="hint" style="flex:1;color:var(--orange)">Everything está instalado pero no responde${st.code === 8 ? ' (no está abierto)' : ''}. Ábrelo y vuelve a abrir el buscador; mientras, busco yo leyendo las carpetas.</span>`
+      : `<span class="hint" style="flex:1;color:var(--orange)">Para que la búsqueda sea instantánea (como en Everything), instala <b>Everything</b> (gratis). Mientras, busco yo leyendo las carpetas, que la primera vez tarda.</span><button type="button" data-a="evinst" class="danger">⚡ Instalar Everything</button>`;
+    const b = bar.querySelector('[data-a=evinst]');
+    if (b) b.onclick = async () => {
+      if (await window.tsl.confirm({ message: '¿Instalar Everything?', detail: 'Es un buscador gratuito de voidtools. Se instala con el instalador de programas de Windows (winget) y se queda abierto en segundo plano junto al reloj. Si Windows no tiene winget, se abre su página de descarga.', buttons: ['Instalar', 'Cancelar'] }) !== 0) return;
+      b.disabled = true; b.textContent = 'Instalando… (puede tardar un minuto)';
+      const r = await window.tsl.everythingInstall();
+      if (r.web) { b.textContent = 'Instálalo desde la página que se ha abierto'; return; }
+      if (!r.ok) { b.textContent = 'No se pudo instalar'; return; }
+      b.textContent = 'Instalado. Preparando…'; await new Promise(res => setTimeout(res, 2500)); startEv();
+    };
+  };
+  const startEv = async () => {
+    evFolders = await searchFolders();
+    const st = await window.tsl.everythingStatus?.().catch(() => null) || { ok: false, installed: false };
+    if (!dlg.open) return false;
+    if (st.reason) return false; // fuera de Windows: no se ofrece
+    evBar(st);
+    if (st.ok) { ev = true; q('#sInfo').textContent = ''; evAsk(); return true; }
+    return false;
+  };
   const load = async (force = false) => {
+    if (ev) { evAsk(); return; }
     const folders = await searchFolders(); folderCount = folders.length;
     if (!folders.length) { all = []; norm = []; seen = new Set(); q('#sInfo').innerHTML = 'Todavía no has elegido carpetas para el buscador. Pulsa <b>📁 Carpetas…</b> (se guardan para todos los proyectos).'; draw(); return; }
     all = []; norm = []; seen = new Set(); doneSince = new Set();
@@ -1218,13 +1257,19 @@ async function soundSearch(pos = null) {
   const draw = () => {
     const words = normTxt(q('#sq').value.trim()).split(/\s+/).filter(Boolean);
     const hits = [];
-    if (words.length) {
+    if (ev) {
+      // Everything ya ha filtrado: aquí solo se ordenan (primero los que lo tienen en el nombre).
+      evFiles.forEach((f, i) => { const n = normTxt(fileName(f)); hits.push([words.every(w => n.includes(w)) ? (n.startsWith(words[0] || '') ? 0 : 1) : 2, i]); });
+      hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      shown = hits.slice(0, 300).map(h => evFiles[h[1]]);
+    } else if (words.length) {
       for (let i = 0; i < all.length && hits.length < 5000; i++) { const [n, f] = norm[i]; if (words.every(w => f.includes(w))) hits.push([words.every(w => n.includes(w)) ? (n.startsWith(words[0]) ? 0 : 1) : 2, i]); }
       hits.sort((a, b) => a[0] - b[0] || norm[a[1]][0].localeCompare(norm[b[1]][0]));
     }
-    shown = hits.slice(0, 300).map(h => all[h[1]]); hi = Math.min(hi, Math.max(0, shown.length - 1));
+    if (!ev) shown = hits.slice(0, 300).map(h => all[h[1]]);
+    hi = Math.min(hi, Math.max(0, shown.length - 1));
     const box = q('#sRes');
-    box.innerHTML = !words.length ? `<div class="hint">${all.length ? 'Empieza a escribir…' : ''}</div>` : shown.length
+    box.innerHTML = !words.length ? `<div class="hint">${all.length || ev ? 'Empieza a escribir…' : ''}</div>` : shown.length
       ? shown.map((f, i) => `<div class="sr${i === hi ? ' hi' : ''}${picked.has(f) ? ' on' : ''}" data-i="${i}"><span class="ck">${picked.has(f) ? '☑' : '☐'}</span><b>${esc(fileName(f))}</b><span class="sp">${esc(f.slice(0, f.length - fileName(f).length))}</span></div>`).join('') + (hits.length > shown.length ? `<div class="hint">… y ${(hits.length - shown.length).toLocaleString('es')} más: escribe algo más concreto</div>` : '')
       : `<div class="hint">${pending.size ? 'Buscando… todavía estoy leyendo las carpetas.' : 'Ningún sonido coincide.'}</div>`;
     box.querySelectorAll('.sr').forEach(r => {
@@ -1237,24 +1282,25 @@ async function soundSearch(pos = null) {
     const b = q('[data-a=add]'); b.disabled = !picked.size && !shown.length; b.textContent = picked.size ? `Añadir ${picked.size} sonido(s)` : 'Añadir el marcado';
   };
   const finish = () => { const list = picked.size ? [...picked] : shown[hi] ? [shown[hi]] : []; stopPrev(); dlg.close(); if (list.length) addFiles(list, pos); };
-  q('#sq').oninput = () => { hi = 0; draw(); };
+  q('#sq').oninput = () => { hi = 0; if (ev) evAsk(); else draw(); };
   q('#sq').onkeydown = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, Math.min(shown.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); draw(); q('.sr.hi')?.scrollIntoView({ block: 'nearest' }); if (shown[hi]) preview(shown[hi]); }
     if (e.key === 'Enter') { e.preventDefault(); finish(); }
   };
   q('#sHover').onclick = () => { hoverOn = !hoverOn; localStorage.setItem('tsl.searchHover', hoverOn ? '1' : '0'); q('#sHover').classList.toggle('on', hoverOn); if (!hoverOn) stopPrev(); };
   q('[data-a=add]').onclick = finish;
-  q('[data-a=folders]').onclick = () => searchFoldersDialog(() => load(true));
-  q('[data-a=reindex]').onclick = () => load(true);
+  q('[data-a=folders]').onclick = () => searchFoldersDialog(async () => { if (ev) { evFolders = await searchFolders(); evBar({ ok: true }); evAsk(); } else load(true); });
+  q('[data-a=reindex]').onclick = () => { if (ev) evAsk(); else load(true); };
   q('[data-a=explorer]').onclick = async () => { stopPrev(); dlg.close(); addFiles(await window.tsl.pickAudio(), pos); };
   dlg.onclose = () => { stopPrev(); off?.(); clearTimeout(drawT); dlg.remove(); };
   dlg.showModal(); q('#sq').focus();
   dlg.__search = { load, draw, get shown() { return shown; }, preview, finish, picked }; // para pruebas automáticas
-  await load();
+  // Primero Everything; si no está, el índice propio.
+  if (!(await startEv())) await load();
   return dlg;
 }
 // Al arrancar, el índice del buscador se prepara en segundo plano (si una carpeta aún no se ha leído).
-setTimeout(() => { searchFolders().then(f => { if (f.length) window.tsl.soundIndex(f, false); }).catch(() => {}); }, 4000);
+setTimeout(async () => { try { const f = await searchFolders(); if (!f.length) return; const st = await window.tsl.everythingStatus?.(); if (!st?.ok) window.tsl.soundIndex(f, false); } catch {} }, 4000);
 // Carpetas del buscador (para todos los proyectos): se eligen aquí o en ⚙ Configuración.
 async function searchFoldersDialog(onChange) {
   const dlg = document.createElement('dialog'); dlg.className = 'modal';

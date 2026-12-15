@@ -23,6 +23,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Descargar es.exe (línea de comandos de Everything, MIT)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://www.voidtools.com/ES-1.1.0.34.x64.zip -OutFile es.zip -UserAgent 'Mozilla/5.0'
+          Expand-Archive es.zip -DestinationPath vendor/es -Force
+          if (!(Test-Path vendor/es/es.exe)) { throw 'Falta es.exe' }
       - run: npx electron-builder --win nsis ${{ inputs.portable && 'portable' || '' }} --x64 --publish never
       - name: Publicar ejecutables
         shell: bash
