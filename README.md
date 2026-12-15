@@ -134,6 +134,9 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
 - Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.
 
+## v0.15.1
+- Micrófono: «Voz directa por la tarjeta» (`settings.mic.direct`): la app solo añade la reverb/eco del efecto base (`buildFx(..., wetOnly)`), la voz seca va por la escucha directa de la tarjeta sin retardo.
+
 ## v0.15
 - Micrófono en directo (`src/renderer/mic.js`, `pitch-worklet.js`): voz por la salida/altavoces elegidos, volumen 0–200 %, efecto base y botones tipo `mic` (cambio de voz con fundido, mantener, duración; abrir/cerrar; silenciar). Sin echoCancellation/noiseSuppression/AGC. Prueba `tests/smoke-mic.js` (micro falso de Chromium).
 - Asistente de programas complementarios (primera vez en cada PC y en ➕ Más): Everything (winget), aplicación Stream Deck (winget Elgato.StreamDeck), plugin de Stream Deck (incluido, con aviso de versión nueva) y VB-Cable (descarga oficial, pide administrador). Lista en `src/main.js` (depsStatus); si la app empieza a usar otro programa externo, añadirlo ahí y subir `ASSISTANT_REV` en app.js. Prueba `tests/smoke-v15.js` (TSL_FAKE_WIN=1).

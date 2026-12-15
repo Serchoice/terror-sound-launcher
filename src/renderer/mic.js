@@ -60,13 +60,16 @@ export class LiveMic {
     let head = this.inGain; let pitch = null; let fxc = null;
     const st = Number(fx?.pitch) || 0;
     if (st && ctx.__tslPitch) { pitch = new AudioWorkletNode(ctx, 'tsl-pitch', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }); pitch.parameters.get('ratio').value = Math.pow(2, st / 12); head.connect(pitch); head = pitch; }
-    if (fx && fxActive({ ...fx, pitch: 0 })) { fxc = buildFx(ctx, { ...fx, pitch: 0 }, 1); head.connect(fxc.input); head = fxc.output; }
-    else { const pass = ctx.createGain(); head.connect(pass); head = pass; }
+    // Voz directa por la tarjeta (sin retardo): la app solo añade la reverb/eco del efecto base, no la voz.
+    const wetOnly = !!this.cfg?.direct && !this.override;
+    if (fx && fxActive({ ...fx, pitch: 0 })) { fxc = buildFx(ctx, { ...fx, pitch: 0 }, 1, wetOnly); head.connect(fxc.input); head = fxc.output; }
+    else { const pass = ctx.createGain(); if (!wetOnly) head.connect(pass); head = pass; }
     head.connect(g); g.connect(this.outGain);
     if (old) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + fade); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0, t + fade); setTimeout(() => this.dropChain(old), fadeMs + 120); }
     this.chain = { g, pitch, fxc, head };
   }
   dropChain(c) { try { c.fxc?.stop(); c.pitch?.disconnect(); c.head?.disconnect(); c.g.disconnect(); } catch {} }
+  setDirect(on) { if (this.cfg) this.cfg.direct = !!on; if (this.on) this.applyFx(this.currentFx()); }
   setBaseFx(fx) { if (this.cfg) this.cfg.fx = fx; if (this.on && !this.override) this.applyFx(fx); }
   // Cambio de voz de un botón (override): se pone encima del efecto base y se quita al soltar/volver a pulsar.
   setOverride(id, fx, label) { this.override = id ? { id, fx, label } : null; if (this.on) this.applyFx(this.currentFx()); this.onChange(); }
