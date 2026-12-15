@@ -639,8 +639,8 @@ export function createExtras(api) {
     let zoom = 1, view0 = 0; let prev = null;
     dlg.innerHTML = `<div class="dlg"><header>✂ Editor de <em>forma de onda</em></header><div class="body">
       <div class="wedit"><canvas></canvas><i class="ws"></i><i class="we"></i><i class="wh"></i><div class="wm"></div></div>
-      <div class="inline"><span class="hint">Arrastra las barras <b style="color:#2ecc40">verde</b> (inicio) y <b style="color:var(--red)">roja</b> (fin). Doble clic = marcador. Rueda = zoom.</span></div>
-      <div class="inline"><label>Zoom</label><input type="range" id="wz" min="1" max="40" value="1" style="flex:1"><button type="button" id="wPlay">▶ Escuchar</button><button type="button" id="wSt">Inicio aquí</button><button type="button" id="wEn">Fin aquí</button><button type="button" id="wMk">+ Marcador aquí</button></div>
+      <div class="inline"><span class="hint">Arrastra las barras <b style="color:#2ecc40">verde</b> (inicio) y <b style="color:var(--red)">roja</b> (fin). Clic o arrastrar = mover la <b>línea blanca</b> (también mientras suena). Espacio = reproducir / pausar. Doble clic = marcador. Rueda = zoom.</span></div>
+      <div class="inline"><label>Zoom</label><input type="range" id="wz" min="1" max="40" value="1" style="flex:1"><button type="button" id="wPlay" title="Reproducir / pausar (Espacio)">▶ Reproducir</button><button type="button" id="wStop" title="Parar y volver al inicio">■ Parar</button><button type="button" id="wSt">Inicio aquí</button><button type="button" id="wEn">Fin aquí</button><button type="button" id="wMk">+ Marcador aquí</button></div>
       <div class="inline"><span>Inicio <b id="wsv"></b> · Fin <b id="wev"></b> · Duración <b id="wdv"></b></span></div>
       <div id="wmarks" class="list"></div>
     </div><footer><button type="button" data-a="reset" class="left">Todo el archivo</button><button type="button" data-a="cancel">Cancelar</button><button type="button" data-a="ok" class="danger">Aceptar</button></footer></div>`;
@@ -662,23 +662,40 @@ export function createExtras(api) {
       $('#wmarks', dlg).querySelectorAll('[data-mg]').forEach(x => x.onclick = () => { cursor = marks[Number(x.dataset.mg)].t; draw(); });
       $('#wmarks', dlg).querySelectorAll('[data-mx]').forEach(x => x.onclick = () => { marks.splice(Number(x.dataset.mx), 1); draw(); });
     };
-    let drag = null;
-    wrap.onpointerdown = (e) => { const t = t0(e.clientX); const span = total / zoom; const near = (a) => Math.abs(a - t) < span * 0.015; drag = near(start) ? 's' : near(end) ? 'e' : 'c'; wrap.setPointerCapture(e.pointerId); if (drag === 'c') { cursor = t; draw(); } };
+    let drag = null; let resumeAfter = false;
+    wrap.onpointerdown = (e) => {
+      const t = t0(e.clientX); const span = total / zoom; const near = (a) => Math.abs(a - t) < span * 0.015;
+      drag = near(start) ? 's' : near(end) ? 'e' : 'c'; wrap.setPointerCapture(e.pointerId);
+      // Mover la línea mientras suena: se corta, sigue al ratón y vuelve a sonar desde donde la sueltes.
+      if (drag === 'c') { resumeAfter = !!prev && prev.pausedAt == null; if (prev) stopPrev(); cursor = t; draw(); }
+    };
     wrap.onpointermove = (e) => { if (!drag || !e.buttons) return; const t = t0(e.clientX); if (drag === 's') start = Math.min(t, end - 0.05); else if (drag === 'e') end = Math.max(t, start + 0.05); else cursor = t; draw(); };
-    wrap.onpointerup = () => { drag = null; };
+    wrap.onpointerup = () => { if (drag === 'c' && resumeAfter) playFrom(cursor); drag = null; resumeAfter = false; };
     wrap.ondblclick = (e) => { marks.push({ t: t0(e.clientX), name: `Marcador ${marks.length + 1}` }); marks.sort((a, b) => a.t - b.t); draw(); };
     wrap.onwheel = (e) => { e.preventDefault(); const t = t0(e.clientX); zoom = Math.max(1, Math.min(40, zoom * (e.deltaY < 0 ? 1.25 : 0.8))); $('#wz', dlg).value = zoom; view0 = Math.max(0, Math.min(total - total / zoom, t - (total / zoom) / 2)); draw(); };
     $('#wz', dlg).oninput = (e) => { zoom = Number(e.target.value); view0 = Math.max(0, Math.min(total - total / zoom, cursor - (total / zoom) / 2)); draw(); };
     $('#wSt', dlg).onclick = () => { start = Math.min(cursor, end - 0.05); draw(); };
     $('#wEn', dlg).onclick = () => { end = Math.max(cursor, start + 0.05); draw(); };
     $('#wMk', dlg).onclick = () => { marks.push({ t: cursor, name: `Marcador ${marks.length + 1}` }); marks.sort((a, b) => a.t - b.t); draw(); };
-    const stopPrev = () => { if (prev) { engine.stopPlayer(prev.id, 0); prev = null; } };
+    const playBtn = $('#wPlay', dlg);
+    const setBtn = () => { playBtn.textContent = prev && prev.pausedAt == null ? '⏸ Pausa' : '▶ Reproducir'; };
+    const stopPrev = () => { cancelAnimationFrame(anim); if (prev) { engine.stopPlayer(prev.id, 0); prev = null; } setBtn(); };
     let anim = 0;
-    $('#wPlay', dlg).onclick = async () => {
-      if (prev) { stopPrev(); return; }
-      prev = await engine.play({ ...item, id: 'waveprev', start: cursor, end, loop: false, fx: null, motion: 'none' }).catch(() => null);
-      const p0 = cursor; const step = () => { if (!prev || !engine.players.has(prev.id)) { prev = null; return; } cursor = p0 + prev.position(); $('.wh', wrap).style.left = tx(cursor) + '%'; anim = requestAnimationFrame(step); }; step();
+    const playFrom = async (from) => {
+      stopPrev();
+      const to = from < end - 0.02 ? end : total; // si la línea está pasado el fin, escucha hasta el final del archivo
+      const p = await engine.play({ ...item, id: 'waveprev', start: from, end: to, loop: false, fx: null, motion: 'none', autoFadeOut: false }).catch(() => null);
+      if (!p) return; prev = p; setBtn();
+      const p0 = from; const step = () => { if (!prev || prev !== p || !engine.players.has(p.id)) { if (prev === p) { prev = null; setBtn(); } return; } cursor = p0 + p.position(); $('.wh', wrap).style.left = tx(cursor) + '%'; anim = requestAnimationFrame(step); }; step();
     };
+    const togglePlay = () => {
+      if (!prev) return playFrom(cursor);
+      engine.pause(prev.id); setBtn(); // pausa / continúa desde el mismo punto
+    };
+    playBtn.onclick = togglePlay;
+    $('#wStop', dlg).onclick = () => { stopPrev(); cursor = start; draw(); };
+    dlg.addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.target.matches('input[type=text]')) { e.preventDefault(); togglePlay(); } });
+    dlg.__wave = { togglePlay, playFrom, get cursor() { return cursor; }, set cursor(v) { cursor = v; draw(); }, get prev() { return prev; } }; // para pruebas automáticas
     const close = (ok) => { cancelAnimationFrame(anim); stopPrev(); dlg.close(); dlg.remove(); if (ok) onDone({ start: start < 0.01 ? 0 : Math.round(start * 100) / 100, end: end >= total - 0.01 ? 0 : Math.round(end * 100) / 100, markers: marks }); };
     dlg.querySelector('[data-a=ok]').onclick = () => close(true);
     dlg.querySelector('[data-a=cancel]').onclick = () => close(false);

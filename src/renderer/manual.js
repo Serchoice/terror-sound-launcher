@@ -13,7 +13,8 @@ export const SECTIONS = [
     <p>La ventana se ajusta siempre a tu monitor: nunca se sale de la pantalla.</p>` },
   { id: 'anadir', title: 'Añadir sonidos y botones', html: `
     <p>Pulsa ${k('Editar')} y después la casilla <b>+</b> de la rejilla, o arrastra archivos desde el Explorador a la rejilla.</p>
-    <ul><li><b>Sonidos</b>: WAV (también 5.1), MP3, OGG, FLAC, M4A, AAC, AIFF y formatos de cine y DVD: <b>AC-3 (Dolby Digital), VOB, DTS, MKV, MP4, MPG</b>. Los de cine y DVD se convierten solos la primera vez (unos segundos) y conservan sus 6 canales.</li>
+    <ul><li><b>Sonidos con el explorador</b> o <b>🔍 Buscar sonido tecleando</b>: escribe parte del nombre («trueno», «grito mujer»…) y salen al instante los sonidos de tus carpetas, como en el programa Everything. Con <b>🎧 Escuchar al pasar</b> oyes cada sonido al poner el ratón encima (por la salida de preescucha si la tienes). ${k('↑')} ${k('↓')} para moverte, ${k('Enter')} o doble clic para añadir; clic marca varios. Las carpetas se eligen en <b>📁 Carpetas…</b> o en <b>⚙ Configuración › Buscador de sonidos</b> y valen para todos los proyectos.</li>
+    <li>Formatos: WAV (también 5.1), MP3, OGG, FLAC, M4A, AAC, AIFF y formatos de cine y DVD: <b>AC-3 (Dolby Digital), VOB, DTS, MKV, MP4, MPG</b>. Los de cine y DVD se convierten solos la primera vez (unos segundos) y conservan sus 6 canales.</li>
     <li><b>Grupo</b>: varios sonidos en un botón (al azar, barajado, en orden o todos a la vez).</li>
     <li><b>Secuencia</b>: pasos uno tras otro o a la vez, con esperas, GO, luces y más.</li>
     <li><b>Show</b>: una línea de tiempo con eventos en segundos exactos.</li>
@@ -23,13 +24,14 @@ export const SECTIONS = [
   { id: 'colocar', title: 'Mover, copiar y colocar botones', html: `
     ${img('libre.png', 'Modo edición con la barra de colocación y la colocación libre (huecos)')}
     <p>En modo edición aparece una barra encima de la rejilla:</p>
-    <ul><li><b>Colocación Automática</b>: los botones van seguidos, en orden. Arrastra uno encima de otro para cambiarlo de sitio.</li>
-    <li><b>Colocación Libre</b>: cada botón va en la casilla que quieras y los huecos se quedan vacíos. Arrastra un botón a un hueco para ponerlo ahí, o encima de otro para intercambiarlos.</li>
+    <ul><li><b>Colocación Automática</b>: los botones van seguidos, en orden. Arrastra uno <b>entre dos botones</b>: sale una raya naranja y al soltar se coloca ahí (mitad izquierda de un botón = delante de él, mitad derecha = detrás).</li>
+    <li><b>Colocación Libre</b>: cada botón va en la casilla que quieras y los huecos se quedan vacíos. Arrastra un botón a un hueco para ponerlo ahí; al borde de otro botón para meterlo entre dos (los siguientes se corren un sitio); o al centro de otro para intercambiarlos.</li>
     <li><b>Ordenar</b>: A→Z, por tipo o por color, de un golpe.</li></ul>
     <p><b>Llevar botones a otra categoría (carpeta)</b>:</p>
     <ul><li>Arrastra el botón y suéltalo encima de la pestaña. Si lo mantienes un momento encima, la pestaña se abre y puedes soltarlo en el sitio exacto.</li>
     <li>Con ${k('Ctrl')} pulsado al soltar, se <b>copia</b> en vez de moverse.</li>
     <li><b>Clic derecho</b> en un botón: Editar, Copiar, Cortar, Duplicar, Pegar aquí, <b>Mover a ▸</b> y <b>Copiar a ▸</b> cualquier categoría.</li>
+    <li><b>🎨 Copiar atributos</b> / <b>🖌 Pegar atributos</b> (clic derecho): copia todo lo de un botón (volumen, fundidos, bucle, efectos de audio, salida y altavoces, luces, color, icono, acciones…) <b>menos su sonido</b>, y pégalo en otro botón del mismo tipo que tenga otro sonido. Si tienes varios seleccionados, se pega en todos.</li>
     <li><b>Varios a la vez</b>: en modo edición pulsa <b>☑ Seleccionar varios</b> y toca los botones (o ${k('Ctrl')}+clic; ${k('Mayús')}+clic marca un rango; ${k('Ctrl')}+${k('A')} todos). Arriba salen <b>✎ Cambiar en todos</b> (color, icono, acciones, volumen, fundidos, bucle, salida, luz…; lo que dejes en «sin cambios» no se toca), Copiar, Cortar, Duplicar, Mover a y Eliminar (${k('Supr')}). ${k('Esc')} quita la selección.</li>
     <li>Atajos: ${k('Ctrl')}+${k('C')} copia y ${k('Ctrl')}+${k('X')} corta el botón que tienes debajo del ratón; ${k('Ctrl')}+${k('V')} pega en la categoría abierta (o en el hueco bajo el ratón). También con el botón 📋 Pegar de la barra.</li></ul>
     ${img('menu.png', 'Clic derecho en modo edición: copiar, cortar, mover a otra categoría…')}
@@ -42,7 +44,8 @@ export const SECTIONS = [
     <li><b>Tecla</b>: atajo de teclado. ${k('Mayús')} + tecla hace la acción del clic derecho.</li>
     <li><b>Protegido</b>: no le afectan Parar todo ni Fundir todo (ideal para ambientes de fondo).</li>
     <li><b>Salida</b>, <b>movimiento surround</b> (el sonido gira alrededor del público), <b>altavoces fijos</b> y <b>panorama</b>.</li>
-    <li><b>Bucle, fade in/out, inicio y fin, velocidad</b> y <b>variación aleatoria</b> de tono y volumen (cada grito suena distinto).</li>
+    <li><b>Bucle</b>, con la opción <b>fundir el final con el principio</b> (1-2 s): la vuelta del bucle entra fundiéndose y no se nota el corte.</li>
+    <li><b>Fade in/out, inicio y fin, velocidad</b> y <b>variación aleatoria</b> de tono y volumen (cada grito suena distinto).</li>
     <li><b>Luz Philips Hue a la vez</b>: efecto, luces, intensidad, color y velocidad. Puede pararse al terminar el sonido.</li></ul>
     <p>${k('Alt')} + clic en un botón lo escucha solo por los auriculares (preescucha).</p>` },
   { id: 'salidas', title: 'Salidas de audio y 5.1', html: `
@@ -86,7 +89,8 @@ export const SECTIONS = [
     <p>Añade una o varias <b>pistas maestras</b>: suenan una detrás de otra y cada una entra <b>fundiéndose</b> con la anterior los segundos que pongas. Después añade eventos en segundos exactos (lanzar o parar botones, luces, volumen…). El reloj del show va sincronizado con las pistas.</p>
     <ul><li>Clic en la línea de tiempo = mover el cabezal (también se arrastra). <b>Arrastra las marcas</b> para cambiarlas de sitio.</li>
     <li>Clic en una marca la selecciona (${k('Ctrl')} = varias, ${k('Mayús')} = rango). Con marcas seleccionadas: <b>⧉ Duplicar en el cabezal</b> (${k('Ctrl')}+${k('D')}) o borrar (${k('Supr')}).</li>
-    <li><b>▶ Probar desde el cabezal</b>, <b>⏸ Pausar</b> / continuar y <b>■ Parar</b>.</li>
+    <li><b>▶ Probar desde el cabezal</b>, <b>⏸ Pausar</b> / continuar y <b>■ Parar</b>. Si pruebas desde la mitad, los sonidos que se lanzaron antes y seguirían sonando (un ambiente, por ejemplo) arrancan ya por el punto que les toca.</li>
+    <li>Debajo de las pistas maestras se ven los <b>sonidos que lanzan los eventos</b>, con su forma de onda y lo que duran (↻ = en bucle).</li>
     <li>Cada evento que lanza un sonido tiene su propio <b>volumen</b> (vacío = el del botón).</li>
     <li><b>Duración del show</b>: corta el show en un tiempo concreto con un fundido final, aunque las pistas duren más.</li>
     <li><b>Fundido al repetir</b> (en bucle): el final del show se funde con su principio.</li>
@@ -105,6 +109,7 @@ export const SECTIONS = [
     <p>Hay unos 75 efectos, repartidos en apartados del desplegable: <b>🩸 Terror</b> (relámpagos, tormenta, fluorescente, latido, poltergeist, susto, apagón…), <b>✴ Estrobos</b> (todas a la vez, ráfaga, alterno, al azar, en cadena, de colores y de pánico), <b>🪩 Fiesta y discoteca</b> (fiesta, discoteca, arcoíris, club, al ritmo, neón), <b>🎠 Carruseles y persecuciones</b> (carrusel, carrusel arcoíris, ping-pong, ola, policía, faro), <b>🌿 Naturaleza y clima</b> (amanecer, anochecer, lluvia, nevada, otoño, verano, mar, bajo el agua, aurora, bosque…) y <b>🛋 Calma y luz normal</b>.</p>
     <p><b>Estrobos</b>: eliges cuántos destellos (vacío = sin fin), cuántos por segundo y el color (blanco por defecto). Hue no es un estrobo profesional: con una luz da unos 4-5 destellos por segundo y con más luces el programa baja el ritmo para no atascar el puente. Marca <b>«Solo mientras lo mantienes pulsado»</b> para un botón que lanza estrobos mientras lo pulsas (ratón, su tecla o el móvil) y para al soltar.</p>
     <p><b>Al terminar</b>: «volver a como estaban las luces» con el fundido que elijas (2 s por defecto). Con <b>Duración</b>, los efectos en bucle o fijos se apagan solos pasado ese tiempo.</p>
+    <p>En un botón de luz (y en la luz de un sonido) el apartado <b>Efecto</b> tiene dos pestañas: <b>✨ Efecto de luz</b> (efecto, intensidad, color, velocidad, estrobo y «solo mientras lo mantienes pulsado») y <b>🎨 Luz fija</b> (un color y su intensidad, que se queda puesto hasta que lo apagas).</p>
     <p>Cada efecto tiene <b>luces</b> (todas, una habitación o las que elijas), <b>intensidad</b> (1–100 %), <b>color</b> y <b>velocidad</b>. Los efectos en bucle siguen hasta que los paras; al pararlos las luces vuelven a como estaban. <b>💡 Luces normales</b> para todo; en <b>⚙ Configuración</b>, en <b>💡 Hue</b> o en el panel de luces (⚙) puedes hacer que además ponga un ambiente, efecto o color con su intensidad, y que se pongan <b>solas al abrir el programa</b>.</p>
     <p>En el <b>🎚 Panel en directo</b>, el botón <b>⛓/🔗</b> de cada luz la <b>enlaza</b>: lo que hagas en una enlazada (encender, intensidad, color o lanzarle un efecto) pasa en todas las enlazadas. «Desenlazar» las suelta.</p>` },
   { id: 'misefectos', title: 'Mis efectos: crear los tuyos', html: `
@@ -145,7 +150,7 @@ export const SECTIONS = [
     <ul><li><b>Efectos…</b>: preajustes de terror (voz de ultratumba, demonio, fantasma, radio rota, teléfono, megafonía de hospital, detrás de la pared, sótano, catedral, eco de cueva, trémolo de latido, pesadilla) y ajustes finos: ecualizador de 5 bandas, quitar graves/agudos, tono, reverb, eco, distorsión, chorus, trémolo y compresor. Un 5.1 sigue sonando en sus 6 altavoces.</li>
     <li><b>Ducking</b>: mientras suena este botón (una voz, un aviso), los demás bajan el % que digas y vuelven solos al terminar.</li>
     <li><b>Crossfader</b>: marca sonidos como <b>A</b> o <b>B</b> y muévelos con el crossfader de <b>Más › Mezcla</b> (los botones A y B hacen el paso en 2 s).</li>
-    <li><b>✂ Editor de forma de onda</b>: arrastra la barra verde (inicio) y la roja (fin), haz doble clic para poner <b>marcadores</b>, rueda del ratón para el zoom y «Escuchar» desde el cursor. Los marcadores salen en «Sonando» como rayas azules: clic = saltar ahí.</li>
+    <li><b>✂ Editor de forma de onda</b>: arrastra la barra verde (inicio) y la roja (fin), haz doble clic para poner <b>marcadores</b> y rueda del ratón para el zoom. <b>▶ Reproducir / ⏸ Pausa</b> (o ${k('Espacio')}) y <b>■ Parar</b>; clic o arrastrar mueve la <b>línea blanca</b> donde quieras, también mientras suena (sigue sonando desde ahí). Los marcadores salen en «Sonando» como rayas azules: clic = saltar ahí.</li>
     <li><b>Pausa</b>: botón ❚❚ en «Sonando», la <b>barra espaciadora</b> pausa o continúa todo, y en el móvil «⏸ Pausa».</li></ul>
     ${img('efectos.png', 'Efectos de audio con preajustes de terror')}
     <p>En <b>Salidas</b>, cada salida tiene ahora <b>Mezcla</b> (para sonidos mono o estéreo: surround mono por todos los altavoces, solo traseros, delanteros y traseros, solo central o una matriz personalizada) y un <b>ecualizador</b> de graves, medios y agudos para corregir los altavoces o la sala.</p>` },
@@ -191,6 +196,7 @@ export const SECTIONS = [
   { id: 'config', title: 'Configuración, predeterminados y plantillas', html: `
     <p>En <b>⚙ Configuración</b>:</p>
     <ul><li><b>Este proyecto</b>: nombre, fundido por defecto, rejilla, copia local, <b>copiar al guardar</b> y pantalla encendida.</li>
+    <li><b>Buscador de sonidos</b>: las carpetas donde busca «🔍 Buscar sonido tecleando» (con sus subcarpetas). Se guardan para todos los proyectos.</li>
     <li><b>Proyectos nuevos</b>: «Usar los ajustes de este proyecto en los nuevos» guarda salidas, fundido, rejilla, montaje de tarjeta, fondo, etc. como punto de partida.</li>
     <li><b>Plantillas</b>: guarda un proyecto como plantilla (con o sin botones), crea proyectos nuevos desde ella y expórtala o impórtala (<code>.tsltpl</code>). Si ya hay una con el mismo nombre, te pregunta si sobrescribirla.</li></ul>` },
   { id: 'otropc', title: 'Carpeta del proyecto, guardar y llevar a otro PC', html: `
