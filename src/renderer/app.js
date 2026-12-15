@@ -138,6 +138,7 @@ function applySaveResult(r) {
       if (it.icon?.startsWith('img:')) it.icon = 'img:' + fix(it.icon.slice(4));
       for (const t of it.tracks || []) if (t && typeof t === 'object' && t.file) t.file = fix(t.file);
     }
+    for (const c of state.project.categories) for (const im of c.images || []) im.file = fix(im.file);
     const S = state.project.settings; if (S.background) S.background = fix(S.background);
     applyBackground();
   }
@@ -278,6 +279,15 @@ function render() { renderTabs(); renderGrid(); renderPlayers(); renderTitle(); 
 
 function visibleCats() { return state.project.categories.map((c, i) => ({ c, i })).filter(x => state.editing || !x.c.hidden); }
 
+let dragCatIdx = null;
+// Mueve la categoría «from» delante (o detrás) de la «to»; la categoría abierta sigue abierta.
+function moveCategory(from, to, after = false) {
+  const cats = state.project.categories; if (from === to || !cats[from] || !cats[to]) return;
+  const active = cats[state.activeCat]; const moving = cats[from]; const target = cats[to];
+  cats.splice(from, 1); let k = cats.indexOf(target) + (after ? 1 : 0); cats.splice(k, 0, moving);
+  state.activeCat = Math.max(0, cats.indexOf(active)); dirty(); render();
+  status(`↔ Categoría «${moving.name}» movida`);
+}
 function renderTabs() {
   const el = $('#tabs'); el.innerHTML = '';
   for (const { c, i } of visibleCats()) {
@@ -291,12 +301,26 @@ function renderTabs() {
     t.oncontextmenu = (e) => { e.preventDefault(); if (state.editing) editCategory(i); };
     // Soltar un botón sobre una pestaña lo mueve a esa categoría (Ctrl = copia).
     // Mantener un botón arrastrado encima de la pestaña la abre, para soltarlo en el sitio exacto.
+    if (state.editing) {
+      // Mover categorías: arrastra la pestaña y suéltala delante o detrás de otra.
+      t.draggable = true;
+      t.ondragstart = (e) => { dragCatIdx = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'cat'); t.classList.add('dragging-cat'); };
+      t.ondragend = () => { dragCatIdx = null; document.querySelectorAll('.tab.cat-before,.tab.cat-after,.tab.dragging-cat').forEach(x => x.classList.remove('cat-before', 'cat-after', 'dragging-cat')); };
+    }
     t.ondragover = (e) => {
+      if (dragCatIdx != null) {
+        e.preventDefault(); const r = t.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2;
+        t.classList.toggle('cat-after', after); t.classList.toggle('cat-before', !after); return;
+      }
       if (!dragItemId) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
       if (!t.classList.contains('drop-target')) { t.classList.add('drop-target'); clearTimeout(tabHoverT); if (i !== state.activeCat) tabHoverT = setTimeout(() => { state.activeCat = i; renderTabs(); renderGrid(); }, 700); }
     };
-    t.ondragleave = () => { t.classList.remove('drop-target'); clearTimeout(tabHoverT); };
+    t.ondragleave = () => { t.classList.remove('drop-target', 'cat-before', 'cat-after'); clearTimeout(tabHoverT); };
     t.ondrop = (e) => {
+      if (dragCatIdx != null) {
+        e.preventDefault(); e.stopPropagation(); const r = t.getBoundingClientRect();
+        moveCategory(dragCatIdx, i, e.clientX > r.left + r.width / 2); dragCatIdx = null; return;
+      }
       t.classList.remove('drop-target'); clearTimeout(tabHoverT);
       if (!dragItemId) return; e.preventDefault(); e.stopPropagation();
       dropItem(c, e.ctrlKey, { end: true });
@@ -499,7 +523,86 @@ function renderGrid() {
     add.ondragleave = () => add.classList.remove('drag-over');
     add.ondrop = (e) => { add.classList.remove('drag-over'); if (!dragItemId) return; e.preventDefault(); e.stopPropagation(); dropItem(c, e.ctrlKey, { end: true }); };
     g.appendChild(add);
-  }  requestAnimationFrame(() => layoutPlaying());
+  }
+  renderImages(c);
+  requestAnimationFrame(() => layoutPlaying());
+}
+
+// ---------------- Imágenes en el tapiz (planos, croquis…) ----------------
+// Cada categoría puede tener imágenes libres: c.images = [{ id, file, x, y, w, h, keep, front }] en píxeles
+// dentro de la zona de los botones. En modo edición se arrastran y se redimensionan desde sus esquinas
+// (proporcional por defecto; Mayús invierte). Si la imagen está a un lado, los botones le dejan sitio.
+function imgReserve(c, wrapW) {
+  let left = 0, right = 0;
+  for (const im of c.images || []) {
+    if (im.front) continue;
+    if (im.x + im.w / 2 < wrapW / 2) left = Math.max(left, im.x + im.w + 10);
+    else right = Math.max(right, wrapW - im.x + 10);
+  }
+  return { left: Math.min(left, wrapW * 0.8), right: Math.min(right, wrapW * 0.8) };
+}
+function applyImgReserve(c) {
+  const wrap = $('#gridWrap'), g = $('#grid'); if (!wrap || !g) return;
+  const W = wrap.clientWidth; const r = imgReserve(c, W);
+  g.style.marginLeft = r.left ? Math.max(0, r.left - 10) + 'px' : '';
+  g.style.marginRight = r.right ? Math.max(0, r.right - 10) + 'px' : '';
+}
+function renderImages(c) {
+  const wrap = $('#gridWrap'); if (!wrap) return;
+  wrap.querySelectorAll('.pimg').forEach(x => x.remove());
+  applyImgReserve(c);
+  for (const im of c.images || []) {
+    const d = document.createElement('div'); d.className = 'pimg' + (state.editing ? ' edit' : '') + (im.front ? ' front' : ''); d.dataset.img = im.id;
+    const place = () => { d.style.left = im.x + 'px'; d.style.top = im.y + 'px'; d.style.width = im.w + 'px'; d.style.height = im.h + 'px'; };
+    place();
+    d.innerHTML = `<img src="${esc(mediaUrl(im.file))}" alt="" draggable="false">` + (state.editing ? ['nw', 'ne', 'sw', 'se'].map(k => `<i class="hd ${k}" data-h="${k}"></i>`).join('') : '');
+    const img = d.querySelector('img');
+    img.onload = () => { if (!im.ratio && img.naturalWidth) { im.ratio = img.naturalWidth / img.naturalHeight; if (im.autoSize) { im.h = Math.round(im.w / im.ratio); delete im.autoSize; place(); applyImgReserve(c); dirty(); } } };
+    if (state.editing) {
+      d.title = 'Arrastra para mover · tira de las esquinas para cambiar el tamaño (Mayús: sin mantener la proporción) · clic derecho: opciones';
+      d.onpointerdown = (e) => {
+        if (e.button !== 0) return; e.preventDefault(); d.setPointerCapture(e.pointerId);
+        const h = e.target.dataset?.h; const sx = e.clientX, sy = e.clientY; const o = { x: im.x, y: im.y, w: im.w, h: im.h };
+        const ratio = im.ratio || (o.w / o.h);
+        d.classList.add('moving');
+        d.onpointermove = (ev) => {
+          const dx = ev.clientX - sx, dy = ev.clientY - sy;
+          if (!h) { im.x = Math.max(0, Math.round(o.x + dx)); im.y = Math.max(0, Math.round(o.y + dy)); }
+          else {
+            let w = o.w + (h.includes('e') ? dx : -dx), hh = o.h + (h.includes('s') ? dy : -dy);
+            const keep = (im.keep !== false) !== ev.shiftKey;
+            if (keep) { if (Math.abs(dx) >= Math.abs(dy) * ratio) hh = w / ratio; else w = hh * ratio; }
+            w = Math.max(40, Math.round(w)); hh = Math.max(30, Math.round(keep ? w / ratio : hh));
+            im.x = Math.max(0, h.includes('w') ? o.x + o.w - w : o.x); im.y = Math.max(0, h.includes('n') ? o.y + o.h - hh : o.y); im.w = w; im.h = hh;
+          }
+          place();
+        };
+        d.onpointerup = () => { d.onpointermove = null; d.onpointerup = null; d.classList.remove('moving'); applyImgReserve(c); dirty(); };
+      };
+      d.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); imageMenu(e, c, im); };
+    }
+    wrap.appendChild(d);
+  }
+}
+function imageMenu(e, c, im) {
+  showMenu(e, [
+    { label: `${im.keep !== false ? '☑' : '☐'} Mantener la proporción al redimensionar`, run: () => { im.keep = im.keep === false; dirty(); } },
+    { label: im.front ? '⬇ Detrás: los botones le dejan sitio' : '⬆ Delante de los botones (encima, sin apartarlos)', run: () => { im.front = !im.front; dirty(); renderImages(c); } },
+    { label: '↺ Tamaño original (proporción de la imagen)', run: () => { if (im.ratio) { im.h = Math.round(im.w / im.ratio); dirty(); renderImages(c); } } },
+    { label: '🖼 Cambiar la imagen…', run: async () => { const f = await window.tsl.pickImage('Imagen (plano, croquis…)'); if (f) { im.file = f; delete im.ratio; im.autoSize = true; dirty(); renderImages(c); } } },
+    '-',
+    { label: '🗑 Quitar la imagen', danger: true, run: () => { c.images = c.images.filter(x => x !== im); dirty(); renderImages(c); } },
+  ]);
+}
+async function addImage(file) {
+  const f = file || await window.tsl.pickImage('Imagen para el tapiz (plano, croquis…)'); if (!f) return null;
+  const c = cat(); c.images = c.images || [];
+  const wrap = $('#gridWrap'); const W = wrap?.clientWidth || 900;
+  const w = Math.round(Math.min(420, W * 0.35));
+  const im = { id: uid(), file: f, x: Math.max(0, W - w - 16), y: (wrap?.scrollTop || 0) + 10, w, h: Math.round(w * 0.7), keep: true, autoSize: true };
+  c.images.push(im); dirty(); render();
+  status('🖼 Imagen añadida. En modo edición arrástrala y tira de sus esquinas; clic derecho para más opciones.');
+  return im;
 }
 
 
@@ -1154,6 +1257,7 @@ function addChooser(pos = null) {
     <button value="group"><b>🎲 Grupo</b><span>Un botón que lanza un sonido al azar de una lista (gritos variados) o varios a la vez.</span></button>
     <button value="sequence"><b>▶▶ Secuencia (cues con GO)</b><span>Pasos uno tras otro o a la vez, con esperas aleatorias, GO, bucles, fundidos y luces: «cuervo cada 10–30 s», «susto → espera → golpe».</span></button>
     <button value="show"><b>🎬 Show (línea de tiempo)</b><span>Una pista y eventos en segundos exactos: el relámpago justo en el trueno, un grito a los 2:35, apagón al final…</span></button>
+    <button value="image"><b>🖼 Imagen (plano, croquis…)</b><span>Una imagen en el tapiz, al lado de los botones: la mueves donde quieras y la agrandas tirando de las esquinas.</span></button>
     <button value="light"><b>💡 Luz Philips Hue</b><span>Un botón de efecto de luz: relámpagos, fluorescente roto, latido rojo, tormenta, apagón…</span></button>
     <h4>Más tipos</h4>
     ${Object.entries(EXTRA_TYPES).map(([k, v]) => `<button value="${k}" class="more"><b>${v.icon} ${esc(v.label)}</b><span>${esc(v.desc)}</span></button>`).join('')}
@@ -1162,6 +1266,7 @@ function addChooser(pos = null) {
     const v = dlg.returnValue;
     if (v === 'sound') { addFiles(await window.tsl.pickAudio(), pos); }
     if (v === 'search') soundSearch(pos);
+    if (v === 'image') addImage();
     if (v === 'group') { const g = put(newGroup()); dirty(); render(); editGroup(g, true); }
     if (v === 'sequence') { const s = put(newSequence()); dirty(); render(); editSequence(s, true); }
     if (v === 'show') { const s = put(newShow()); dirty(); render(); editShow(s, true); }
@@ -1296,6 +1401,10 @@ async function soundSearch(pos = null) {
   dlg.showModal(); q('#sq').focus();
   dlg.__search = { load, draw, get shown() { return shown; }, preview, finish, picked }; // para pruebas automáticas
   // Primero Everything; si no está, el índice propio.
+  // Vuelve con la última búsqueda escrita (seleccionada, para escribir otra encima).
+  const lastQ = localStorage.getItem('tsl.searchLast') || '';
+  if (lastQ) { q('#sq').value = lastQ; q('#sq').select(); }
+  q('#sq').addEventListener('input', () => localStorage.setItem('tsl.searchLast', q('#sq').value.trim()));
   if (!(await startEv())) await load();
   return dlg;
 }
@@ -1562,10 +1671,11 @@ function editItem(it) {
   const renderRoute = () => {
     const out = engine.output(f.output.value); const n = out ? out.channels : 2;
     $('#routeBox', dlg).innerHTML = `<div class="hint" style="margin-bottom:6px">Sin marcar = según el archivo (un WAV 5.1 usa sus 6 altavoces). Marca uno o varios para enviar el sonido solo ahí. Salida actual: ${layoutName(n)}.</div>
-      <div class="chgrid">${channelNames(n).map((nm, i) => `<label><input type="checkbox" data-ch="${i}" ${route.includes(i) ? 'checked' : ''}> ${nm}</label>`).join('')}</div>`;
-    $('#routeBox', dlg).querySelectorAll('input').forEach(cb => cb.onchange = () => {
-      route = [...$('#routeBox', dlg).querySelectorAll('input:checked')].map(x => Number(x.dataset.ch));
-    });
+      <div class="chgrid"><label style="font-weight:700;color:var(--orange)" title="El sonido sale a la vez por todos los altavoces${n === 6 ? ' (los 5 y el subwoofer)' : ''}"><input type="checkbox" data-all ${route.length === n ? 'checked' : ''}> Todos</label>${channelNames(n).map((nm, i) => `<label><input type="checkbox" data-ch="${i}" ${route.includes(i) ? 'checked' : ''}> ${nm}</label>`).join('')}</div>`;
+    const box = $('#routeBox', dlg); const all = box.querySelector('[data-all]');
+    const read = () => { route = [...box.querySelectorAll('input[data-ch]:checked')].map(x => Number(x.dataset.ch)); all.checked = route.length === n; };
+    box.querySelectorAll('input[data-ch]').forEach(cb => cb.onchange = read);
+    all.onchange = () => { box.querySelectorAll('input[data-ch]').forEach(cb => { cb.checked = all.checked; }); read(); };
   };
   f.output.onchange = () => { route = []; renderRoute(); showInfo(); };
   renderRoute(); showInfo();
@@ -2548,6 +2658,7 @@ function projectFiles(p = state.project) {
     if (it.file) files.push({ kind: 'sonidos', path: it.file, set: (v) => { it.file = v; } });
     if (it.icon?.startsWith('img:')) files.push({ kind: 'imagenes', path: it.icon.slice(4), set: (v) => { it.icon = 'img:' + v; } });
   }
+  for (const c of p.categories) for (const im of c.images || []) files.push({ kind: 'imagenes', path: im.file, set: (v) => { im.file = v; } });
   if (p.settings.background) files.push({ kind: 'imagenes', path: p.settings.background, set: (v) => { p.settings.background = v; } });
   return files;
 }
@@ -3194,6 +3305,7 @@ async function init() {
   // tenga la ventana minimizada o tapada (antes se quedaba con el sonido anterior).
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0) publishStatus(computePlaying()); }, 250);
-  window.__tsl = { soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
+  addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
+  window.__tsl = { addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
 }
 init();
