@@ -134,6 +134,13 @@ El conversor incluido es FFmpeg (licencia GPL), usado como programa aparte.
 - **Arrastrar entre dos botones** con raya de inserción (también en colocación libre).
 - Corregido: la lista «Sonando» ya no se rehace entera al lanzar un show (las ondas no saltan); «Probar desde el cabezal» arranca los sonidos de eventos anteriores por su sitio, dibuja esos sonidos en la línea de tiempo y no se salta la pista maestra si aún no se había leído.
 
+## v0.14
+- «Sonando» en el escritorio se aparta de las imágenes del tapiz y va por delante.
+- Copiar, pegar, copiar a y mover a otra categoría las imágenes del tapiz.
+- Stream Deck: órdenes `--boton=<id> [--derecho]`, `--parar`, `--fundir`, `--go` (segunda instancia, sin traer la ventana) y API del mando `GET /api/boton/<id>?k=CLAVE`, `/api/parar`, `/api/fundir`, `/api/go`. Diálogo «Llevar a Stream Deck…» con icono PNG 288×288.
+- Móvil: los nombres largos ya no empujan el icono fuera del botón.
+- Plugin propio de Stream Deck (`streamdeck/com.sergiomoral.tsl.sdPlugin`, plugin HTML SDK 2 sin dependencias): acciones Botón (lista, tecla iluminada al sonar, mantener luces), Parar, Fundir, GO, Volumen general e Intensidad de luces (dial de Stream Deck + o tecla). Habla con la app por `ws://127.0.0.1:8091` (`src/streamdeck-server.js`, rechaza Origin web). `node tools/pack-streamdeck.js` crea `vendor/streamdeck/TerrorSoundLauncher.streamDeckPlugin`, que va en el instalador (resources/streamdeck) y en la release. Se instala desde ➕ Más › Stream Deck. Prueba: `tests/smoke-sd.js` (Stream Deck falso).
+
 ## v0.13
 - Las ventanas de abrir recuerdan la última carpeta usada (por tipo) y el buscador recuerda la última búsqueda.
 - «Todos» en altavoces fijos (5 altavoces y subwoofer a la vez).

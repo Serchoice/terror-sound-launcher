@@ -327,6 +327,7 @@ export function createExtras(api) {
     ['screen', '🎞 Pantalla de vídeo e imágenes'],
     ['qlc', '🎛 QLC+ (luces DMX)'],
     ['io', '📡 OSC y MIDI'],
+    ['sd', '🎛 Stream Deck'],
     ['time', '⏱ Reloj y temporizadores'],
     ['sched', '📅 Programaciones'],
     ['notes', '📝 Notas y lista de comprobación'],
@@ -344,9 +345,18 @@ export function createExtras(api) {
     el.querySelectorAll('details').forEach(d => d.ontoggle = () => { if (d.open) openSet.add(d.dataset.k); else openSet.delete(d.dataset.k); localStorage.setItem('tsl.moreOpen', JSON.stringify([...openSet])); if (d.open) renderSection(d.dataset.k); });
     for (const k of openSet) renderSection(k);
   };
-  const renderSection = (k) => ({ mix: X.renderMix, screen: X.renderScreen, qlc: X.renderQlc, io: X.renderIo, time: X.renderTimes, sched: X.renderSched, notes: X.renderNotes, rec: X.renderRec, voice: X.renderVoice, hist: X.renderHistory, recent: X.renderRecent })[k]?.();
+  const renderSection = (k) => ({ mix: X.renderMix, screen: X.renderScreen, qlc: X.renderQlc, io: X.renderIo, sd: X.renderSd, time: X.renderTimes, sched: X.renderSched, notes: X.renderNotes, rec: X.renderRec, voice: X.renderVoice, hist: X.renderHistory, recent: X.renderRecent })[k]?.();
   const box = (k) => $('#m-' + k);
 
+  // Plugin de Stream Deck: instalarlo desde la app y ver si está conectado.
+  X.renderSd = async () => {
+    const b = box('sd'); if (!b) return;
+    const st = await window.tsl.sdStatus();
+    b.innerHTML = `<div class="hint" style="margin-bottom:6px">${st.clients ? `<b style="color:#2ecc40">✔ Stream Deck conectado</b> (${st.clients})` : st.running ? '○ Stream Deck sin conectar: instala el plugin y abre la aplicación Stream Deck.' : `<span style="color:var(--red)">El puerto ${st.port} está ocupado: el plugin no puede conectar (${esc(st.error || '')}).</span>`}</div>
+      <div class="inline"><button type="button" id="sdInst" ${st.plugin ? '' : 'disabled title="Esta copia no lleva el plugin (solo va en el instalador)"'}>⬇ Instalar plugin de Stream Deck</button></div>
+      <div class="hint">Al instalarlo, en la aplicación Stream Deck aparece la categoría <b>Terror Sound Launcher</b>: arrastra <b>Botón</b> a una tecla y elige el botón de la lista (se ilumina mientras suena). También hay Parar todo, Fundir todo, GO y los deslizadores <b>Volumen general</b> e <b>Intensidad de luces</b> (en un Stream Deck + van en los diales). Clic derecho en un botón › Llevar a Stream Deck… para la forma sin plugin.</div>`;
+    const i = $('#sdInst', b); if (i) i.onclick = async () => { const r = await window.tsl.sdInstall(); status(r.ok ? '🎛 Abriendo el plugin: Stream Deck te preguntará si quieres instalarlo' : 'No se pudo abrir el plugin: ' + (r.error || 'no encontrado')); };
+  };
   X.renderMix = () => {
     const b = box('mix'); if (!b) return;
     const nv = state.nextVolume;

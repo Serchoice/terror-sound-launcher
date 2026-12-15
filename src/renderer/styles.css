@@ -629,3 +629,4 @@ body.in-showmode { overflow: hidden; }
 .tab.dragging-cat { opacity: .4; }
 .tab.cat-before { box-shadow: inset 4px 0 0 var(--orange); }
 .tab.cat-after { box-shadow: inset -4px 0 0 var(--orange); }
+.main-playing { position: relative; z-index: 3; background: var(--bg, #0b0b0b); border-radius: 8px; }

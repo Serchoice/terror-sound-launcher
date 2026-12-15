@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Terror Sound Launcher</title>
+<style>
+  body { background: #2d2d2d; color: #d8d8d8; font: 12px "Segoe UI", Arial, sans-serif; margin: 0; padding: 8px 10px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { width: 90px; flex: none; color: #9a9a9a; text-align: right; }
+  select, input { flex: 1; background: #3d3d3d; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 4px; font: inherit; min-width: 0; }
+  button { background: #4a4a4a; color: #eee; border: 1px solid #666; border-radius: 3px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  .st { padding: 6px 8px; border-radius: 4px; margin-bottom: 8px; }
+  .ok { background: #1d3b24; color: #8fe0a3; } .bad { background: #4a1c18; color: #ffb3a8; }
+  .hint { color: #8a8a8a; font-size: 11px; margin: 4px 0 0 98px; }
+  [hidden] { display: none !important; }
+</style></head>
+<body>
+  <div id="st" class="st bad">Buscando Terror Sound Launcher…</div>
+  <div id="boton" hidden>
+    <div class="row"><label>Botón</label><select id="id"></select></div>
+    <div class="row"><label>Al pulsar</label><select id="bmode"><option value="left">Como clic izquierdo</option><option value="right">Como clic derecho</option></select></div>
+    <div class="hint">La tecla se ilumina mientras el botón suena. Las luces «mantener» se encienden mientras dejas pulsada la tecla.</div>
+  </div>
+  <div id="level" hidden>
+    <div class="row"><label>Tecla</label><select id="lmode"><option value="step">Sube o baja un paso</option><option value="toggle">Silencia / recupera</option><option value="set">Pone un valor fijo</option></select></div>
+    <div class="row" id="rowStep"><label>Paso (%)</label><input type="number" id="step" min="-50" max="50" value="5"></div>
+    <div class="row" id="rowVal" hidden><label>Valor (%)</label><input type="number" id="value" min="0" max="100" value="50"></div>
+    <div class="hint">En un Stream Deck + con diales: gira para subir o bajar (con el paso de arriba) y pulsa el dial para silenciar o recuperar. Pon −5 en el paso para una tecla que baje.</div>
+  </div>
+  <div class="row"><label></label><button id="test" type="button">▶ Probar</button><button id="refresh" type="button">↻ Actualizar</button></div>
+<script>
+let sd, uuid, action, settings = {};
+const $ = (s) => document.getElementById(s);
+const send = (o) => sd && sd.readyState === 1 && sd.send(JSON.stringify(o));
+const save = () => send({ event: 'setSettings', context: uuid, payload: settings });
+const toPlugin = (p) => send({ event: 'sendToPlugin', action, context: uuid, payload: p });
+function fill(buttons) {
+  const sel = $('id'); const cur = settings.id || '';
+  const cats = [...new Set(buttons.map(b => b.cat))];
+  sel.innerHTML = '<option value="">— Elige un botón —</option>' + cats.map(c => `<optgroup label="${esc(c)}">${buttons.filter(b => b.cat === c).map(b => `<option value="${esc(b.id)}">${esc((b.icon ? b.icon + ' ' : '') + b.name)}</option>`).join('')}</optgroup>`).join('');
+  if (cur && !buttons.some(b => b.id === cur)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}">(no está en el proyecto abierto)</option>`);
+  sel.value = cur;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function showLevelRows() { $('rowStep').hidden = $('lmode').value !== 'step'; $('rowVal').hidden = $('lmode').value !== 'set'; }
+window.connectElgatoStreamDeckSocket = function (port, piUUID, registerEvent, info, actionInfo) {
+  uuid = piUUID; const a = JSON.parse(actionInfo); action = a.action; settings = a.payload.settings || {};
+  const isBoton = /\.boton$/.test(action), isLevel = /\.(volumen|luces)$/.test(action);
+  $('boton').hidden = !isBoton; $('level').hidden = !isLevel;
+  $('bmode').value = settings.mode === 'right' ? 'right' : 'left';
+  $('lmode').value = ['toggle', 'set'].includes(settings.mode) ? settings.mode : 'step';
+  $('step').value = settings.step ?? 5; $('value').value = settings.value ?? 50; showLevelRows();
+  sd = new WebSocket('ws://127.0.0.1:' + port);
+  sd.onopen = () => { send({ event: registerEvent, uuid }); toPlugin({ type: 'refresh' }); };
+  sd.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.event === 'sendToPropertyInspector' && m.payload.type === 'state') {
+      $('st').className = 'st ' + (m.payload.appOk ? 'ok' : 'bad');
+      $('st').textContent = m.payload.appOk ? `✔ Conectado a Terror Sound Launcher (${m.payload.buttons.length} botones)` : '⚠ Abre Terror Sound Launcher en este PC: la tecla se conecta sola.';
+      if (isBoton) fill(m.payload.buttons);
+    }
+  };
+  $('id').onchange = () => { settings.id = $('id').value; save(); };
+  $('bmode').onchange = () => { settings.mode = $('bmode').value; save(); };
+  $('lmode').onchange = () => { settings.mode = $('lmode').value; showLevelRows(); save(); };
+  $('step').onchange = () => { settings.step = Number($('step').value) || 5; save(); };
+  $('value').onchange = () => { settings.value = Math.max(0, Math.min(100, Number($('value').value) || 0)); save(); };
+  $('test').onclick = () => toPlugin({ type: 'test' });
+  $('refresh').onclick = () => toPlugin({ type: 'refresh' });
+};
+</script>
+</body></html>

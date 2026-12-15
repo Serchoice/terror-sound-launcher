@@ -111,3 +111,8 @@ footer button.lt { background:#16324f; border-color:#2c5a8a; font-size:15px; }
 .lfx { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:6px; }
 .lfx .full { grid-column:1 / -1; }
 body.hasbgimg > footer { z-index:7; }
+/* v0.14: los nombres largos no empujan el icono fuera del botón */
+.pad .lbl { max-height:100%; min-height:0; overflow:hidden; }
+.pad .nm { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; word-break:break-word; }
+.pad .lbl .ico + .nm, .pad .lbl .pimg + .nm { -webkit-line-clamp:2; }
+.pad .lbl .ico { flex:none; }

@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const { fitBounds } = require('./window-fit');
 const { RemoteServer } = require('./remote-server');
+const { StreamDeckServer } = require('./streamdeck-server');
 const { MediaConverter, needsConversion } = require('./media');
 const { HueBridge, effectList } = require('./hue');
 const winAudio = require('./win-audio');
@@ -30,8 +31,18 @@ const tslArg = (argv) => argv.slice(1).find(a => /\.tsl$/i.test(a) && fs.existsS
 let pendingOpen = tslArg(process.argv);
 // Una sola copia del programa: si ya está abierto, el doble clic en un .tsl lo abre en esa ventana.
 if (!process.env.TSL_TEST && !app.requestSingleInstanceLock()) app.quit();
+// Órdenes por línea de comandos (Stream Deck › Sistema › Abrir): --boton=<id> [--derecho], --parar, --fundir, --go.
+const cmdArg = (argv) => {
+  const a = argv.slice(1); const b = a.find(x => /^--boton=/.test(x));
+  if (b) return { cmd: 'trigger', id: b.slice(8).replace(/^"|"$/g, ''), button: a.includes('--derecho') ? 'right' : 'left', from: 'Stream Deck' };
+  if (a.includes('--parar')) return { cmd: 'stopAll' };
+  if (a.includes('--fundir')) return { cmd: 'fadeAll' };
+  if (a.includes('--go')) return { cmd: 'go' };
+  return null;
+};
 app.on('second-instance', (_e, argv) => {
   if (!win || win.isDestroyed()) return;
+  const c = cmdArg(argv); if (c) { win.webContents.send('remote-cmd', c); return; } // sin traer la ventana al frente
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
   const f = tslArg(argv); if (f) win.webContents.send('open-file', f);
@@ -651,6 +662,28 @@ ipcMain.handle('pick-media', async () => {
   return r.canceled ? [] : r.filePaths;
 });
 // Grabaciones: se guardan en la carpeta del proyecto (o en Documentos si aún no se ha guardado).
+// Plugin de Stream Deck: servidor local en 127.0.0.1:8091 (se abre al arrancar).
+const sdServer = new StreamDeckServer({
+  onCommand: (msg) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', msg); },
+  onClients: (n) => { if (win && !win.isDestroyed()) win.webContents.send('sd-clients', n); },
+});
+app.whenReady().then(() => { if (!process.env.TSL_NO_SD) sdServer.start(Number(process.env.TSL_SD_PORT) || 8091); });
+app.on('will-quit', () => sdServer.stop());
+// El plugin va dentro del instalador (resources/streamdeck); abrirlo hace que Stream Deck lo instale.
+const sdPluginFile = () => [path.join(process.resourcesPath || '', 'streamdeck', 'TerrorSoundLauncher.streamDeckPlugin'), path.join(__dirname, '..', 'vendor', 'streamdeck', 'TerrorSoundLauncher.streamDeckPlugin')].find(f => { try { return fs.existsSync(f); } catch { return false; } }) || null;
+ipcMain.handle('sd-status', () => ({ running: !!sdServer.server, port: sdServer.port, error: sdServer.error, clients: sdServer.count(), plugin: !!sdPluginFile() }));
+ipcMain.handle('sd-install', async () => { const f = sdPluginFile(); if (!f) return { ok: false }; const err = await shell.openPath(f); return { ok: !err, error: err }; });
+// Stream Deck: la orden para la acción «Abrir» y los iconos de los botones (PNG 288×288).
+ipcMain.handle('streamdeck-info', () => ({ exe: process.execPath, packaged: app.isPackaged, app: app.isPackaged ? '' : path.join(__dirname, '..') }));
+ipcMain.handle('save-sd-icon', async (_e, { projectFile, name, data }) => {
+  try {
+    const base = projectFile ? path.dirname(projectFile) : path.join(app.getPath('documents'), 'Terror Sound Launcher');
+    const dir = path.join(base, 'iconos Stream Deck'); fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, safeName(name || 'boton') + '.png');
+    fs.writeFileSync(f, Buffer.from(String(data).replace(/^data:image\/png;base64,/, ''), 'base64'));
+    shell.showItemInFolder(f); return { path: f };
+  } catch (e) { return { error: e.message }; }
+});
 ipcMain.handle('save-recording', async (_e, { projectFile, name, data }) => {
   try {
     const base = projectFile ? path.dirname(projectFile) : path.join(app.getPath('documents'), 'Terror Sound Launcher');
@@ -703,8 +736,8 @@ ipcMain.handle('remote-start', async (_e, opts) => {
 });
 ipcMain.handle('remote-stop', async () => { await remote.stop(); return { running: false }; });
 ipcMain.handle('remote-info', async (_e, host) => (remote.running ? remote.info(host) : { running: false }));
-ipcMain.on('remote-state', (_e, st) => remote.setState(st));
-ipcMain.on('remote-status', (_e, st) => remote.setStatus(st));
+ipcMain.on('remote-state', (_e, st) => { remote.setState(st); sdServer.setState(st); });
+ipcMain.on('remote-status', (_e, st) => { remote.setStatus(st); sdServer.setStatus(st); });
 ipcMain.on('remote-send', (_e, msg) => remote.broadcast(msg));
 ipcMain.on('remote-images', (_e, map) => remote.setImages(map));
 
