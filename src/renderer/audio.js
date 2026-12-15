@@ -302,7 +302,7 @@ function impulse(ctx, secs) {
 }
 function distCurve(amount) { const k = amount * 2; const n = 2048; const c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; c[i] = (1 + k) * x / (1 + k * Math.abs(x)); } return c; }
 // Devuelve { input, output, stop } con la cadena de efectos (conserva los canales: un 5.1 sigue siendo 5.1).
-export function buildFx(ctx, fx, channels = 2) {
+export function buildFx(ctx, fx, channels = 2, wetOnly = false) {
   const nodes = []; const timers = [];
   const input = ctx.createGain(); input.channelCountMode = 'max';
   let cur = input;
@@ -317,7 +317,8 @@ export function buildFx(ctx, fx, channels = 2) {
     g.gain.value = 1 - depth / 2; const osc = ctx.createOscillator(); osc.frequency.value = Number(fx.tremRate) || 5; const amt = ctx.createGain(); amt.gain.value = depth / 2;
     osc.connect(amt); amt.connect(g.gain); osc.start(); timers.push(() => { try { osc.stop(); } catch {} }); chain(g);
   }
-  const output = ctx.createGain(); output.channelCountMode = 'max'; cur.connect(output);
+  // wetOnly: solo la reverb/eco/chorus, sin la voz original (cuando la voz «seca» ya sale directa por la tarjeta).
+  const output = ctx.createGain(); output.channelCountMode = 'max'; if (!wetOnly) cur.connect(output);
   const send = (wetPct, build) => { const wet = ctx.createGain(); wet.gain.value = Math.min(1, wetPct / 100); const n = build(); cur.connect(n.in); n.out.connect(wet); wet.connect(output); nodes.push(wet); };
   if (Number(fx.reverb) > 0) send(Number(fx.reverb), () => { const cv = ctx.createConvolver(); cv.buffer = impulse(ctx, Number(fx.reverbSize) || 2.5); return { in: cv, out: cv }; });
   if (Number(fx.echo) > 0) send(Number(fx.echo), () => { const d = ctx.createDelay(5); d.delayTime.value = Number(fx.echoTime) || 0.35; const fb = ctx.createGain(); fb.gain.value = Math.min(0.9, (Number(fx.echoFb) || 40) / 100); d.connect(fb); fb.connect(d); return { in: d, out: d }; });

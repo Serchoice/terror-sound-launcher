@@ -395,6 +395,8 @@ export function createExtras(api) {
       <label>Altavoces</label><div class="chgrid" id="micRoute"><label style="font-weight:700;color:var(--orange)"><input type="checkbox" data-all ${c.route?.length === n ? 'checked' : ''}> Todos</label>${names.map((nm, i) => `<label><input type="checkbox" data-ch="${i}" ${c.route?.includes(i) ? 'checked' : ''}> ${nm}</label>`).join('')}</div>
       <div class="hint">Sin marcar: ${n > 2 ? 'delanteros izquierdo y derecho' : 'los dos altavoces'}.</div>
       <label>Volumen <b id="micVolV">${c.volume}%</b></label><input type="range" id="micVol" min="0" max="200" value="${c.volume}">
+      <label class="inline" style="margin-top:6px"><input type="checkbox" id="micDirect" ${c.direct ? 'checked' : ''}> <b>Voz directa por la tarjeta (sin retardo)</b></label>
+      <div class="hint">Actívalo si la voz ya sale por la «escucha del micrófono» de tu tarjeta (en la X4: Creative App › Mezclador). La app solo le añade la reverb del efecto base, que con un poco de retardo suena natural. Los cambios de voz siguen sonando por la app (encima de la voz directa).</div>
       <label>Efecto base (siempre)</label><select id="micFx">${presetOpts(c.fxKey || (fxActive(c.fx) ? '__custom' : ''))}</select>
       <div class="hint">Para cambiar la voz en un momento concreto, crea un botón <b>🎤 Micrófono / cambio de voz</b> (Añadir botón › Más tipos). Usa auriculares de diadema o corbata y aleja el micrófono de los altavoces para evitar acoples.</div>`;
     const lvl = $('#micLvl', b); const tick = () => { if (!lvl.isConnected) return; lvl.style.width = Math.min(100, m.level() * 140) + '%'; lvl.classList.toggle('hot', m.level() > 0.9); requestAnimationFrame(tick); }; tick();
@@ -406,6 +408,7 @@ export function createExtras(api) {
     const readR = () => { c.route = [...rb.querySelectorAll('input[data-ch]:checked')].map(x => Number(x.dataset.ch)); all.checked = c.route.length === n; dirty(); m.setRoute(c.route); };
     rb.querySelectorAll('input[data-ch]').forEach(x => x.onchange = readR);
     all.onchange = () => { rb.querySelectorAll('input[data-ch]').forEach(x => { x.checked = all.checked; }); readR(); };
+    $('#micDirect', b).onchange = (e) => { c.direct = e.target.checked; dirty(); m.setDirect(c.direct); };
     $('#micVol', b).oninput = (e) => { c.volume = Number(e.target.value); $('#micVolV', b).textContent = c.volume + '%'; if (!m.muted) m.setVolume(c.volume); dirty(); };
     $('#micFx', b).onchange = (e) => {
       const v = e.target.value; c.fxKey = v;

@@ -40,6 +40,9 @@ app.on('browser-window-created', (_e, win) => {
       results.holdOn = await js(`${T}.mic.override?.id`);
       await js(`${T}.handleRemote({ cmd: 'release', id: 'v2' })`); await wait(300);
       results.holdOff = await js(`${T}.mic.override`);
+      await js(`${T}.mic.setDirect(true)`); await wait(300);
+      results.direct = await js(`({ on: ${T}.mic.on, chain: !!${T}.mic.chain, wet: !!${T}.mic.chain?.fxc })`);
+      await js(`${T}.mic.setDirect(false)`);
       await js(`${T}.mic.setRoute([0])`); results.routed = await js(`${T}.mic.on`);
       await js(`void ${T}.trigger(${T}.findItem('m1'), 'toggle')`); await wait(300);
       results.off = await js(`${T}.mic.on`);
