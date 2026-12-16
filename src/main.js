@@ -1,6 +1,6 @@
 // Terror Sound Launcher — proceso principal
 // © Sergio Moral. Todos los derechos reservados.
-const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, protocol, net, shell, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, protocol, net, shell, desktopCapturer, globalShortcut } = require('electron');
 const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
@@ -381,6 +381,7 @@ ipcMain.handle('hue-forget', () => { hue.stopAll(false); hue.configure({ ip: '',
 ipcMain.handle('hue-lights', hueCall(async () => ({ lights: await hue.lights(true), groups: await hue.groups() })));
 ipcMain.handle('hue-start', hueCall((opts) => hue.start(opts)));
 ipcMain.handle('hue-stop', (_e, id, restore) => { hue.stop(id, restore !== false); return true; });
+ipcMain.on('hue-live', (_e, id, v) => hue.live(id, v));
 ipcMain.handle('hue-set', (_e, id, st) => { hue.setLight(id, st); return true; });
 ipcMain.handle('hue-cap', (_e, pct) => hue.setCap(pct));
 ipcMain.handle('hue-stop-all', (_e, restore) => { hue.stopAll(restore !== false); return true; });
@@ -670,7 +671,21 @@ const sdServer = new StreamDeckServer({
   onClients: (n) => { if (win && !win.isDestroyed()) win.webContents.send('sd-clients', n); },
 });
 app.whenReady().then(() => { if (!process.env.TSL_NO_SD) sdServer.start(Number(process.env.TSL_SD_PORT) || 8091); });
-app.on('will-quit', () => sdServer.stop());
+app.on('will-quit', () => { sdServer.stop(); try { globalShortcut.unregisterAll(); } catch {} });
+
+// Teclas globales: funcionan aunque la ventana esté detrás o minimizada (teclados inalámbricos,
+// punteros de presentaciones…). Cada entrada: { accel, cmd, id?, button? }. Devuelve las que Windows no deja usar.
+ipcMain.handle('global-keys', (_e, list) => {
+  try { globalShortcut.unregisterAll(); } catch {}
+  const failed = [];
+  for (const k of Array.isArray(list) ? list : []) {
+    if (!k?.accel) continue;
+    let ok = false;
+    try { ok = globalShortcut.register(k.accel, () => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', { cmd: k.cmd || 'trigger', id: k.id, button: k.button, from: 'Tecla global', global: true }); }); } catch { ok = false; }
+    if (!ok) failed.push(k.accel);
+  }
+  return failed;
+});
 // El plugin va dentro del instalador (resources/streamdeck); abrirlo hace que Stream Deck lo instale.
 const sdPluginFile = () => [path.join(process.resourcesPath || '', 'streamdeck', 'TerrorSoundLauncher.streamDeckPlugin'), path.join(__dirname, '..', 'vendor', 'streamdeck', 'TerrorSoundLauncher.streamDeckPlugin')].find(f => { try { return fs.existsSync(f); } catch { return false; } }) || null;
 ipcMain.handle('sd-status', () => ({ running: !!sdServer.server, port: sdServer.port, error: sdServer.error, clients: sdServer.count(), plugin: !!sdPluginFile() }));

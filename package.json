@@ -1,7 +1,7 @@
 {
   "name": "terror-sound-launcher",
   "productName": "Terror Sound Launcher",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "description": "Lanzador de sonidos para espectáculos y pasajes del terror. © Sergio Moral",
   "author": "Sergio Moral",
   "license": "UNLICENSED",
@@ -9,7 +9,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node tests/run.js && node tests/pan.mjs && node tests/hue-text.mjs",
+    "test": "node tests/run.js && node tests/pan.mjs && node tests/hue-text.mjs && node tests/sync-lights.mjs",
     "dist:win": "electron-builder --win nsis portable",
     "smoke": "electron tests/smoke-main.js",
     "pack:streamdeck": "node tools/pack-streamdeck.js"

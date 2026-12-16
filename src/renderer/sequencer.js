@@ -16,6 +16,8 @@ export const STEP_ACTIONS = {
   light: 'Luz Hue (efecto)',
   lightStop: 'Luces: parar efectos y restaurar',
   master: 'Volumen general a…',
+  roomVol: 'Volumen de una sala a…',
+  roomStop: 'Parar una sala',
   tab: 'Ir a la categoría…',
   pause: 'Pausa / continuar',
   next: 'Siguiente pista (lista)',
@@ -31,6 +33,8 @@ export const SHOW_ACTIONS = {
   light: 'Luz Hue (efecto)',
   lightStop: 'Luces: parar y restaurar',
   master: 'Volumen general a…',
+  roomVol: 'Volumen de una sala a…',
+  roomStop: 'Parar una sala',
   fadeAll: 'Fundir todo',
   stopAll: 'Parar todo',
   pause: 'Pausa / continuar',
@@ -204,7 +208,7 @@ export class Sequencer {
           if (st.at > 0) for (const p of ps) if (p?.id != null && this.engine.players.has(p.id)) this.engine.seek(p.id, st.at * (p.rate || 1));
           return ps;
         }
-        case 'master': case 'tab': case 'black': case 'pause': case 'next': this.extra(owner, st); break;
+        case 'master': case 'roomVol': case 'roomStop': case 'tab': case 'black': case 'pause': case 'next': this.extra(owner, st); break;
         case 'stop': if (target) this.stopItem(target.id, 0); break;
         case 'fade': if (target) this.stopItem(target.id, Number(st.fade) || 2); break;
         case 'fadeAll': this.stopAll(Number(st.fade) || 2, owner); break;

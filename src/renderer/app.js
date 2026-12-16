@@ -4,6 +4,7 @@ import { LiveMic } from './mic.js';
 import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } from './audio.js';
 import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSegments, trackDuration, eventSpans } from './sequencer.js';
 import { Lights } from './lights.js';
+import { LightSync, detectHits } from './sync-lights.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
 import { fxActive } from './audio.js';
@@ -118,7 +119,7 @@ function markSaved() { state.savedJson = projJson(state.project); state.unsaved 
 function checkUnsaved() { state.unsaved = state.savedJson != null ? projJson(state.project) !== state.savedJson : !!(state.filePath || allItems().length); return state.unsaved; }
 function dirty() {
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => { localStorage.setItem('tsl.draft', JSON.stringify({ filePath: state.filePath, project: state.project })); checkUnsaved(); renderTitle(); }, 400);
+  draftTimer = setTimeout(() => { localStorage.setItem('tsl.draft', JSON.stringify({ filePath: state.filePath, project: state.project })); checkUnsaved(); renderTitle(); syncGlobalKeys(); }, 400);
   renderTitle();
   publishState();
   if (state.editing) extras?.snapshot();
@@ -253,6 +254,7 @@ async function afterProjectChange() {
   engine.stopAll(0);
   await engine.setOutputs(state.project.outputs);
   engine.setMasterVolume(state.project.settings.masterVolume);
+  applyRoomVolumes(); renderRooms();
   $('#masterVol').value = state.project.settings.masterVolume; $('#masterVal').textContent = state.project.settings.masterVolume + '%';
   window.tsl.keepAwake(state.project.settings.keepAwake !== false);
   await checkMissing();
@@ -426,6 +428,8 @@ function renderGrid() {
     if (it.type === 'sound' && fxActive(it.fx)) badges.push('<span class="badge" title="Con efectos de audio">🎛</span>');
     if (it.type === 'sound' && Number(it.duck) > 0) badges.push(`<span class="badge" title="Baja a los demás un ${it.duck}% mientras suena">⇩${it.duck}%</span>`);
     if (it.xf) badges.push(`<span class="badge" title="Crossfader">${it.xf}</span>`);
+    if (roomOf(it.room)) badges.push(`<span class="badge room" style="--rc:${roomOf(it.room).color || '#bf190d'}" title="Sala">🚪 ${esc(roomOf(it.room).name)}</span>`);
+    if (it.type === 'sound' && it.lightSync?.mode) badges.push(`<span class="badge" title="${it.lightSync.mode === 'marks' ? 'Relámpagos en los golpes' : 'Luces según el volumen'}">⚡</span>`);
     if (it.type === 'sound' && it.hue?.effect) badges.push(`<span class="badge" title="Lanza también: ${esc(lights.label(it.hue.effect))}">💡</span>`);
     if (it.type === 'sequence') badges.push(it.pressMode === 'step'
       ? `<span class="badge type" title="Paso a paso: cada pulsación hace el siguiente paso">⏭ PASO ${sequencer.stepInfo(it)}</span>`
@@ -828,6 +832,13 @@ function showMenu(e, entries) {
 // ---- Copiar y pegar atributos: todo lo de un botón (efectos, volumen, fundidos, bucle, salida, luces,
 // color, icono…) salvo su sonido, para dárselo a otros botones que tienen otro sonido.
 const ATTR_KEEP = ['id', 'type', 'file', 'name', 'start', 'end', 'markers', 'pos', 'key', 'midi', 'children', 'steps', 'events', 'masters', 'master', 'tracks', 'duration'];
+async function redetectMarks(it) {
+  if (!it.file || it.lightSync?.mode !== 'marks') return;
+  const d0 = engine.info.get(it.file)?.duration || 60;
+  const r = await window.tsl.mediaPeaks(it.file, Math.min(30000, Math.max(2000, Math.round(d0 * 100)))).catch(() => null);
+  if (!r || r.error) return;
+  it.lightSync.times = detectHits(r.peaks, r.duration, { sens: it.lightSync.sens, gap: it.lightSync.gap }); dirty();
+}
 function copyAttrs(it) {
   const attrs = structuredClone(it); for (const k of ATTR_KEEP) delete attrs[k];
   state.attrClip = { type: it.type || 'sound', from: it.name, attrs };
@@ -838,7 +849,10 @@ function pasteAttrs(targets) {
   const ok = targets.filter(t => (t.type || 'sound') === c.type);
   for (const t of ok) {
     for (const k of Object.keys(t)) if (!ATTR_KEEP.includes(k) && !(k in c.attrs)) delete t[k]; // lo que el original no tenía, fuera
+    const keepTimes = t.lightSync?.times;
     Object.assign(t, structuredClone(c.attrs));
+    // Las marcas de luz son de su sonido: en otro sonido se vuelven a detectar.
+    if (t.lightSync?.mode === 'marks') { t.lightSync.times = keepTimes || []; redetectMarks(t); }
   }
   dirty(); render(); extras.renderFavs();
   status(ok.length ? `🎨 Atributos de «${c.from}» pegados en ${ok.length} botón(es)${ok.length < targets.length ? ` (${targets.length - ok.length} de otro tipo no se tocan)` : ''}` : 'Los atributos copiados son de otro tipo de botón.');
@@ -1206,7 +1220,115 @@ function tick() {
     const o = engine.outputs.get(m.dataset.out);
     if (o) m.querySelector('i').style.width = Math.min(100, o.level() * 100) + '%';
   }
+  for (const row of document.querySelectorAll('#roomsStrip .room')) row.querySelector('.rl').style.setProperty('--lv', Math.min(1, engine.roomLevel(row.dataset.room) * 1.4).toFixed(2));
   requestAnimationFrame(tick);
+}
+
+// ---------------- Salas (v0.16) ----------------
+// Una sala reúne una salida, sus altavoces y sus luces. Los botones con sala suenan por ella, y cada
+// sala tiene su volumen, silencio, parar y ambiente.
+const rooms = () => (state.project.rooms ||= []);
+const roomOf = (id) => (id ? rooms().find(r => r.id === id) : null);
+function roomize(it, opts = {}) {
+  const r = roomOf(it.room); if (!r || opts.outputId) return it;
+  return { ...it, output: engine.outputs.has(r.output) ? r.output : it.output, route: (r.route || []).slice() };
+}
+// «room:@» = las luces de la sala del propio botón.
+const selfRoomLights = (ids, it) => (ids || []).map(x => x === 'room:@' ? (it?.room ? 'room:' + it.room : 'all') : x);
+function expandRoomLights(ids) {
+  const out = [];
+  for (const x of ids?.length ? ids : ['all']) {
+    if (!String(x).startsWith('room:')) { out.push(x); continue; }
+    const r = roomOf(String(x).slice(5)); const l = r?.lights?.length ? r.lights : [];
+    if (l.includes('all')) return ['all'];
+    out.push(...l);
+  }
+  return out.length ? [...new Set(out)] : ['none'];
+}
+function roomPlayers(id) { return [...engine.players.values()].filter(p => !p.preview && p.item?.room === id); }
+function stopRoom(id, fade = 0) {
+  for (const p of roomPlayers(id)) if (!p.stopping) engine.stopPlayer(p.id, fade);
+  const r = roomOf(id); if (r?.lights?.length) for (const owner of [...lights.owners.keys()]) { const o = findItem(owner); if (o?.room === id) lights.stop(owner); }
+  status('⏹ Sala ' + (r?.name || ''));
+}
+function setRoomVol(id, pct, fade = 0.05) {
+  const r = roomOf(id); if (!r) return; r.volume = Math.max(0, Math.min(100, Math.round(pct)));
+  engine.setRoomVolume(id, r.mute ? 0 : r.volume, fade); renderRooms(true); publishState();
+}
+function applyRoomVolumes() { for (const r of rooms()) engine.setRoomVolume(r.id, r.mute ? 0 : (r.volume ?? 100), 0.05); }
+function toggleRoomAmbient(r) {
+  const a = findItem(r.ambient); if (!a) return status('Esta sala no tiene ambiente: elígelo en 🚪 Salas.');
+  if (isActive(a)) stopItem(a.id, state.project.settings.defaultFade); else trigger(a, 'play', 'Ambiente de sala');
+}
+function renderRooms(valuesOnly = false) {
+  const el = $('#roomsStrip'); if (!el) return;
+  const list = rooms(); el.hidden = !list.length;
+  if (valuesOnly) { for (const r of list) { const row = el.querySelector(`[data-room="${r.id}"]`); if (!row) continue; const v = row.querySelector('input[type=range]'); if (document.activeElement !== v) v.value = r.volume ?? 100; row.querySelector('.rv').textContent = (r.volume ?? 100) + '%'; row.classList.toggle('muted', !!r.mute); const a = findItem(r.ambient); row.querySelector('[data-r=amb]')?.classList.toggle('on', !!(a && isActive(a))); } return; }
+  el.innerHTML = list.length ? `<div class="rooms-h"><span>🚪 Salas</span><button type="button" data-r="allamb" title="Lanzar los ambientes de todas las salas que no estén sonando">▶ Ambientes</button><button type="button" data-r="cfg" title="Configurar salas">⚙</button></div>` + list.map(r => `<div class="room" data-room="${r.id}" style="--rc:${r.color || '#bf190d'}">
+      <span class="rn" title="${esc(r.name)}">${esc(r.name)}</span><i class="rl"></i>
+      <input type="range" min="0" max="100" value="${r.volume ?? 100}" title="Volumen de la sala"><span class="rv">${r.volume ?? 100}%</span>
+      <button type="button" data-r="mute" title="Silenciar la sala">🔇</button>${r.ambient ? '<button type="button" data-r="amb" title="Ambiente de la sala (lanzar / parar)">🌫</button>' : ''}<button type="button" data-r="stop" title="Parar todo lo de esta sala (con fundido)">⏹</button></div>`).join('') : '';
+  el.querySelector('[data-r=cfg]')?.addEventListener('click', roomsDialog);
+  el.querySelector('[data-r=allamb]')?.addEventListener('click', () => { for (const r of list) { const a = findItem(r.ambient); if (a && !isActive(a)) trigger(a, 'play', 'Ambiente de sala'); } });
+  for (const row of el.querySelectorAll('.room')) {
+    const r = roomOf(row.dataset.room);
+    row.querySelector('input[type=range]').oninput = (e) => { setRoomVol(r.id, Number(e.target.value)); dirty(); };
+    row.querySelector('[data-r=mute]').onclick = () => { r.mute = !r.mute; setRoomVol(r.id, r.volume ?? 100, 0.3); dirty(); };
+    row.querySelector('[data-r=stop]').onclick = () => stopRoom(r.id, state.project.settings.defaultFade);
+    row.querySelector('[data-r=amb]')?.addEventListener('click', () => toggleRoomAmbient(r));
+  }
+  renderRooms(true);
+}
+function roomsDialog() {
+  const dlg = document.createElement('dialog'); dlg.className = 'modal';
+  const list = structuredClone(rooms());
+  const outOpts = (sel) => state.project.outputs.filter(o => o.role !== 'preview').map(o => `<option value="${o.id}" ${o.id === sel ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
+  const draw = () => {
+    dlg.innerHTML = `<form method="dialog" class="dlg"><header>🚪 <em>Salas</em></header><div class="body">
+      <div class="hint">Una sala es una zona del pasaje con sus altavoces y sus luces. En cada botón eliges «Sala» en lugar de salida y altavoces: si cambias de local, solo cambias aquí la sala. Cada sala tiene volumen, silencio, parar y ambiente en el panel de la derecha, en secuencias y en shows.</div>
+      <div class="rooms-edit">${list.map((r, i) => {
+        const out = engine.output(r.output) || engine.output(); const n = out?.channels || 2;
+        return `<div class="room-edit" data-i="${i}" style="--rc:${r.color || '#bf190d'}">
+          <div class="inline"><input type="color" data-k="color" value="${r.color || '#bf190d'}"><input type="text" data-k="name" value="${esc(r.name)}" style="flex:1" placeholder="Nombre de la sala"><button type="button" data-a="test" title="Suena un pitido por los altavoces de esta sala">🔈 Probar</button><button type="button" data-a="del" title="Borrar la sala">🗑</button></div>
+          <div class="form">
+            <label>Salida</label><select data-k="output">${outOpts(r.output)}</select>
+            <label>Altavoces</label><div class="chgrid">${channelNames(n).map((nm, c) => `<label><input type="checkbox" data-ch="${c}" ${(r.route || []).includes(c) ? 'checked' : ''}> ${nm}</label>`).join('')}<span class="hint">sin marcar = todos los de la salida</span></div>
+            <label>Luces</label><div class="inline"><span class="hint" style="flex:1">${esc(r.lights?.length ? lights.lightNames(r.lights) : 'ninguna')}</span><button type="button" data-a="lights">Elegir…</button></div>
+            <label>Ambiente</label><select data-k="ambient">${itemOptions(r.ambient || '', { types: ['sound', 'group', 'playlist'], empty: '— sin ambiente —' })}</select>
+          </div></div>`;
+      }).join('') || '<div class="hint">Todavía no hay salas.</div>'}</div>
+      <div class="inline"><button type="button" data-a="add">+ Añadir sala</button></div>
+    </div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer></form>`;
+    dlg.querySelector('[data-a=add]').onclick = () => { list.push({ id: uid(), name: 'Sala ' + (list.length + 1), color: COLORS[(list.length + 2) % COLORS.length], output: state.project.outputs.find(o => o.role !== 'preview')?.id, route: [], lights: [], volume: 100 }); draw(); };
+    for (const box of dlg.querySelectorAll('.room-edit')) {
+      const r = list[Number(box.dataset.i)];
+      box.querySelectorAll('[data-k]').forEach(x => x.onchange = () => { r[x.dataset.k] = x.value; if (x.dataset.k === 'output') { r.route = []; draw(); } if (x.dataset.k === 'color') box.style.setProperty('--rc', x.value); });
+      box.querySelectorAll('[data-ch]').forEach(x => x.onchange = () => { r.route = [...box.querySelectorAll('[data-ch]:checked')].map(y => Number(y.dataset.ch)); });
+      box.querySelector('[data-a=del]').onclick = () => { list.splice(list.indexOf(r), 1); draw(); };
+      box.querySelector('[data-a=test]').onclick = () => engine.testTone?.(r.output, r.route || []);
+      box.querySelector('[data-a=lights]').onclick = () => pickLights(r.lights, (ids) => { r.lights = ids; draw(); });
+    }
+  };
+  draw(); document.body.appendChild(dlg);
+  dlg.onclose = () => {
+    if (dlg.returnValue === 'ok') {
+      const gone = rooms().filter(r => !list.some(x => x.id === r.id)).map(r => r.id);
+      state.project.rooms = list;
+      for (const it of allItems()) if (gone.includes(it.room)) it.room = '';
+      applyRoomVolumes(); dirty(); renderRooms(); renderGrid(); status('✔ Salas guardadas');
+    }
+    dlg.remove();
+  };
+  dlg.showModal();
+}
+// Elegir varias luces Hue (para salas).
+function pickLights(cur = [], onDone) {
+  if (!lights.list.length) { status('No hay luces Hue: vincula el puente con el botón 💡 Hue.'); return; }
+  const dlg = document.createElement('dialog'); dlg.className = 'modal';
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Luces de la sala</header><div class="body"><div class="list">${lights.list.map(l => `<label class="inline"><input type="checkbox" value="${l.id}" ${cur.includes(l.id) || cur.includes('all') ? 'checked' : ''}> ${esc(l.name)}</label>`).join('')}</div></div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Aceptar</button></footer></form>`;
+  document.body.appendChild(dlg);
+  dlg.onclose = () => { if (dlg.returnValue === 'ok') { const ids = [...dlg.querySelectorAll('input:checked')].map(x => x.value); onDone(ids.length === lights.list.length ? ['all'] : ids); } dlg.remove(); };
+  dlg.showModal();
 }
 
 // ---------------- Lanzar ----------------
@@ -1224,10 +1346,10 @@ async function playItem(it, opts = {}) {
   // Sonido con luz: el efecto Hue arranca a la vez que el sonido.
   if (it.hue?.effect && !opts.outputId && !state.monitor) {
     const owner = opts.parent || it.id;
-    lights.start(owner, it.hue);
+    lights.start(owner, { ...it.hue, lights: selfRoomLights(it.hue.lights, it) });
     if (it.hue.stopWithSound) opts = { ...opts, onEnd: () => setTimeout(() => { if (!engine.isPlaying(it.id)) lights.stop(owner); }, 0) };
   }
-  try { const p = await engine.play(it, opts); status(`▶ ${it.name}`); return [p]; }
+  try { const p = await engine.play(roomize(it, opts), { ...opts, room: opts.outputId ? null : roomOf(it.room)?.id }); status(`▶ ${it.name}${roomOf(it.room) && !opts.outputId ? ' · 🚪 ' + roomOf(it.room).name : ''}`); return [p]; }
   catch (e) { status(`Error al reproducir «${it.name}»: ${e.message}`); return []; }
 }
 function stopItem(id, fade = 0) {
@@ -1331,12 +1453,16 @@ const lights = new Lights({
   onLog: (m) => status(m),
 });
 lights.customOf = (ref) => { const [pre, id] = String(ref).split(':'); return pre === 'lib' ? (state.library.find(e => e.id === id) || state.project?.libCopies?.find(e => e.id === id)) : (state.project?.hueEffects || []).find(e => e.id === id); };
+lights.expand = (ids) => expandRoomLights(ids);
+const lightSync = new LightSync({ engine, lights, hue: window.tsl.hue, allowed: () => !state.monitor, resolve: (ids, it) => selfRoomLights(ids, it) });
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
   stopAll: (fade, except) => stopEverything(fade, except),
   light: (owner, st) => state.monitor ? null : lights.start(owner, st),
   extra: (owner, st) => {
     if (st.action === 'master') fadeMaster(Number(st.value ?? 50), Number(st.fade) || 0);
+    if (st.action === 'roomVol' && roomOf(st.room)) { const r = roomOf(st.room); r.mute = false; setRoomVol(r.id, Number(st.value ?? 50), Number(st.fade) || 0.05); }
+    if (st.action === 'roomStop' && roomOf(st.room)) stopRoom(st.room, Number(st.fade) || 0);
     if (st.action === 'tab') { const i = state.project.categories.findIndex(c => c.id === st.tab); if (i >= 0) { state.activeCat = i; render(); } }
     if (st.action === 'black') window.tsl.screenCmd({ op: 'black', fade: Number(st.fade) || 1 });
     if (st.action === 'pause') { const t = findItem(st.target); if (t) extras.pause(t); }
@@ -1650,12 +1776,14 @@ const effectOptions = (sel, empty) => (empty ? `<option value="">${empty}</optio
   + `<optgroup label="Otros">${lights.effects.filter(e => e.kind === 'restore').map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`
   + ((state.project.hueEffects || []).length ? `<optgroup label="Mis efectos (este proyecto)">${state.project.hueEffects.map(e => `<option value="custom:${e.id}" ${'custom:' + e.id === sel ? 'selected' : ''}>🎛 ${esc(e.name)}</option>`).join('')}</optgroup>` : '')
   + (state.library.length ? `<optgroup label="Mi biblioteca">${state.library.map(e => `<option value="lib:${e.id}" ${'lib:' + e.id === sel ? 'selected' : ''}>⭐ ${esc(e.name)}</option>`).join('')}</optgroup>` : '');
-function lightsSelectOptions(selIds) {
+function lightsSelectOptions(selIds, { self = false } = {}) {
   const sel = (selIds?.length ? selIds : ['all']).join(',');
   let html = `<option value="all" ${sel === 'all' ? 'selected' : ''}>Todas las luces</option>`;
+  if (self) html += `<option value="room:@" ${sel === 'room:@' ? 'selected' : ''}>Las de la sala del botón</option>`;
+  if (rooms().length) html += `<optgroup label="Salas">${rooms().map(r => `<option value="room:${r.id}" ${sel === 'room:' + r.id ? 'selected' : ''}>🚪 ${esc(r.name)}</option>`).join('')}</optgroup>`;
   if (lights.groups.length) html += `<optgroup label="Habitaciones / zonas">${lights.groups.map(g => `<option value="${g.lights.join(',')}" ${sel === g.lights.join(',') ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</optgroup>`;
   if (lights.list.length) html += `<optgroup label="Luces">${lights.list.map(l => `<option value="${l.id}" ${sel === l.id ? 'selected' : ''}>${esc(l.name)}${l.reachable ? '' : ' (sin conexión)'}</option>`).join('')}</optgroup>`;
-  if (sel !== 'all' && !lights.groups.some(g => g.lights.join(',') === sel) && !lights.list.some(l => l.id === sel)) html += `<option value="${esc(sel)}" selected>Varias: ${esc(lights.lightNames(selIds))}</option>`;
+  if (sel !== 'all' && !sel.startsWith('room:') && !lights.groups.some(g => g.lights.join(',') === sel) && !lights.list.some(l => l.id === sel)) html += `<option value="${esc(sel)}" selected>Varias: ${esc(lights.lightNames(selIds))}</option>`;
   return html;
 }
 function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
@@ -1666,7 +1794,7 @@ function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
   return `<label>Tipo de luz</label><div class="seg huetabs"><button type="button" data-hm="fx" class="${fixed ? '' : 'on'}">✨ Efecto de luz</button><button type="button" data-hm="fixed" class="${fixed ? 'on' : ''}">🎨 Luz fija</button><input type="hidden" name="hueMode" value="${fixed ? 'fixed' : 'fx'}"></div>
     <label class="hm-fx">Efecto de luz</label><select name="hueEffect" class="hm-fx">${effectOptions(fixed ? '' : cfg.effect, withStop ? '— sin luz —' : '')}</select>
     <label class="hm-fixed">Color fijo</label><div class="inline hm-fixed"><input type="color" name="hueFixColor" value="${esc(cfg.color || '#ffd9a0')}" title="Cualquier color">${FIXC.map(c => `<i class="fixsw" data-fc="${c}" style="background:${c}" title="${c}"></i>`).join('')}</div>
-    <label>Luces</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights)}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
+    <label>Luces</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights, { self: withStop })}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
     <label>Intensidad</label><div class="inline"><input type="range" name="hueInt" min="1" max="100" value="${cfg.intensity ?? 100}" style="flex:1"><b>${cfg.intensity ?? 100}%</b></div>
     <label class="hm-fx">Color · velocidad</label><div class="inline hm-fx"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> × <button type="button" data-a="huefx">🎛 Mis efectos…</button></div>
     <label class="only-strobe">Estrobo</label><div class="inline only-strobe"><span title="0 = sin fin (hasta que lo pares)">destellos <input type="number" name="sbCount" min="0" max="500" placeholder="sin fin" value="${sb.count ?? ''}" style="width:72px"></span> <span>por segundo <input type="number" name="sbRate" min="0.5" max="10" step="0.5" value="${sb.rate ?? 4}" style="width:64px"></span> <span>color <input type="color" name="sbColor" value="${esc(sb.color || '#ffffff')}"></span></div>
@@ -1710,6 +1838,70 @@ function bindHue(dlg) {
     const strobe = fxGroupOf(f.hueEffect.value) === 'strobe' ? { count: f.sbCount.value === '' ? '' : Number(f.sbCount.value), rate: Number(f.sbRate.value) || 4, color: f.sbColor.value } : undefined;
     return { mode: 'fx', effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
       strobe, hold: f.hueHold ? f.hueHold.checked : undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
+  };
+}
+
+// ---------------- Luces que siguen al sonido (v0.16) ----------------
+const flashEffectOptions = (sel) => lights.effects.filter(e => e.kind === 'once').map(e => `<option value="${e.id}" ${e.id === (sel || 'flashShort') ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
+function lightSyncFields(c = {}) {
+  const m = c.mode || '';
+  return `<h4 class="full">⚡ Luces que siguen al sonido</h4>
+    <label>Modo</label><select name="lsMode"><option value="" ${!m ? 'selected' : ''}>No</option><option value="marks" ${m === 'marks' ? 'selected' : ''}>Relámpagos en los golpes (marcas en la onda)</option><option value="level" ${m === 'level' ? 'selected' : ''}>En directo, según el volumen</option></select>
+    <label class="ls ls-level">Cómo</label><select class="ls ls-level" name="lsStyle"><option value="follow" ${c.style !== 'hits' ? 'selected' : ''}>El brillo sube y baja con el volumen</option><option value="hits" ${c.style === 'hits' ? 'selected' : ''}>Un destello cada vez que hay un golpe fuerte</option></select>
+    <label class="ls ls-sens">Sensibilidad</label><div class="inline ls ls-sens"><span class="hint">pocos</span><input type="range" name="lsSens" min="0" max="100" value="${c.sens ?? 50}" style="flex:1"><span class="hint">muchos</span><span class="ls ls-marks"><button type="button" data-a="lsdetect">🔍 Detectar golpes</button></span></div>
+    <label class="ls ls-marks">Marcas</label><div class="ls ls-marks lswave"><canvas width="640" height="70"></canvas><div class="hint"><span class="lscount"></span> Clic = añadir una marca · clic derecho = quitarla · Ctrl + clic derecho = quitarlas todas.</div></div>
+    <label class="ls ls-flash">Separación mínima</label><div class="inline ls ls-flash"><input type="number" name="lsGap" min="0.05" max="5" step="0.05" value="${c.gap ?? 0.35}" style="width:80px"> s <span class="hint">entre dos destellos</span></div>
+    <label class="ls ls-marks">Adelanto</label><div class="inline ls ls-marks"><input type="number" name="lsLead" min="0" max="600" step="10" value="${c.lead ?? 150}" style="width:80px"> ms <span class="hint">las bombillas Hue tardan 0,1–0,2 s en reaccionar: se lanzan un poco antes</span></div>
+    <label class="ls ls-flash">Efecto</label><select class="ls ls-flash" name="lsEffect">${flashEffectOptions(c.effect)}</select>
+    <label class="ls ls-follow">Brillo mín · máx</label><div class="inline ls ls-follow"><input type="number" name="lsMin" min="0" max="100" value="${c.min ?? 5}" style="width:70px"> % → <input type="number" name="lsMax" min="1" max="100" value="${c.max ?? 100}" style="width:70px"> %</div>
+    <label class="ls ls-on">Luces</label><select class="ls ls-on" name="lsLights">${lightsSelectOptions(c.lights, { self: true })}</select>
+    <label class="ls ls-on">Color · intensidad</label><div class="inline ls ls-on"><input type="color" name="lsColor" value="${c.color || '#ffffff'}"><input type="range" name="lsInt" min="10" max="100" value="${c.intensity ?? 100}" style="flex:1"><span class="hint">el color solo se usa en «según el volumen»</span></div>
+    <label class="ls ls-on"></label><div class="hint ls ls-on">Funciona también cuando el sonido lo lanza un show, una secuencia o un grupo, y con «▶ Probar». No se enciende en Monitorizar.</div>`;
+}
+function bindLightSync(dlg, getFile, init) {
+  const f = dlg.querySelector('form'); const cv = dlg.querySelector('.lswave canvas');
+  let times = [...(init?.times || [])]; let peaks = null; let dur = 0;
+  const sync = () => {
+    const m = f.lsMode.value; const st = f.lsStyle.value;
+    const show = { 'ls-on': !!m, 'ls-level': m === 'level', 'ls-marks': m === 'marks', 'ls-sens': m === 'marks' || (m === 'level' && st === 'hits'), 'ls-flash': m === 'marks' || (m === 'level' && st === 'hits'), 'ls-follow': m === 'level' && st !== 'hits' };
+    dlg.querySelectorAll('.ls').forEach(x => { const on = [...x.classList].filter(c => c.startsWith('ls-')).some(c => show[c]); x.style.display = on ? '' : 'none'; });
+    if (m === 'marks') loadWave();
+  };
+  const draw = () => {
+    if (!cv) return; const w = cv.clientWidth || 640; cv.width = w; const h = cv.height; const g = cv.getContext('2d');
+    g.fillStyle = '#111'; g.fillRect(0, 0, w, h);
+    if (peaks) { g.fillStyle = '#7a1c14'; const n = peaks.length; for (let x = 0; x < w; x++) { const v = peaks[Math.floor(x / w * n)] || 0; g.fillRect(x, h / 2 - v * h / 2, 1, Math.max(1, v * h)); } }
+    else { g.fillStyle = '#888'; g.font = '12px Montserrat'; g.fillText('Leyendo la forma de onda…', 10, h / 2); }
+    g.fillStyle = '#ffcc00'; for (const t of times) { const x = dur ? t / dur * w : 0; g.fillRect(x - 1, 0, 2, h); }
+    const lc = dlg.querySelector('.lscount'); if (lc) lc.textContent = times.length ? `${times.length} marca${times.length > 1 ? 's' : ''}.` : 'Sin marcas: pulsa «Detectar golpes».';
+  };
+  let loadedFor = null;
+  const loadWave = async () => {
+    const file = getFile(); if (!file || loadedFor === file) return draw(); loadedFor = file; peaks = null; draw();
+    const d0 = engine.info.get(file)?.duration || 60;
+    const r = await window.tsl.mediaPeaks(file, Math.min(30000, Math.max(2000, Math.round(d0 * 100)))).catch(() => null);
+    if (!r || r.error) { loadedFor = null; const lc = dlg.querySelector('.lscount'); if (lc) lc.textContent = 'No se pudo leer la forma de onda.'; return; }
+    const mx = Math.max(0.05, ...r.peaks); peaks = r.peaks.map(v => v / mx); dur = r.duration; draw();
+  };
+  const detect = async () => {
+    await loadWave(); if (!peaks) return;
+    times = detectHits(peaks, dur, { sens: Number(f.lsSens.value), gap: Number(f.lsGap.value) }); draw();
+    status(times.length ? `⚡ ${times.length} golpes encontrados. Muévelos o quítalos en la onda si hace falta.` : 'No he encontrado golpes: sube la sensibilidad.');
+  };
+  dlg.querySelector('[data-a=lsdetect]').onclick = detect;
+  f.lsMode.onchange = async () => { sync(); if (f.lsMode.value === 'marks' && !times.length) { await loadWave(); if (peaks) detect(); } };
+  f.lsStyle.onchange = sync;
+  if (cv) {
+    const tAt = (e) => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(dur, (e.clientX - r.left) / r.width * dur)); };
+    cv.onclick = (e) => { if (!dur) return; times.push(Math.round(tAt(e) * 100) / 100); times.sort((a, b) => a - b); draw(); };
+    cv.oncontextmenu = (e) => { e.preventDefault(); if (e.ctrlKey) { times = []; return draw(); } if (!dur || !times.length) return; const t = tAt(e); const tol = dur * 8 / (cv.clientWidth || 640); let k = -1, best = 1e9; times.forEach((x, i) => { if (Math.abs(x - t) < best) { best = Math.abs(x - t); k = i; } }); if (best <= tol) { times.splice(k, 1); draw(); } };
+  }
+  sync();
+  return () => {
+    const m = f.lsMode.value; if (!m) return null;
+    const v = f.lsLights.value;
+    return { mode: m, style: f.lsStyle.value, sens: Number(f.lsSens.value), gap: Number(f.lsGap.value) || 0.35, lead: Number(f.lsLead.value) || 0, effect: f.lsEffect.value, min: Number(f.lsMin.value), max: Number(f.lsMax.value),
+      lights: v === 'all' ? ['all'] : v.split(','), color: f.lsColor.value, intensity: Number(f.lsInt.value) || 100, times: m === 'marks' ? times : (init?.times || []) };
   };
 }
 
@@ -1761,11 +1953,13 @@ function editItem(it) {
       <label>Archivo</label><div class="inline"><span class="fileinfo fpath" style="flex:1;word-break:break-all">${esc(it.file)}</span><button type="button" data-a="file">Cambiar…</button></div>
       <label></label><div class="fileinfo" id="finfo">Analizando archivo…</div>
       <label>Volumen (%)</label><div class="inline"><input type="range" name="volume" min="0" max="150" value="${it.volume}" style="flex:1"><input type="number" name="volumeN" min="0" max="150" value="${it.volume}" style="width:70px"></div>
-      <label>Salida</label><select name="output">${outOpts}</select>
-      <h4 class="full only51">Altavoces y movimiento</h4>
+      <label>Sala</label><div class="inline"><select name="room" style="flex:1"><option value="">— ninguna: elijo salida y altavoces —</option>${rooms().map(r => `<option value="${r.id}" ${r.id === it.room ? 'selected' : ''}>🚪 ${esc(r.name)}</option>`).join('')}</select><button type="button" data-a="rooms" title="Crear o cambiar salas">🚪 Salas…</button></div>
+      <label class="noroom">Salida</label><select name="output" class="noroom">${outOpts}</select>
+      <label class="inroom"></label><div class="hint inroom" id="roomInfo"></div>
+      <h4 class="full only51 noroom">Altavoces y movimiento</h4>
       <label class="only51">Movimiento surround</label><div class="inline only51"><select name="motion" style="flex:1">${motOpts}</select><input type="number" name="motionTime" min="0.5" step="0.5" value="${it.motionTime || 6}" style="width:80px" title="Segundos por recorrido"> s</div>
       <label class="only51"></label><div class="hint only51">El sonido (mezclado a mono) se desplaza entre los altavoces: perfecto para algo que rodea al público o pasa por detrás. Necesita una salida 5.1/7.1 (en estéreo va de izquierda a derecha).</div>
-      <label class="only51">Altavoces fijos</label><div id="routeBox" class="full only51"></div>
+      <label class="only51 noroom">Altavoces fijos</label><div id="routeBox" class="full only51 noroom"></div>
       <label>Panorama (estéreo)</label><input type="range" name="pan" min="-100" max="100" value="${it.pan || 0}">
       <h4 class="full">Reproducción</h4>
       <label>Bucle</label><div class="inline"><label class="inline"><input type="checkbox" name="loop" ${it.loop ? 'checked' : ''}> Repetir en bucle</label>
@@ -1784,10 +1978,12 @@ function editItem(it) {
       <label></label><div class="hint">Cada vez suena un poco distinto: ideal para gritos, golpes y pasos repetidos.</div>
       <h4 class="full">💡 Luz Philips Hue a la vez que el sonido</h4>
       ${hueFields(it.hue || {}, { withStop: true })}
+      ${lightSyncFields(it.lightSync || {})}
     </div></div>
     ${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key, file = it.file, route = [...(it.route || [])];
+  const getLs = bindLightSync(dlg, () => file, it.lightSync);
   let fx = it.fx || null; let markers = [...(it.markers || [])];
   bindSwatches(dlg, (c) => { color = c; });
   keyCapture(dlg, key, (k) => { key = k; });
@@ -1819,16 +2015,24 @@ function editItem(it) {
     all.onchange = () => { box.querySelectorAll('input[data-ch]').forEach(cb => { cb.checked = all.checked; }); read(); };
   };
   f.output.onchange = () => { route = []; renderRoute(); showInfo(); };
-  renderRoute(); showInfo();
+  const syncRoom = () => {
+    const r = roomOf(f.room.value);
+    dlg.querySelectorAll('.noroom').forEach(x => x.classList.toggle('roomhide', !!r));
+    dlg.querySelectorAll('.inroom').forEach(x => x.classList.toggle('roomhide', !r));
+    if (r) { const out = engine.output(r.output); $('#roomInfo', dlg).innerHTML = `Suena por <b>${esc(out?.cfg.name || 'la salida principal')}</b> · ${r.route?.length ? channelNames(out?.channels || 2).filter((_, c) => r.route.includes(c)).join(', ') : 'todos sus altavoces'}${r.lights?.length ? ' · luces: ' + esc(lights.lightNames(r.lights)) : ''}.`; if (engine.outputs.has(r.output) && f.output.value !== r.output) { f.output.value = r.output; showInfo(); } }
+  };
+  f.room.onchange = syncRoom;
+  dlg.querySelector('[data-a=rooms]').onclick = () => roomsDialog();
+  renderRoute(); showInfo(); syncRoom();
   dlg.querySelector('[data-a=file]').onclick = async () => {
     const fs = await window.tsl.pickAudio(); if (fs[0]) { file = fs[0]; engine.forget(file); $('.fpath', dlg).textContent = file; showInfo(); }
   };
   const collect = () => ({
-    ...it, name: f.name.value.trim() || basename(file), file, color, volume: Number(f.volumeN.value), output: f.output.value, route,
+    ...it, name: f.name.value.trim() || basename(file), file, color, volume: Number(f.volumeN.value), output: f.output.value, route, room: f.room.value,
     pan: Number(f.pan.value), loop: f.loop.checked, loopXfade: f.loop.checked && f.loopX.checked ? Math.max(0.2, Number(f.loopXfade.value) || 1.5) : 0, fadeIn: Number(f.fadeIn.value), fadeOut: Number(f.fadeOut.value), autoFadeOut: f.autoFadeOut.checked,
     start: Number(f.start.value), end: Number(f.end.value), speed: Number(f.speed.value) || 1, left: f.left.value, right: f.right.value, key, locked: f.locked.checked,
     motion: f.motion.value, motionTime: Number(f.motionTime.value) || 6, varyPitch: Number(f.varyPitch.value) || 0, varyVol: Number(f.varyVol.value) || 0,
-    icon: getIcon(), hue: getHue().effect ? getHue() : null,
+    icon: getIcon(), hue: getHue().effect ? getHue() : null, lightSync: getLs(),
     fx, markers, duck: Number(f.duck.value) || 0, xf: f.xf.value,
   });
   dlg.querySelector('[data-a=fx]').onclick = () => extras.fxDialog(fx, (v) => { fx = v; $('.fxsum', dlg).textContent = fxActive(fx) ? (fx.preset ? 'Preajuste: ' + fx.preset : 'Efectos personalizados') : 'Sin efectos'; }, () => ({ ...collect(), loop: false }));
@@ -1978,6 +2182,8 @@ function targetCell(s, excludeId) {
       <label title="Intensidad">💡<input type="number" data-k="intensity" min="1" max="100" value="${s.intensity ?? 100}" style="width:58px">%</label>`;
   }
   if (s.action === 'master') return `<label>al <input type="number" data-k="value" min="0" max="100" value="${s.value ?? 50}" style="width:62px">%</label>`;
+  if ((s.action === 'roomVol' || s.action === 'roomStop') && !roomOf(s.room)) s.room = rooms()[0]?.id;
+  if (s.action === 'roomVol' || s.action === 'roomStop') return `<select data-k="room">${rooms().map(r => `<option value="${r.id}" ${r.id === s.room ? 'selected' : ''}>🚪 ${esc(r.name)}</option>`).join('') || '<option value="">(crea salas en 🚪 Salas)</option>'}</select>${s.action === 'roomVol' ? `<label>al <input type="number" data-k="value" min="0" max="100" value="${s.value ?? 50}" style="width:62px">%</label>` : ''}`;
   if (s.action === 'tab') return `<select data-k="tab">${state.project.categories.map((c, i) => `<option value="${c.id}" ${c.id === s.tab ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
   return `<select data-k="target" ${needsTarget(s.action) ? '' : 'disabled'}>${itemOptions(s.target, { exclude: excludeId, empty: '— elige —' })}</select>`;
 }
@@ -2705,6 +2911,9 @@ async function configDialog() {
         <label></label><div class="hint">${s.format === 'stereo' ? 'En estéreo, los archivos 5.1 se mezclan a izquierda y derecha.' : `Salida principal: ${esc(layoutName(engine.output()?.channels || 2))}. ${(engine.output()?.channels || 2) < 6 ? '⚠ La tarjeta solo ofrece ' + (engine.output()?.channels || 2) + ' canales: revisa 🔌 Tarjeta.' : '✔ La tarjeta ofrece los 6 canales.'}`}</div>
         <label>«Sonando» en el escritorio</label><select id="cPlayMain"><option value="auto" ${(s.playingMain || 'auto') === 'auto' ? 'selected' : ''}>Automático: debajo de los botones si caben y sobra sitio</option><option value="always" ${s.playingMain === 'always' ? 'selected' : ''}>Siempre debajo de los botones (todo el ancho)</option><option value="never" ${s.playingMain === 'never' ? 'selected' : ''}>Nunca: en la columna de la derecha</option></select>
         <label>Botón «Luces normales»</label><div class="inline"><span class="hint" style="flex:1">${esc(normalLabel())}</span><button type="button" data-a="normalcfg">Configurar…</button></div>
+        <label>Teclas globales</label><select id="cGKeys"><option value="off" ${(s.globalKeys || 'off') === 'off' ? 'selected' : ''}>No: las teclas solo funcionan con la ventana delante</option><option value="safe" ${s.globalKeys === 'safe' ? 'selected' : ''}>Sí, solo F1–F24, teclado numérico y Ctrl/Alt + tecla (recomendado)</option><option value="all" ${s.globalKeys === 'all' ? 'selected' : ''}>Sí, todas las teclas (las letras dejan de escribirse en otros programas)</option></select>
+        <label>GO · Parar todo</label><div class="inline gkeys"><span class="keycap" data-k="globalGo">${esc(s.globalGo || '') || 'ninguna'}</span><span class="keycap" data-k="globalStop">${esc(s.globalStop || '') || 'ninguna'}</span><button type="button" data-a="nogkeys">Quitar</button></div>
+        <label></label><div class="hint">Con teclas globales, un teclado numérico inalámbrico o un puntero de presentaciones lanza los botones aunque el programa esté minimizado o detrás de otra ventana. Las teclas de GO y Parar todo solo actúan como globales.${state.globalFailed?.length ? ` <b style="color:var(--orange)">⚠ Ocupadas por otro programa: ${esc(state.globalFailed.join(', '))}</b>` : ''}</div>
         <label>Pantalla encendida</label><label class="inline"><input type="checkbox" id="cAwake" ${s.keepAwake !== false ? 'checked' : ''}> Evitar que el PC se suspenda durante el espectáculo</label>
       </div>
       <h4>Buscador de sonidos <small class="hint">(para todos los proyectos)</small></h4>
@@ -2733,6 +2942,13 @@ async function configDialog() {
     q('#cAwake').onchange = (e) => { s.keepAwake = e.target.checked; window.tsl.keepAwake(e.target.checked); dirty(); };
     q('#cFormat').onchange = (e) => { s.format = e.target.value; dirty(); applyFormat(); setTimeout(() => draw(), 400); };
     q('#cPlayMain').onchange = (e) => { s.playingMain = e.target.value; dirty(); layoutPlaying(); };
+    q('#cGKeys').onchange = (e) => { s.globalKeys = e.target.value; dirty(); syncGlobalKeys(); };
+    dlg.querySelectorAll('.gkeys .keycap').forEach(kc => kc.onclick = () => {
+      kc.classList.add('listening'); kc.textContent = 'Pulsa una tecla…';
+      const h = (e) => { e.preventDefault(); e.stopPropagation(); window.removeEventListener('keydown', h, true); if (e.key !== 'Escape') { s[kc.dataset.k] = (e.shiftKey ? 'Shift+' : '') + normKey(e); dirty(); syncGlobalKeys(); } kc.classList.remove('listening'); kc.textContent = s[kc.dataset.k] || 'ninguna'; };
+      window.addEventListener('keydown', h, true);
+    });
+    q('[data-a=nogkeys]').onclick = () => { s.globalGo = ''; s.globalStop = ''; dirty(); syncGlobalKeys(); draw(); };
     q('[data-a=normalcfg]').onclick = () => normalLightsDialog(() => draw());
     q('[data-a=pack]').onclick = () => { dlg.close(); packProject(); };
     q('[data-a=relink]').onclick = () => { if (!state.missing.size) return draw('✔ No falta ningún sonido.'); dlg.close(); relinkDialog(); };
@@ -2935,6 +3151,40 @@ async function openManual(query = '') {
 }
 function closeManual() { $('#manual').hidden = true; }
 
+// Teclas globales (v0.16): las teclas de los botones, GO y Parar todo responden aunque la ventana esté
+// detrás o minimizada. Modo 'safe' = solo F1–F24, teclado numérico o combinaciones con Ctrl/Alt
+// (una letra sola dejaría de escribirse en los demás programas).
+const ACCEL_NAMES = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`',
+  NumAdd: 'numadd', NumSubtract: 'numsub', NumMultiply: 'nummult', NumDivide: 'numdiv', NumDecimal: 'numdec' };
+function keyToAccel(k) {
+  if (!k) return null;
+  const parts = k.split('+'); let base = parts.pop(); const mods = parts.map(m => m === 'Ctrl' ? 'Control' : m);
+  if (/^Num\d$/.test(base)) base = 'num' + base.slice(3);
+  else if (ACCEL_NAMES[base]) base = ACCEL_NAMES[base];
+  else if (!/^([A-Z0-9]|F\d{1,2}|Space|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Enter)$/.test(base)) return null;
+  return [...mods, base].join('+');
+}
+const safeGlobalKey = (k) => /^F\d{1,2}$/.test(k.split('+').pop()) || /(^|\+)Num/.test(k) || /^(Ctrl|Alt)\+/.test(k);
+function globalKeyList() {
+  const s = state.project?.settings || {}; const mode = s.globalKeys || 'off'; if (mode === 'off') return [];
+  const ok = (k) => k && (mode === 'all' || safeGlobalKey(k));
+  const list = []; const used = new Set();
+  const add = (k, o) => { const a = keyToAccel(k); if (!a || used.has(a)) return; used.add(a); list.push({ accel: a, ...o }); };
+  if (ok(s.globalGo)) add(s.globalGo, { cmd: 'go' });
+  if (ok(s.globalStop)) add(s.globalStop, { cmd: 'stopAll' });
+  for (const it of allItems()) if (ok(it.key)) { add(it.key, { cmd: 'trigger', id: it.id, button: 'left' }); if (!/^Shift\+/.test(it.key)) add('Shift+' + it.key, { cmd: 'trigger', id: it.id, button: 'right' }); }
+  return list;
+}
+let globalSig = '';
+async function syncGlobalKeys(force) {
+  if (!window.tsl.globalKeys) return;
+  const list = globalKeyList(); const sig = JSON.stringify(list);
+  if (sig === globalSig && !force) return; globalSig = sig;
+  const failed = await window.tsl.globalKeys(list);
+  state.globalFailed = failed || [];
+  if (failed?.length) status('⚠ Estas teclas globales las está usando otro programa: ' + failed.join(', '));
+}
+
 function normKey(e) {
   let k = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.code.startsWith('Numpad') ? 'Num' + e.code.slice(6) : e.code;
   if (e.ctrlKey) k = 'Ctrl+' + k;
@@ -3108,13 +3358,21 @@ function publishStatus(playingItems) {
 function handleRemote(msg) {
   const fade = state.project.settings.defaultFade;
   switch (msg.cmd) {
-    case 'trigger': { const it = findItem(msg.id); if (it) trigger(it, msg.button === 'right' ? it.right : it.left, msg.from || 'Móvil'); break; }
+    case 'trigger': {
+      const it = findItem(msg.id); if (!it) break;
+      // Con una tecla global no se sabe cuándo se suelta: los botones «mientras pulsas» se encienden y apagan con cada pulsación.
+      if (msg.global && isHold(it)) { if (it.type === 'light' && lights.isRunning(it.id)) holdEnd(it); else if (it.type === 'mic' && it._gHold) { it._gHold = false; holdEnd(it); } else { if (it.type === 'mic') it._gHold = true; holdStart(it); } break; }
+      trigger(it, msg.button === 'right' ? it.right : it.left, msg.from || 'Móvil'); break;
+    }
     case 'hold': { const it = findItem(msg.id); if (it) holdStart(it); break; }
     case 'release': { const it = findItem(msg.id); if (it) holdEnd(it); break; }
     case 'stopAll': stopEverything(0); break;
     case 'log': console.warn('[móvil]', msg.text); status('📱 Aviso del móvil: ' + msg.text); break;
     case 'fadeAll': stopEverything(fade); break;
     case 'go': sequencer.go(); break;
+    case 'roomVol': { const r = roomOf(msg.room); if (r) { if (msg.mute != null) r.mute = !!msg.mute; setRoomVol(r.id, msg.value != null ? Number(msg.value) : (r.volume ?? 100), 0.1); } break; }
+    case 'roomStop': if (roomOf(msg.room)) stopRoom(msg.room, state.project.settings.defaultFade); break;
+    case 'roomAmb': { const r = roomOf(msg.room); if (r) toggleRoomAmbient(r); break; }
     case 'lightsNormal': normalLights(); break;
     // Panel de luces desde el móvil (mismas reglas que en el PC: las enlazadas cambian juntas).
     case 'lightSet': case 'lightAll': {
@@ -3383,6 +3641,7 @@ async function init() {
   $('#btnOpen').onclick = async () => { if (await askSaveChanges()) await load(); };
   $('#btnSave').onclick = (e) => save(e.shiftKey);
   $('#btnOutputs').onclick = editOutputs;
+  $('#btnRooms').onclick = roomsDialog;
   $('#btnRemote').onclick = remoteDialog;
   $('#btnHue').onclick = hueDialog;
   $('#btnCard').onclick = () => audioProfileDialog();
@@ -3460,6 +3719,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { mic, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog }; // para pruebas automáticas
+  window.__tsl = { mic, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence }; // para pruebas automáticas
 }
 init();

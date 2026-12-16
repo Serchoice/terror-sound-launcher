@@ -21,6 +21,7 @@
         <button id="btnOpen" title="Abrir proyecto (Ctrl+O)">Abrir</button>
         <button id="btnSave" title="Guardar (Ctrl+S)">Guardar</button>
         <button id="btnOutputs" title="Salidas de audio, altavoces y ajustes">Salidas</button>
+        <button id="btnRooms" title="Salas: zonas del pasaje con sus altavoces, luces, volumen y ambiente">🚪 Salas</button>
         <button id="btnCard" title="Tarjeta de sonido del proyecto: óptico (home cinema), analógico (Z906) o estéreo">🔌 Tarjeta</button>
         <button id="btnHue" title="Luces Philips Hue">💡 Hue</button>
         <button id="btnLook" title="Fondo de pantalla, iconos y aspecto">🖼 Aspecto</button>
@@ -68,6 +69,7 @@
           <input type="range" id="masterVol" min="0" max="100" value="100">
           <div class="meters" id="meters"></div>
         </div>
+        <div class="rooms-strip" id="roomsStrip" hidden></div>
         <div class="sidetabs"><button id="tabPlaying" class="on">🔊 Sonando</button></div>
         <div class="side-playing-note" id="sidePlayingNote" hidden>«Sonando» se muestra en el escritorio, debajo de los botones.</div>
         <div class="players" id="players"><div class="empty">Nada sonando</div></div>

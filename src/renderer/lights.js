@@ -8,6 +8,7 @@ export class Lights {
     this.owners = new Map(); // dueño (botón / secuencia / show) -> Set(runId)
     this.onChange = onChange; this.onLog = onLog;
     this.customOf = () => null; // efectos propios del proyecto (los pone la interfaz)
+    this.expand = (ids) => ids; // salas → sus luces (lo pone la interfaz)
   }
   async init() {
     this.effects = await hue().effects();
@@ -39,7 +40,9 @@ export class Lights {
     const isCustom = /^(custom|lib):/.test(String(cfg.effect));
     const custom = isCustom ? this.customOf(cfg.effect) : null;
     if (isCustom && !custom) { this.onLog('Efecto propio no encontrado.'); return null; }
-    const r = await hue().start({ effect: cfg.effect, lights: cfg.lights?.length ? cfg.lights : ['all'], color: cfg.color || null, speed: Number(cfg.speed) || 1,
+    const ids = this.expand(cfg.lights?.length ? cfg.lights : ['all']);
+    if (!ids.length || ids[0] === 'none') return null; // sala sin luces
+    const r = await hue().start({ effect: cfg.effect, lights: ids, color: cfg.color || null, speed: Number(cfg.speed) || 1,
       intensity: Number(cfg.intensity) || 100, restoreAfter: cfg.restoreAfter, restoreFade: cfg.restoreFade, duration: cfg.duration, strobe: cfg.strobe, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
     if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }
     if (r == null) return null;
