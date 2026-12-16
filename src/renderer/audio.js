@@ -356,6 +356,7 @@ export class AudioEngine {
     this.decoded = new Map(); // `${outId}|${ruta}` -> AudioBuffer
     this.info = new Map();    // ruta -> { channels, duration, sampleRate }
     this.players = new Map(); // playerId -> Player
+    this.roomVol = new Map(); // sala -> ganancia (v0.16): cada sala tiene su bus en cada salida
     this.prepared = new Map(); // ruta original -> { path, duration, channels, stream } (AC-3/VOB convertidos, archivos largos)
     this.masterGain = 1;
     this.nextId = 1;
@@ -529,7 +530,7 @@ export class AudioEngine {
       const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, Number(item.pan) / 100));
       pre.connect(p); tail = p;
     }
-    tail.connect(out.master);
+    tail.connect(this.busFor(out, opts.room));
 
     const id = this.nextId++;
     const player = {
@@ -574,6 +575,45 @@ export class AudioEngine {
   }
 
   // Nivel actual del fundido de un sonido (0 = en silencio, 1 = a su volumen).
+  // ---------- Salas (v0.16) ----------
+  // Bus de una sala en una salida: todo lo que suena en esa sala pasa por él (volumen, silencio y medidor).
+  busFor(out, roomId) {
+    if (!roomId) return out.master;
+    out.rooms ||= new Map(); let b = out.rooms.get(roomId);
+    if (!b || b.context !== out.ctx) {
+      b = out.ctx.createGain(); b.channelCount = out.channels; b.channelCountMode = 'explicit'; b.channelInterpretation = out.master.channelInterpretation;
+      b.gain.value = this.roomVol.get(roomId) ?? 1; b.connect(out.master);
+      b.an = out.ctx.createAnalyser(); b.an.fftSize = 512; b.anBuf = new Float32Array(512); b.connect(b.an);
+      out.rooms.set(roomId, b);
+    }
+    return b;
+  }
+  // Pitido corto para comprobar los altavoces de una sala.
+  testTone(outId, route = []) {
+    const out = this.output(outId); if (!out?.ctx) return;
+    const ctx = out.ctx; const t = ctx.currentTime; const n = out.channels;
+    const osc = ctx.createOscillator(); osc.frequency.value = 660; const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.3, t + 0.03); g.gain.setValueAtTime(0.3, t + 0.5); g.gain.linearRampToValueAtTime(0, t + 0.6);
+    const m = ctx.createChannelMerger(n); const chs = route.length ? route : [...Array(n).keys()].filter(c => !(n === 6 && c === 3));
+    osc.connect(g); for (const c of chs) if (c < n) g.connect(m, 0, c);
+    m.connect(out.master); osc.start(t); osc.stop(t + 0.65); osc.onended = () => { try { m.disconnect(); } catch {} };
+  }
+  setRoomVolume(roomId, percent, fade = 0.05) {
+    const g = percent <= 0 ? 0 : percentToGain(percent); this.roomVol.set(roomId, g);
+    for (const o of this.outputs.values()) { const b = o.rooms?.get(roomId); if (!b || !o.ctx) continue; const t = o.ctx.currentTime; b.gain.cancelScheduledValues(t); b.gain.setValueAtTime(b.gain.value, t); b.gain.linearRampToValueAtTime(g, t + Math.max(0.03, Number(fade) || 0)); }
+  }
+  roomLevel(roomId) {
+    let mx = 0;
+    for (const o of this.outputs.values()) { const b = o.rooms?.get(roomId); if (!b?.an) continue; b.an.getFloatTimeDomainData(b.anBuf); for (const v of b.anBuf) mx = Math.max(mx, Math.abs(v)); }
+    return mx;
+  }
+  // Volumen real de un sonido (0–1, RMS) para las luces que siguen al audio. El analizador se crea al pedirlo.
+  rmsOf(p) {
+    if (!p?.gain) return 0;
+    if (!p.an) { try { p.an = p.out.ctx.createAnalyser(); p.an.fftSize = 1024; p.anBuf = new Float32Array(p.an.fftSize); p.gain.connect(p.an); } catch { return 0; } }
+    p.an.getFloatTimeDomainData(p.anBuf); let sum = 0; for (const v of p.anBuf) sum += v * v;
+    return Math.sqrt(sum / p.anBuf.length);
+  }
   levelOf(p) { const t = p.target || 1; return Math.max(0, Math.min(1, p.gain.gain.value / t)); }
   stopPlayer(id, fade = 0) {
     const p = this.players.get(id); if (!p) return;

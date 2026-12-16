@@ -48,6 +48,15 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 // Cada efecto recibe fx = { set(estado, luces?), sleep(ms), lights, color, speed, cancelled() }
 // once: termina solo y restaura las luces; loop: dura hasta que lo paras; state: deja las luces así.
 const EFFECTS = {
+  // Interno (v0.16): el brillo lo marca el volumen del sonido, que llega desde la interfaz (live()).
+  live: { hidden: true, label: 'Luz que sigue al volumen', kind: 'loop', async run(fx) {
+    let last = -1;
+    while (!fx.cancelled()) {
+      const v = Math.round(Math.max(0, Math.min(1, fx.live())) * 50) / 50;
+      if (v !== last) { last = v; fx.set({ on: true, bri: Math.max(1, Math.round(1 + 253 * v)), ...(fx.color ? { xy: fx.color } : {}), transitiontime: 1 }); }
+      await fx.sleep(100);
+    }
+  } },
   flashShort: { label: '⚡ Relámpago corto', kind: 'once', async run(fx) {
     fx.set({ on: true, bri: 254, xy: C.cold, transitiontime: 0 }); await fx.sleep(90);
     fx.set({ on: false, transitiontime: 0 }); await fx.sleep(rnd(60, 140));
@@ -352,7 +361,7 @@ function customEffect(c) {
     },
   };
 }
-const effectList = () => Object.entries(EFFECTS).map(([id, e]) => ({ id, label: e.label, kind: e.kind, group: e.group || 'terror' }));
+const effectList = () => Object.entries(EFFECTS).filter(([, e]) => !e.hidden).map(([id, e]) => ({ id, label: e.label, kind: e.kind, group: e.group || 'terror' }));
 
 class HueBridge {
   constructor(cfg = {}) {
@@ -504,6 +513,7 @@ class HueBridge {
     const fx = {
       lights: ids, speed: Math.max(0.2, Number(speed) || 1), bri, color: color ? rgbToXy(...hex(color)) : null, p: strobe || {},
       cancelled: () => run.cancelled,
+      live: () => run.live ?? 0,
       sleep: (ms) => new Promise(r => setTimeout(r, Math.max(0, ms))),
       set: (st, only) => {
         if (run.cancelled) return;
@@ -523,6 +533,7 @@ class HueBridge {
     if (Number(duration) > 0 && def.kind !== 'once') setTimeout(() => { if (this.runs.get(runId) === run) this.stop(runId, restoreAfter ?? true); }, Number(duration) * 1000);
     return runId;
   }
+  live(runId, v) { const r = this.runs.get(Number(runId)); if (r) r.live = Number(v) || 0; return !!r; }
   stop(runId, restore = true) {
     const r = this.runs.get(runId); if (!r) return;
     r.cancelled = true; this.runs.delete(runId); this.onEnded(runId);
