@@ -45,6 +45,7 @@
         "name": "Proyecto Terror Sound Launcher"
       }
     ],
+    "npmRebuild": false,
     "asarUnpack": [
       "node_modules/ffmpeg-static/**",
       "node_modules/@serialport/**"
