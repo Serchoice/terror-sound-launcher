@@ -654,3 +654,17 @@ body.in-showmode { overflow: hidden; }
 .rooms-edit { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
 .room-edit { border-left: 5px solid var(--rc); background: #141414; padding: 8px; border-radius: 6px; }
 .pad .badge.room, .badge.room { background: var(--rc); color: #fff; display: inline-block; flex: 0 1 auto; width: auto; max-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* v0.17: DMX */
+.dxtabs { margin-bottom: 10px; }
+.dxfix { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.dxrow { display: flex; align-items: center; gap: 6px; padding: 6px; background: #141414; border-radius: 6px; }
+.dxrow.bad { outline: 2px solid var(--red, #db0000); }
+.dxlive { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 10px 0; }
+.dxl { background: #141414; border-left: 5px solid var(--rc); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.dxl-h { display: flex; align-items: center; justify-content: space-between; }
+.dxl label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.dxl input[type=range] { flex: 1; }
+.dxl .xy { position: relative; height: 130px; background: repeating-linear-gradient(0deg, #1d1d1d 0 1px, transparent 1px 26px), repeating-linear-gradient(90deg, #1d1d1d 0 1px, transparent 1px 26px), #0b0b0b; border: 1px solid #333; border-radius: 4px; cursor: crosshair; touch-action: none; }
+.dxl .xy i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--rc); box-shadow: 0 0 8px var(--rc); pointer-events: none; }
+.dxsmoke { padding: 10px; font-weight: 700; }
+.tag { display: inline-block; background: #222; border-radius: 4px; padding: 1px 6px; margin: 2px; }

@@ -234,6 +234,17 @@ export const SECTIONS = [
     <li><b>Adelanto</b>: las bombillas Hue tardan 0,1–0,2 s en reaccionar; el efecto se lanza un poco antes para que coincida.</li>
     <li><b>En directo, según el volumen</b>: o bien el brillo sube y baja con el volumen (con brillo mínimo y máximo y un color), o bien salta un destello cada vez que hay un golpe fuerte.</li></ul>
     <p>Funciona también cuando el sonido lo lanza un show, una secuencia o un grupo. En Monitorizar no se encienden las luces. Las Hue aceptan unas 10 órdenes por segundo: para estrobos muy rápidos van mejor los focos DMX.</p>` },
+  { id: 'dmx', title: 'DMX: focos, humo y cabezas móviles (v0.17)', html: `
+    <p>Con ${k('🎛 DMX')} el programa maneja directamente focos DMX, máquinas de humo, estrobos y cabezas móviles, sin QLC+.</p>
+    <p><b>Montaje</b>: PC → cable USB-DMX (por ejemplo DSD TECH SH-RS09B) → <b>DMX IN</b> del primer foco → su <b>DMX OUT</b> al DMX IN del siguiente… y el <b>terminador de 120 Ω</b> en el DMX OUT del último aparato.</p>
+    <p><b>⚙ Configurar</b>:</p>
+    <ul><li><b>Interfaz</b>: «Cable USB Open DMX» para el DSD TECH, Enttec Open DMX y otros cables FTDI; «USB DMX Pro» para Enttec DMX USB Pro o Eurolite USB-DMX512 PRO; «Art-Net» para nodos de red. El puerto «Automático» busca la interfaz sola. Queda guardada en este PC y se conecta sola al abrir el programa.</li>
+    <li><b>Aparatos</b>: nombre, modelo y <b>dirección</b> (la que pones en el propio aparato). Los focos <b>LED36PAR</b> vienen incluidos: en el foco pulsa MENU hasta <b>d001</b> (7 canales) y elige la dirección con UP/DOWN; el segundo foco en <b>d008</b>; guarda con ENTER. Si dos aparatos se pisan los canales, la fila sale en rojo.</li>
+    <li><b>👁 Identificar</b>: el aparato parpadea en blanco 3 segundos.</li>
+    <li><b>⬇ Importar de QLC+</b>: abre la biblioteca de aparatos de QLC+ (cabezas móviles, máquinas de humo…) y eliges el modo que tiene puesto el aparato. <b>✎ Modelo propio</b>: dices qué hace cada canal mirando el manual.</li></ul>
+    <p><b>🎚 En directo</b>: intensidad y color de cada foco, humo mientras mantienes pulsado y un cuadro para mover las cabezas móviles (izquierda/derecha = pan, arriba/abajo = tilt). Es el <b>estado de reposo</b>: cómo quedan los aparatos sin efectos. <b>📍 Guardar posición</b> guarda dónde apuntan las cabezas («Puerta», «Público»…) para usarlo en botones.</p>
+    <p><b>Botón 🎛 Luz DMX</b> (Añadir botón): color fijo, apagar, fundido, relámpagos, tormenta, estrobo (destellos por segundo y cuántas veces), fallo eléctrico, latido, fuego, policía, persecución entre focos, arcoíris, <b>humo</b> (cantidad y segundos), <b>posición</b> y movimientos de cabezas móviles (círculo, ocho, barrido, buscando). «Solo mientras mantienes pulsado» sirve para estrobos y humo. También en secuencias y shows («Luz DMX (efecto)»), en las <b>salas</b> (aparatos DMX de cada sala), con un sonido («Luz DMX a la vez que el sonido») y en <b>Luces que siguen al sonido</b>: con DMX el relámpago cae justo en el trueno, sin retraso.</p>
+    <p>PARAR TODO y «Luces normales» paran también los efectos DMX. El tope de luces del Modo Show también vale para el DMX.</p>` },
   { id: 'teclas', title: 'Atajos de teclado', html: `
     <table><tr><td>${k('Esc')}</td><td>Parar todo</td></tr><tr><td>${k('F')}</td><td>Fundir todo</td></tr><tr><td>${k('Intro')}</td><td>GO</td></tr>
     <tr><td>${k('Tab')} / ${k('Mayús')}+${k('Tab')}</td><td>Siguiente / anterior categoría</td></tr><tr><td>${k('Ctrl')}+${k('E')}</td><td>Modo edición</td></tr>

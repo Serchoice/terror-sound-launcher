@@ -5,6 +5,7 @@ import { AudioEngine, channelNames, shortNames, layoutName, MOTIONS, mediaUrl } 
 import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSegments, trackDuration, eventSpans } from './sequencer.js';
 import { Lights } from './lights.js';
 import { LightSync, detectHits } from './sync-lights.js';
+import { createDmx, parseQxf } from './dmx-ui.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
 import { fxActive } from './audio.js';
@@ -39,8 +40,8 @@ const GROUP_MODES = {
   shuffle: 'Barajado (uno distinto cada vez hasta agotar la lista)',
   sequential: 'En orden (el siguiente cada vez)',
 };
-const TYPE_LABEL = { sound: 'Sonido', group: 'Grupo', sequence: 'Secuencia', light: 'Luz', show: 'Show', ...Object.fromEntries(Object.entries(EXTRA_TYPES).map(([k, v]) => [k, v.label])) };
-const ALL_TYPES = ['sound', 'group', 'sequence', 'show', 'light', ...Object.keys(EXTRA_TYPES)];
+const TYPE_LABEL = { sound: 'Sonido', group: 'Grupo', sequence: 'Secuencia', light: 'Luz', dmx: 'Luz DMX', show: 'Show', ...Object.fromEntries(Object.entries(EXTRA_TYPES).map(([k, v]) => [k, v.label])) };
+const ALL_TYPES = ['sound', 'group', 'sequence', 'show', 'light', 'dmx', ...Object.keys(EXTRA_TYPES)];
 // Iconos por temáticas (emojis y, donde no hay emoji, dibujos propios «svg:nombre»).
 const ICON_GROUPS = [
   ['Terror', ['💀', '👻', '🎃', '🩸', '🔪', '⚰️', '🕯️', '🦇', '🕷️', '🕸️', '🧟', '🧛', '🧙', '🐺', '👁️', '⛓️', '🚪', '🪦', '🌑', '🐀', '🪓', '🧠', '😱', '👹', '👺', '🤡', '🧸', '🪆', '🩻', '☠️', '🦴', '🫀', '🧪', '💉', '🔦', '🗝️', '🪞', '📻', '🔔', '🚨', '🌀', '🧿', '🃏', '😈']],
@@ -102,9 +103,10 @@ function baseItem(p = state.project) {
 function newItem(file, p = state.project) { return { ...baseItem(p), name: basename(file), file }; }
 function newGroup() { return { ...baseItem(), type: 'group', name: 'Grupo nuevo', color: '#3d1a4f', mode: 'random', children: [], delayMin: 0, delayMax: 0, left: 'start' }; }
 function newSequence() { return { ...baseItem(), type: 'sequence', name: 'Secuencia nueva', color: '#1d4d2b', steps: [], repeat: 0, left: 'toggle', right: 'fadeout' }; }
+function newDmx() { return { ...baseItem(), type: 'dmx', name: 'Luz DMX', color: '#5c0d07', icon: '🎛', dmx: { effect: 'color', fixtures: ['all'], color: '#ff0000', intensity: 100, speed: 1 }, left: 'toggle', right: 'stop' }; }
 function newLight() { return { ...baseItem(), type: 'light', name: 'Relámpago', color: '#16324f', icon: '⚡', hue: { effect: 'flashShort', lights: ['all'], color: '#ff0000', speed: 1 }, left: 'toggle', right: 'stop' }; }
 function newShow() { return { ...baseItem(), type: 'show', name: 'Show', color: '#5c0d07', icon: '🎬', master: '', events: [], duration: 0, repeat: 0, left: 'toggle', right: 'fadeout' }; }
-const newOfType = (t, p) => t === 'group' ? newGroup() : t === 'sequence' ? newSequence() : t === 'light' ? newLight() : t === 'show' ? newShow() : isExtraType(t) ? newExtra(t, baseItem(p)) : newItem('', p);
+const newOfType = (t, p) => t === 'group' ? newGroup() : t === 'sequence' ? newSequence() : t === 'light' ? newLight() : t === 'dmx' ? newDmx() : t === 'show' ? newShow() : isExtraType(t) ? newExtra(t, baseItem(p)) : newItem('', p);
 
 const cat = () => state.project.categories[state.activeCat] || state.project.categories[0];
 const allItems = () => state.project.categories.flatMap(c => c.items);
@@ -254,7 +256,7 @@ async function afterProjectChange() {
   engine.stopAll(0);
   await engine.setOutputs(state.project.outputs);
   engine.setMasterVolume(state.project.settings.masterVolume);
-  applyRoomVolumes(); renderRooms();
+  applyRoomVolumes(); renderRooms(); dmx.sync();
   $('#masterVol').value = state.project.settings.masterVolume; $('#masterVal').textContent = state.project.settings.masterVolume + '%';
   window.tsl.keepAwake(state.project.settings.keepAwake !== false);
   await checkMissing();
@@ -390,7 +392,7 @@ let tickN = 0;
 let dragItemId = null, dragFromCat = null, hoverItemId = null, tabHoverT = 0;
 function isActive(it, depth = 0) {
   if (!it) return false;
-  if (engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id) || extras.isActive(it)) return true;
+  if (engine.isPlaying(it.id) || sequencer.isRunning(it.id) || lights.isRunning(it.id) || dmx.isRunning(it.id) || extras.isActive(it)) return true;
   // Una secuencia sigue «encendida» mientras suene o luzca algo que lanzó.
   return depth < 4 && [...(sequencer.children.get(it.id) || [])].some(k => isActive(findItem(k), depth + 1));
 }
@@ -881,7 +883,7 @@ function padMenu(e, it) {
 // ---------------- Asistente de primera vez: programas complementarios ----------------
 // Se abre solo la primera vez en un PC (o cuando la lista de programas cambia) si falta algo recomendado.
 // Si la app empieza a usar otro programa externo, se añade en main.js (depsStatus) y se sube ASSISTANT_REV.
-const ASSISTANT_REV = 1;
+const ASSISTANT_REV = 2;
 async function depsAssistant(auto = false) {
   const st = await window.tsl.depsStatus();
   if (auto) {
@@ -1249,6 +1251,7 @@ function roomPlayers(id) { return [...engine.players.values()].filter(p => !p.pr
 function stopRoom(id, fade = 0) {
   for (const p of roomPlayers(id)) if (!p.stopping) engine.stopPlayer(p.id, fade);
   const r = roomOf(id); if (r?.lights?.length) for (const owner of [...lights.owners.keys()]) { const o = findItem(owner); if (o?.room === id) lights.stop(owner); }
+  for (const owner of [...dmx.owners.keys()]) { const o = findItem(owner); if (o?.room === id) dmx.stop(owner); }
   status('⏹ Sala ' + (r?.name || ''));
 }
 function setRoomVol(id, pct, fade = 0.05) {
@@ -1294,6 +1297,7 @@ function roomsDialog() {
             <label>Salida</label><select data-k="output">${outOpts(r.output)}</select>
             <label>Altavoces</label><div class="chgrid">${channelNames(n).map((nm, c) => `<label><input type="checkbox" data-ch="${c}" ${(r.route || []).includes(c) ? 'checked' : ''}> ${nm}</label>`).join('')}<span class="hint">sin marcar = todos los de la salida</span></div>
             <label>Luces</label><div class="inline"><span class="hint" style="flex:1">${esc(r.lights?.length ? lights.lightNames(r.lights) : 'ninguna')}</span><button type="button" data-a="lights">Elegir…</button></div>
+            <label>Aparatos DMX</label><div class="inline"><span class="hint" style="flex:1">${esc(r.dmx?.length ? dmx.names(r.dmx) : 'ninguno')}</span><button type="button" data-a="dmxfix">Elegir…</button></div>
             <label>Ambiente</label><select data-k="ambient">${itemOptions(r.ambient || '', { types: ['sound', 'group', 'playlist'], empty: '— sin ambiente —' })}</select>
           </div></div>`;
       }).join('') || '<div class="hint">Todavía no hay salas.</div>'}</div>
@@ -1307,6 +1311,7 @@ function roomsDialog() {
       box.querySelector('[data-a=del]').onclick = () => { list.splice(list.indexOf(r), 1); draw(); };
       box.querySelector('[data-a=test]').onclick = () => engine.testTone?.(r.output, r.route || []);
       box.querySelector('[data-a=lights]').onclick = () => pickLights(r.lights, (ids) => { r.lights = ids; draw(); });
+      box.querySelector('[data-a=dmxfix]').onclick = () => dmx.pickFixtures(r.dmx || [], (ids) => { r.dmx = ids.includes('all') ? dmx.cfg().fixtures.map(f => f.id) : ids; draw(); });
     }
   };
   draw(); document.body.appendChild(dlg);
@@ -1338,6 +1343,7 @@ async function playItem(it, opts = {}) {
   if (it.type === 'sequence') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
   if (it.type === 'show') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
   if (it.type === 'light') { if (!state.monitor) await lights.start(opts.parent || it.id, it.hue); return []; }
+  if (it.type === 'dmx') { if (!state.monitor) await dmx.start(opts.parent || it.id, it.dmx, it); return []; }
   // Monitorizar: todo lo que se lance suena solo por la salida de preescucha (auriculares).
   if (state.monitor && engine.previewOutput() && !opts.outputId) opts = { ...opts, outputId: engine.previewOutput().cfg.id, monitor: true };
   if (!it.file || state.missing.has(it.id)) { status('No se encuentra el archivo: ' + it.file); return []; }
@@ -1349,6 +1355,11 @@ async function playItem(it, opts = {}) {
     lights.start(owner, { ...it.hue, lights: selfRoomLights(it.hue.lights, it) });
     if (it.hue.stopWithSound) opts = { ...opts, onEnd: () => setTimeout(() => { if (!engine.isPlaying(it.id)) lights.stop(owner); }, 0) };
   }
+  // Sonido con luz DMX a la vez.
+  if (it.dmx?.effect && !opts.outputId && !state.monitor) {
+    const owner = opts.parent || it.id; dmx.start(owner, it.dmx, it);
+    if (it.dmx.stopWithSound) { const prev = opts.onEnd; opts = { ...opts, onEnd: () => { prev?.(); setTimeout(() => { if (!engine.isPlaying(it.id)) dmx.stop(owner); }, 0); } }; }
+  }
   try { const p = await engine.play(roomize(it, opts), { ...opts, room: opts.outputId ? null : roomOf(it.room)?.id }); status(`▶ ${it.name}${roomOf(it.room) && !opts.outputId ? ' · 🚪 ' + roomOf(it.room).name : ''}`); return [p]; }
   catch (e) { status(`Error al reproducir «${it.name}»: ${e.message}`); return []; }
 }
@@ -1357,8 +1368,9 @@ function stopItem(id, fade = 0) {
   if (isExtraType(it?.type)) return extras.stop(id, fade);
   if (it?.type === 'sequence' || it?.type === 'show') sequencer.stop(id, true, fade || state.project.settings.defaultFade);
   else if (it?.type === 'light') lights.stop(id);
-  else if (it?.type === 'group') { engine.stopItem(id, fade); lights.stop(id); }
-  else { engine.stopItem(id, fade); if (it?.hue?.effect && it.hue.stopWithSound) lights.stop(id); }
+  else if (it?.type === 'dmx') dmx.stop(id);
+  else if (it?.type === 'group') { engine.stopItem(id, fade); lights.stop(id); dmx.stop(id); }
+  else { engine.stopItem(id, fade); if (it?.hue?.effect && it.hue.stopWithSound) lights.stop(id); if (it?.dmx?.effect && it.dmx.stopWithSound) dmx.stop(id); }
 }
 function stopEverything(fade = 0, exceptSeq = null) {
   // Monitorizando: lo que ya sonaba para el público está bloqueado (🔒) y no se para.
@@ -1369,6 +1381,7 @@ function stopEverything(fade = 0, exceptSeq = null) {
   if (!state.monitor) extras.stopAll(fade);
   // Parar todo a mano también para los efectos de luz (salvo los protegidos) y las deja como estaban.
   if (!exceptSeq) for (const owner of [...lights.owners.keys()]) if (!findItem(owner)?.locked && !ml(owner)) lights.stop(owner);
+  if (!exceptSeq) for (const owner of [...dmx.owners.keys()]) if (!findItem(owner)?.locked && !ml(owner)) dmx.stop(owner);
 }
 // ---------------- Candado de Monitorizar ----------------
 // Al activar Monitorizar, lo que ya sonaba (o lucía) para el público queda bloqueado hasta desactivarlo.
@@ -1454,7 +1467,16 @@ const lights = new Lights({
 });
 lights.customOf = (ref) => { const [pre, id] = String(ref).split(':'); return pre === 'lib' ? (state.library.find(e => e.id === id) || state.project?.libCopies?.find(e => e.id === id)) : (state.project?.hueEffects || []).find(e => e.id === id); };
 lights.expand = (ids) => expandRoomLights(ids);
-const lightSync = new LightSync({ engine, lights, hue: window.tsl.hue, allowed: () => !state.monitor, resolve: (ids, it) => selfRoomLights(ids, it) });
+async function askText(message, def = '') {
+  const d = document.createElement('dialog'); d.className = 'modal';
+  d.innerHTML = `<form method="dialog" class="dlg"><header>${esc(message)}</header><div class="body"><input type="text" id="askV" value="${esc(def)}" style="width:100%"></div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Aceptar</button></footer></form>`;
+  document.body.appendChild(d); d.showModal(); d.querySelector('#askV').select();
+  return new Promise(res => { d.onclose = () => { const v = d.returnValue === 'ok' ? d.querySelector('#askV').value.trim() : ''; d.remove(); res(v); }; });
+}
+const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty(), uid, COLORS, rooms: () => rooms(), roomOf: (id) => roomOf(id),
+  prompt: askText, choose: async (msg, opts) => { const r = await window.tsl.confirm({ message: msg, buttons: [...opts, 'Cancelar'] }); return r >= 0 && r < opts.length ? r : null; },
+  onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } } });
+const lightSync = new LightSync({ engine, lights, dmx, hue: window.tsl.hue, allowed: () => !state.monitor, resolve: (ids, it) => selfRoomLights(ids, it) });
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
   stopAll: (fade, except) => stopEverything(fade, except),
@@ -1463,12 +1485,13 @@ const sequencer = new Sequencer({
     if (st.action === 'master') fadeMaster(Number(st.value ?? 50), Number(st.fade) || 0);
     if (st.action === 'roomVol' && roomOf(st.room)) { const r = roomOf(st.room); r.mute = false; setRoomVol(r.id, Number(st.value ?? 50), Number(st.fade) || 0.05); }
     if (st.action === 'roomStop' && roomOf(st.room)) stopRoom(st.room, Number(st.fade) || 0);
+    if (st.action === 'dmx' && !state.monitor) dmx.start(owner, { ...st, effect: st.effect || 'flashShort', fixtures: st.fixtures?.length ? st.fixtures : ['all'] });
     if (st.action === 'tab') { const i = state.project.categories.findIndex(c => c.id === st.tab); if (i >= 0) { state.activeCat = i; render(); } }
     if (st.action === 'black') window.tsl.screenCmd({ op: 'black', fade: Number(st.fade) || 1 });
     if (st.action === 'pause') { const t = findItem(st.target); if (t) extras.pause(t); }
     if (st.action === 'next') { const t = findItem(st.target); if (t) extras.next(t); }
   },
-  lightStop: (owner, restore, all) => all ? lights.stopAll(restore) : lights.stop(owner, restore),
+  lightStop: (owner, restore, all) => { if (all) { lights.stopAll(restore); dmx.stopAll(); } else { lights.stop(owner, restore); dmx.stop(owner); } },
   onChange: () => { renderPlayers(); renderGo(); renderShowTab(); for (const pad of document.querySelectorAll('.pad[data-id]')) pad.classList.toggle('waiting', sequencer.waiting().some(w => w.id === pad.dataset.id)); },
 });
 engine.onChange = () => renderPlayers();
@@ -1524,6 +1547,7 @@ function addChooser(pos = null) {
     <button value="sequence"><b>▶▶ Secuencia (cues con GO)</b><span>Pasos uno tras otro o a la vez, con esperas aleatorias, GO, bucles, fundidos y luces: «cuervo cada 10–30 s», «susto → espera → golpe».</span></button>
     <button value="show"><b>🎬 Show (línea de tiempo)</b><span>Una pista y eventos en segundos exactos: el relámpago justo en el trueno, un grito a los 2:35, apagón al final…</span></button>
     <button value="image"><b>🖼 Imagen (plano, croquis…)</b><span>Una imagen en el tapiz, al lado de los botones: la mueves donde quieras y la agrandas tirando de las esquinas.</span></button>
+    <button value="dmx"><b>🎛 Luz DMX (focos, humo, cabezas móviles)</b><span>Un efecto en tus aparatos DMX: color, relámpago, estrobo, humo, posición o movimiento de una cabeza móvil…</span></button>
     <button value="light"><b>💡 Luz Philips Hue</b><span>Un botón de efecto de luz: relámpagos, fluorescente roto, latido rojo, tormenta, apagón…</span></button>
     <h4>Más tipos</h4>
     ${Object.entries(EXTRA_TYPES).map(([k, v]) => `<button value="${k}" class="more"><b>${v.icon} ${esc(v.label)}</b><span>${esc(v.desc)}</span></button>`).join('')}
@@ -1537,6 +1561,7 @@ function addChooser(pos = null) {
     if (v === 'sequence') { const s = put(newSequence()); dirty(); render(); editSequence(s, true); }
     if (v === 'show') { const s = put(newShow()); dirty(); render(); editShow(s, true); }
     if (v === 'light') { const s = put(newLight()); dirty(); render(); editLight(s, true); }
+    if (v === 'dmx') { const s = put(newDmx()); dirty(); render(); editDmx(s, true); }
     if (isExtraType(v)) { const s = put(newExtra(v, baseItem())); dirty(); render(); extras.editExtra(s, true); }
   };
   dlg.returnValue = ''; dlg.showModal();
@@ -1850,11 +1875,12 @@ function lightSyncFields(c = {}) {
     <label class="ls ls-level">Cómo</label><select class="ls ls-level" name="lsStyle"><option value="follow" ${c.style !== 'hits' ? 'selected' : ''}>El brillo sube y baja con el volumen</option><option value="hits" ${c.style === 'hits' ? 'selected' : ''}>Un destello cada vez que hay un golpe fuerte</option></select>
     <label class="ls ls-sens">Sensibilidad</label><div class="inline ls ls-sens"><span class="hint">pocos</span><input type="range" name="lsSens" min="0" max="100" value="${c.sens ?? 50}" style="flex:1"><span class="hint">muchos</span><span class="ls ls-marks"><button type="button" data-a="lsdetect">🔍 Detectar golpes</button></span></div>
     <label class="ls ls-marks">Marcas</label><div class="ls ls-marks lswave"><canvas width="640" height="70"></canvas><div class="hint"><span class="lscount"></span> Clic = añadir una marca · clic derecho = quitarla · Ctrl + clic derecho = quitarlas todas.</div></div>
-    <label class="ls ls-flash">Separación mínima</label><div class="inline ls ls-flash"><input type="number" name="lsGap" min="0.05" max="5" step="0.05" value="${c.gap ?? 0.35}" style="width:80px"> s <span class="hint">entre dos destellos</span></div>
+    <label class="ls ls-flash">Separación mínima</label><div class="inline ls ls-flash"><input type="number" name="lsGap" min="0.05" max="5" step="any" value="${c.gap ?? 0.35}" style="width:80px"> s <span class="hint">entre dos destellos</span></div>
     <label class="ls ls-marks">Adelanto</label><div class="inline ls ls-marks"><input type="number" name="lsLead" min="0" max="600" step="10" value="${c.lead ?? 150}" style="width:80px"> ms <span class="hint">las bombillas Hue tardan 0,1–0,2 s en reaccionar: se lanzan un poco antes</span></div>
     <label class="ls ls-flash">Efecto</label><select class="ls ls-flash" name="lsEffect">${flashEffectOptions(c.effect)}</select>
     <label class="ls ls-follow">Brillo mín · máx</label><div class="inline ls ls-follow"><input type="number" name="lsMin" min="0" max="100" value="${c.min ?? 5}" style="width:70px"> % → <input type="number" name="lsMax" min="1" max="100" value="${c.max ?? 100}" style="width:70px"> %</div>
-    <label class="ls ls-on">Luces</label><select class="ls ls-on" name="lsLights">${lightsSelectOptions(c.lights, { self: true })}</select>
+    <label class="ls ls-on">Luces Hue</label><select class="ls ls-on" name="lsLights">${dmx.hasFixtures() ? `<option value="none" ${c.lights?.[0] === 'none' ? 'selected' : ''}>— ninguna (solo DMX) —</option>` : ''}${lightsSelectOptions(c.lights, { self: true })}</select>
+    ${dmx.hasFixtures() ? `<label class="ls ls-on">Aparatos DMX</label><select class="ls ls-on" name="lsDmx"><option value="" ${!c.dmxFixtures?.length ? 'selected' : ''}>— ninguno (solo Hue) —</option>${dmx.fixtureOptions(c.dmxFixtures?.length ? c.dmxFixtures : ['__none'], { self: true })}</select>` : ''}
     <label class="ls ls-on">Color · intensidad</label><div class="inline ls ls-on"><input type="color" name="lsColor" value="${c.color || '#ffffff'}"><input type="range" name="lsInt" min="10" max="100" value="${c.intensity ?? 100}" style="flex:1"><span class="hint">el color solo se usa en «según el volumen»</span></div>
     <label class="ls ls-on"></label><div class="hint ls ls-on">Funciona también cuando el sonido lo lanza un show, una secuencia o un grupo, y con «▶ Probar». No se enciende en Monitorizar.</div>`;
 }
@@ -1901,14 +1927,14 @@ function bindLightSync(dlg, getFile, init) {
     const m = f.lsMode.value; if (!m) return null;
     const v = f.lsLights.value;
     return { mode: m, style: f.lsStyle.value, sens: Number(f.lsSens.value), gap: Number(f.lsGap.value) || 0.35, lead: Number(f.lsLead.value) || 0, effect: f.lsEffect.value, min: Number(f.lsMin.value), max: Number(f.lsMax.value),
-      lights: v === 'all' ? ['all'] : v.split(','), color: f.lsColor.value, intensity: Number(f.lsInt.value) || 100, times: m === 'marks' ? times : (init?.times || []) };
+      lights: v === 'all' ? ['all'] : v.split(','), dmxFixtures: f.lsDmx?.value ? (f.lsDmx.value === 'all' ? ['all'] : f.lsDmx.value.split(',')) : (f.lsDmx ? [] : init?.dmxFixtures || []), color: f.lsColor.value, intensity: Number(f.lsInt.value) || 100, times: m === 'marks' ? times : (init?.times || []) };
   };
 }
 
 // Parar lo que haya lanzado «Probar» (sonido, grupo, secuencia, show, luz o extra).
 function stopTest(it) {
   engine.stopItem('preview'); sequencer.stop('preview', true, 0.2); sequencer.stop('showedit', true, 0.2);
-  lights.stop('preview', true); lights.stop('fxtest', true);
+  lights.stop('preview', true); lights.stop('fxtest', true); dmx.stop('preview');
   if (it?.id && isActive(it)) stopItem(it.id, 0.3);
   if (it?.id && isExtraType(it.type)) extras.stop?.(it.id, 0);
 }
@@ -1939,7 +1965,7 @@ function bindCommon(dlg, it, collect, isNew) {
     if (isNew && dlg.returnValue === 'cancel') { const items = cat().items; const i = items.indexOf(it); if (i >= 0) items.splice(i, 1); dirty(); render(); }
   }, { once: true });
 }
-function editAny(it) { if (isExtraType(it.type)) return extras.editExtra(it); if (it.type === 'group') editGroup(it); else if (it.type === 'sequence') editSequence(it); else if (it.type === 'show') editShow(it); else if (it.type === 'light') editLight(it); else editItem(it); }
+function editAny(it) { if (isExtraType(it.type)) return extras.editExtra(it); if (it.type === 'group') editGroup(it); else if (it.type === 'sequence') editSequence(it); else if (it.type === 'show') editShow(it); else if (it.type === 'light') editLight(it); else if (it.type === 'dmx') editDmx(it); else editItem(it); }
 
 // ---------------- Diálogo de sonido ----------------
 function editItem(it) {
@@ -1978,12 +2004,14 @@ function editItem(it) {
       <label></label><div class="hint">Cada vez suena un poco distinto: ideal para gritos, golpes y pasos repetidos.</div>
       <h4 class="full">💡 Luz Philips Hue a la vez que el sonido</h4>
       ${hueFields(it.hue || {}, { withStop: true })}
+      ${dmx.hasFixtures() ? `<h4 class="full">🎛 Luz DMX a la vez que el sonido</h4>${dmx.fields(it.dmx || {}, { withStop: true })}` : ''}
       ${lightSyncFields(it.lightSync || {})}
     </div></div>
     ${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key, file = it.file, route = [...(it.route || [])];
   const getLs = bindLightSync(dlg, () => file, it.lightSync);
+  const getDx = dmx.hasFixtures() ? dmx.bind(dlg) : () => it.dmx || null;
   let fx = it.fx || null; let markers = [...(it.markers || [])];
   bindSwatches(dlg, (c) => { color = c; });
   keyCapture(dlg, key, (k) => { key = k; });
@@ -2032,7 +2060,7 @@ function editItem(it) {
     pan: Number(f.pan.value), loop: f.loop.checked, loopXfade: f.loop.checked && f.loopX.checked ? Math.max(0.2, Number(f.loopXfade.value) || 1.5) : 0, fadeIn: Number(f.fadeIn.value), fadeOut: Number(f.fadeOut.value), autoFadeOut: f.autoFadeOut.checked,
     start: Number(f.start.value), end: Number(f.end.value), speed: Number(f.speed.value) || 1, left: f.left.value, right: f.right.value, key, locked: f.locked.checked,
     motion: f.motion.value, motionTime: Number(f.motionTime.value) || 6, varyPitch: Number(f.varyPitch.value) || 0, varyVol: Number(f.varyVol.value) || 0,
-    icon: getIcon(), hue: getHue().effect ? getHue() : null, lightSync: getLs(),
+    icon: getIcon(), hue: getHue().effect ? getHue() : null, lightSync: getLs(), dmx: getDx(),
     fx, markers, duck: Number(f.duck.value) || 0, xf: f.xf.value,
   });
   dlg.querySelector('[data-a=fx]').onclick = () => extras.fxDialog(fx, (v) => { fx = v; $('.fxsum', dlg).textContent = fxActive(fx) ? (fx.preset ? 'Preajuste: ' + fx.preset : 'Efectos personalizados') : 'Sin efectos'; }, () => ({ ...collect(), loop: false }));
@@ -2182,6 +2210,13 @@ function targetCell(s, excludeId) {
       <label title="Intensidad">💡<input type="number" data-k="intensity" min="1" max="100" value="${s.intensity ?? 100}" style="width:58px">%</label>`;
   }
   if (s.action === 'master') return `<label>al <input type="number" data-k="value" min="0" max="100" value="${s.value ?? 50}" style="width:62px">%</label>`;
+  if (s.action === 'dmx') {
+    return `<select data-k="effect" title="Efecto DMX">${dmx.effectOptions(s.effect || 'flashShort')}</select>
+      <select data-k="dxFixSel" title="Qué aparatos">${dmx.fixtureOptions(s.fixtures)}</select>
+      <input type="color" data-k="color" value="${esc(s.color || '#ffffff')}" title="Color">
+      <label title="Intensidad">💡<input type="number" data-k="intensity" min="1" max="100" value="${s.intensity ?? 100}" style="width:58px">%</label>
+      <label title="Segundos (humo, fundido o apagado automático; vacío = hasta parar)">⏱<input type="number" data-k="duration" min="0" step="0.5" value="${s.duration ?? ''}" style="width:58px">s</label>`;
+  }
   if ((s.action === 'roomVol' || s.action === 'roomStop') && !roomOf(s.room)) s.room = rooms()[0]?.id;
   if (s.action === 'roomVol' || s.action === 'roomStop') return `<select data-k="room">${rooms().map(r => `<option value="${r.id}" ${r.id === s.room ? 'selected' : ''}>🚪 ${esc(r.name)}</option>`).join('') || '<option value="">(crea salas en 🚪 Salas)</option>'}</select>${s.action === 'roomVol' ? `<label>al <input type="number" data-k="value" min="0" max="100" value="${s.value ?? 50}" style="width:62px">%</label>` : ''}`;
   if (s.action === 'tab') return `<select data-k="tab">${state.project.categories.map((c, i) => `<option value="${c.id}" ${c.id === s.tab ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
@@ -2191,6 +2226,7 @@ function bindRow(row, s, redraw) {
   row.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
     const k = inp.dataset.k;
     if (k === 'lightsSel') { s.lights = inp.value === 'all' ? ['all'] : inp.value.split(','); return; }
+    if (k === 'dxFixSel') { s.fixtures = inp.value === 'all' ? ['all'] : inp.value.split(','); return; }
     s[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? undefined : Number(inp.value)) : inp.value;
     if (k === 'disabled') row.classList.toggle('off', inp.checked);
     if (k === 'action') { if (s.action === 'light' && !s.effect) { s.effect = 'flashShort'; s.lights = ['all']; } redraw(); }
@@ -2214,6 +2250,25 @@ function editLight(it, isNew = false) {
   dlg.querySelector('[data-a=test]').onclick = () => { lights.stop('preview', true); lights.start('preview', getHue()); };
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => { lights.stop('preview', true); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
+  dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------------- Botón de luz DMX (v0.17) ----------------
+function editDmx(it, isNew = false) {
+  const dlg = $('#dlgItem');
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>Botón de <em>luz DMX</em></header>
+    <div class="body"><div class="form">${commonFields(it)}
+      <h4 class="full">Efecto</h4>${dmx.fields(it.dmx || {}, { withHold: true })}
+      <label></label><div class="hint">${dmx.hasFixtures() ? 'Los efectos en bucle y los colores fijos siguen hasta que vuelves a pulsar el botón, PARAR TODO o «Luces normales». Los relámpagos y el humo acaban solos.' : '⚠ Aún no hay aparatos DMX: añádelos en <b>🎛 DMX › Configurar</b>.'}</div>
+    </div></div>${commonFooter()}</form>`;
+  const f = dlg.querySelector('form');
+  let color = it.color, key = it.key;
+  bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
+  const getIcon = bindIcon(dlg, it); const getDmx = dmx.bind(dlg);
+  const collect = () => ({ ...it, name: f.name.value.trim() || 'Luz DMX', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(), dmx: getDmx() });
+  dlg.querySelector('[data-a=test]').onclick = () => { dmx.stop('preview'); dmx.start('preview', getDmx(), it); };
+  bindCommon(dlg, it, collect, isNew);
+  dlg.onclose = () => { dmx.stop('preview'); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
   dlg.returnValue = ''; dlg.showModal();
 }
 
@@ -2276,7 +2331,7 @@ function editShow(it, isNew = false) {
   };
   const loadEvAll = () => events.forEach(e => { if (['play', 'playFade'].includes(e.action)) loadEv(e.target); });
   const duration = () => maxDurV() || Math.max(mEnd(), ...events.map(e => e.t + 2), ...clips().filter(c => !c.loop).map(c => c.ev.t + c.dur), 10);
-  const evColor = (e) => e.action === 'light' ? '#ffcc00' : e.action === 'lightStop' ? '#7fa7ff' : ['stop', 'fade', 'fadeAll', 'stopAll'].includes(e.action) ? '#db0000' : '#ff9900';
+  const evColor = (e) => (e.action === 'light' || e.action === 'dmx') ? '#ffcc00' : e.action === 'lightStop' ? '#7fa7ff' : ['stop', 'fade', 'fadeAll', 'stopAll'].includes(e.action) ? '#db0000' : '#ff9900';
   const SEG_COLORS = ['#5c0d07', '#16324f', '#1d4d2b', '#3d1a4f', '#5a3a10'];
   const xOf = (t) => (t / duration()) * canvas.width;
   const drawTl = () => {
@@ -2861,7 +2916,7 @@ function normalLabel(cfg = normalCfg()) {
 }
 function normalLights() {
   const cfg = normalCfg();
-  lights.stopAll(true);
+  lights.stopAll(true); dmx.stopAll();
   if (cfg.mode === 'custom' && cfg.effect) {
     // Tras devolver las luces a como estaban, se aplica lo configurado.
     setTimeout(() => lights.start('__normal', cfg), 700);
@@ -3361,7 +3416,7 @@ function handleRemote(msg) {
     case 'trigger': {
       const it = findItem(msg.id); if (!it) break;
       // Con una tecla global no se sabe cuándo se suelta: los botones «mientras pulsas» se encienden y apagan con cada pulsación.
-      if (msg.global && isHold(it)) { if (it.type === 'light' && lights.isRunning(it.id)) holdEnd(it); else if (it.type === 'mic' && it._gHold) { it._gHold = false; holdEnd(it); } else { if (it.type === 'mic') it._gHold = true; holdStart(it); } break; }
+      if (msg.global && isHold(it)) { if ((it.type === 'light' && lights.isRunning(it.id)) || (it.type === 'dmx' && dmx.isRunning(it.id))) holdEnd(it); else if (it.type === 'mic' && it._gHold) { it._gHold = false; holdEnd(it); } else { if (it.type === 'mic') it._gHold = true; holdStart(it); } break; }
       trigger(it, msg.button === 'right' ? it.right : it.left, msg.from || 'Móvil'); break;
     }
     case 'hold': { const it = findItem(msg.id); if (it) holdStart(it); break; }
@@ -3427,7 +3482,7 @@ function handleRemote(msg) {
     // Intensidad de luces (como el deslizador del Modo Show): tope para todas las luces.
     case 'lightCap': {
       const v = Math.max(1, Math.min(100, Number(msg.value) || 1)); state.lightCap = v;
-      clearTimeout(handleRemote._lt); handleRemote._lt = setTimeout(() => window.tsl.hue.cap?.(v), 120);
+      clearTimeout(handleRemote._lt); handleRemote._lt = setTimeout(() => (window.tsl.hue.cap?.(v), window.tsl.dmx?.cap?.(v)), 120);
       if ($('#smLight')) { $('#smLight').value = v; $('#smLightV').textContent = v + '%'; }
       publishState(); break;
     }
@@ -3528,14 +3583,15 @@ function setupKeys() {
 }
 
 // Botones de luz «mientras lo mantienes pulsado» (estrobos): se encienden al pulsar y paran al soltar.
-const isHold = (it) => (it?.type === 'light' && !!it.hue?.hold) || (it?.type === 'mic' && it.micAction === 'voice' && !!it.hold);
+const isHold = (it) => (it?.type === 'light' && !!it.hue?.hold) || (it?.type === 'dmx' && !!it.dmx?.hold) || (it?.type === 'mic' && it.micAction === 'voice' && !!it.hold);
 function holdStart(it) {
   if (it.type === 'mic') { extras.log?.(it, 'mantener'); return extras.micVoice(it, true); }
   if (state.monitor) { status('🎧 Monitorizando: las luces no se disparan'); return; }
+  if (it.type === 'dmx') { if (dmx.isRunning(it.id)) return; extras.log?.(it, 'mantener'); dmx.start(it.id, { ...it.dmx, duration: 0, count: 0 }, it); return; }
   if (lights.isRunning(it.id)) return;
   extras.log?.(it, 'mantener'); lights.start(it.id, { ...it.hue, strobe: { ...(it.hue.strobe || {}), count: 0 } });
 }
-function holdEnd(it) { if (!isHold(it)) return; if (it.type === 'mic') return extras.micVoice(it, false); lights.stop(it.id, true); }
+function holdEnd(it) { if (!isHold(it)) return; if (it.type === 'mic') return extras.micVoice(it, false); if (it.type === 'dmx') return dmx.stop(it.id); lights.stop(it.id, true); }
 window.addEventListener('keyup', (e) => {
   if (!state.project || document.querySelector('dialog[open]') || e.target.matches?.('input, select, textarea')) return;
   const k = normKey(e); const it = cat().items.find(x => x.key === k) || allItems().find(x => x.key === k);
@@ -3592,7 +3648,7 @@ function renderShowMode() {
   };
   $('#smVol').oninput = (e) => { setMaster(Number(e.target.value)); $('#smVolV').textContent = e.target.value + '%'; publishLater(); };
   let lt = 0;
-  $('#smLight').oninput = (e) => { state.lightCap = Number(e.target.value); $('#smLightV').textContent = e.target.value + '%'; clearTimeout(lt); lt = setTimeout(() => window.tsl.hue.cap?.(state.lightCap), 120); publishLater(); };
+  $('#smLight').oninput = (e) => { state.lightCap = Number(e.target.value); $('#smLightV').textContent = e.target.value + '%'; clearTimeout(lt); lt = setTimeout(() => (window.tsl.hue.cap?.(state.lightCap), window.tsl.dmx?.cap?.(state.lightCap)), 120); publishLater(); };
   $('#smPause').onclick = () => {
     const shows = runningShows();
     if (shows.length) { const pause = !shows.every(r => r.paused); shows.forEach(r => sequencer.pauseShow(r.seq.id, pause)); }
@@ -3664,6 +3720,8 @@ async function init() {
   state.library = (await window.tsl.storeGet('efectos')) || [];
   state.defaults = await window.tsl.storeGet('predeterminado');
   lights.init().then(() => applyNormalOnOpen()).catch(e => console.warn('Hue', e));
+  dmx.init().then(() => dmx.sync()).catch(e => console.warn('DMX', e));
+  $('#btnDmx').onclick = () => dmx.dialog();
   window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
   $('#btnEdit').onclick = toggleEdit;
   $('#btnStopAll').onclick = () => stopEverything(0);
@@ -3719,6 +3777,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { mic, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence }; // para pruebas automáticas
+  window.__tsl = { mic, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence, dmx, editDmx, parseQxf, holdStart, holdEnd }; // para pruebas automáticas
 }
 init();

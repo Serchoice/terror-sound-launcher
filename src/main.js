@@ -365,6 +365,41 @@ ipcMain.handle('media-peaks', async (_e, p, points = 2000) => {
 });
 ipcMain.handle('media-cache', (_e, op) => { if (op === 'clear') converter.clear(); return { bytes: converter.size(), dir: converter.cacheDir }; });
 
+// ---------- DMX directo (v0.17) ----------
+const { Dmx, effectList: dmxEffectList, PROFILES: DMX_PROFILES, ROLES: DMX_ROLES } = require('./dmx');
+const dmx = new Dmx({
+  onLog: (m) => { if (win && !win.isDestroyed()) win.webContents.send('hue-log', m); },
+  onEnded: (id) => { if (win && !win.isDestroyed()) win.webContents.send('dmx-ended', id); },
+  onStatus: (st) => { if (win && !win.isDestroyed()) win.webContents.send('dmx-status', { ...st, universe: undefined }); },
+});
+// La interfaz (tipo y puerto) es de este PC; los aparatos van en cada proyecto.
+const dmxPath = () => path.join(app.getPath('userData'), 'dmx.json');
+const dmxLoad = () => { try { return JSON.parse(fs.readFileSync(dmxPath(), 'utf8')); } catch { return { driver: 'opendmx', port: 'auto', artnetIp: '255.255.255.255', autoConnect: true }; } };
+app.whenReady().then(() => { const c = dmxLoad(); dmx.configure({ cfg: c }); if (c.autoConnect !== false && c.used && !process.env.TSL_NO_DMX) dmx.connect().catch(() => {}); });
+app.on('will-quit', () => { dmx.disconnect(true).catch(() => {}); });
+ipcMain.handle('dmx-info', () => ({ effects: dmxEffectList(), profiles: Object.entries(DMX_PROFILES).map(([id, p]) => ({ id, ...p })), roles: DMX_ROLES, cfg: dmxLoad() }));
+ipcMain.handle('dmx-ports', () => dmx.listPorts());
+ipcMain.handle('dmx-set-cfg', (_e, c) => { const cur = { ...dmxLoad(), ...c, used: true }; try { fs.writeFileSync(dmxPath(), JSON.stringify(cur)); } catch {} dmx.configure({ cfg: cur }); return cur; });
+ipcMain.handle('dmx-connect', async () => { const c = { ...dmxLoad(), used: true }; try { fs.writeFileSync(dmxPath(), JSON.stringify(c)); } catch {} dmx.configure({ cfg: c }); return dmx.connect(); });
+ipcMain.handle('dmx-disconnect', async () => { await dmx.disconnect(); return dmx.status(); });
+ipcMain.handle('dmx-status', () => dmx.status());
+ipcMain.handle('dmx-fixtures', (_e, o) => { dmx.configure({ fixtures: o?.fixtures || [], custom: o?.custom || {} }); if (o?.base) dmx.setBase(o.base); return true; });
+ipcMain.handle('dmx-start', (_e, o) => dmx.start(o));
+ipcMain.handle('dmx-stop', (_e, id) => { dmx.stop(id); return true; });
+ipcMain.handle('dmx-stop-all', () => { dmx.stopAll(); return true; });
+ipcMain.handle('dmx-set', (_e, id, st) => dmx.set(id, st));
+ipcMain.on('dmx-live', (_e, id, v) => dmx.live(id, v));
+ipcMain.handle('dmx-cap', (_e, pct) => dmx.setCap(pct));
+ipcMain.handle('dmx-identify', (_e, id) => dmx.identify(id));
+// Importar un aparato de la biblioteca de QLC+ (.qxf): se abre en su carpeta de aparatos.
+ipcMain.handle('pick-qxf', async () => {
+  const dirs = ['C:\\Program Files\\QLC+\\Fixtures', 'C:\\Program Files (x86)\\QLC+\\Fixtures', 'C:\\QLC+\\Fixtures', path.join(os.homedir(), 'QLC+', 'Fixtures')];
+  const def = dirs.find(d => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
+  const r = await dialog.showOpenDialog(win, { title: 'Aparato de QLC+ (.qxf)', defaultPath: def, filters: [{ name: 'Aparatos de QLC+', extensions: ['qxf'] }], properties: ['openFile'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  try { return { name: path.basename(r.filePaths[0]), text: fs.readFileSync(r.filePaths[0], 'utf8') }; } catch (e) { return { error: e.message }; }
+});
+
 // ---------- Philips Hue ----------
 const hue = new HueBridge();
 hue.onLog = (m) => { if (win && !win.isDestroyed()) win.webContents.send('hue-log', m); };
@@ -710,6 +745,7 @@ async function depsStatus() {
       { id: 'everything', name: 'Everything', why: 'Buscador de sonidos instantáneo (también en discos externos).', installed: !!evExe, recommended: true },
       { id: 'sdapp', name: 'Aplicación Stream Deck (Elgato)', why: 'Solo si tienes un Stream Deck: es el programa de Elgato para configurarlo.', installed: !!sdApp, recommended: false },
       { id: 'sdplugin', name: 'Plugin de Stream Deck', why: 'Lanzar botones, volumen y luces desde un Stream Deck.', installed: !!plugVer && (!bundled || bundled === '?' || plugVer === bundled), update: !!plugVer && bundled && bundled !== '?' && plugVer !== bundled, needs: sdApp ? '' : 'sdapp', available: !!sdPluginFile(), recommended: !!sdApp },
+      { id: 'ftdi', name: 'Controlador de la interfaz DMX USB (FTDI)', why: 'Solo si usas focos DMX con un cable USB-DMX (DSD TECH, Enttec Open DMX…). Windows suele instalarlo solo al enchufar el cable.', installed: (await dmx.listPorts()).some(p => p.ftdi), recommended: false },
       { id: 'vbcable', name: 'Cable virtual (VB-Cable)', why: 'Opcional: una salida de audio virtual para mandar el sonido de la app a otro programa (OBS, grabación, videollamada).', installed: vbCableInstalled(), recommended: false, admin: true },
     ],
   };
@@ -740,6 +776,7 @@ ipcMain.handle('deps-install', async (_e, id) => {
     const err = await shell.openPath(f); return { ok: !err, error: err, confirm: true };
   }
   if (id === 'vbcable') return installVbCable();
+  if (id === 'ftdi') { shell.openExternal('https://ftdichip.com/drivers/vcp-drivers/'); return { ok: false, web: true }; }
   return { ok: false, error: 'desconocido' };
 });
 // Recordar si el asistente ya se mostró (y con qué versión de la lista).
