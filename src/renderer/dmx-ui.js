@@ -52,7 +52,7 @@ export function parseQxf(text) {
 export function createDmx(api) {
   const D = { info: { effects: [], profiles: [], roles: {} }, owners: new Map(), status: { connected: false }, ports: [] };
   const esc = api.esc;
-  const cfg = () => { const p = api.state.project; p.dmx ||= {}; p.dmx.fixtures ||= []; p.dmx.custom ||= {}; p.dmx.positions ||= []; p.dmx.base ||= {}; p.dmx.cal ||= {}; p.dmx.tracks ||= []; return p.dmx; };
+  const cfg = () => { const p = api.state.project || {}; p.dmx ||= {}; p.dmx.fixtures ||= []; p.dmx.custom ||= {}; p.dmx.positions ||= []; p.dmx.base ||= {}; p.dmx.cal ||= {}; p.dmx.tracks ||= []; return p.dmx; };
   D.cfg = cfg;
   D.init = async () => {
     if (!T()) return;

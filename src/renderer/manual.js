@@ -5,6 +5,7 @@ const k = (t) => `<kbd>${t}</kbd>`;
 
 export const SECTIONS = [
   { id: 'inicio', title: 'Primeros pasos', html: `
+    <p><b>Ayudas ⓘ</b>: en cualquier ventana de opciones, pasa el ratón por una opción y pulsa la <b>ⓘ</b> que aparece a su lado. Se abre un cuadro al lado con para qué sirve, cómo se usa, sugerencias y la parte del manual, sin cerrar la ventana. Ciérralo con <b>✕ Cerrar</b>.</p>
     <p>Terror Sound Launcher es un lanzador de sonidos y luces para pasajes del terror, espectáculos y eventos. Cada botón de la rejilla lanza un sonido, un grupo de sonidos, una secuencia, un show con línea de tiempo o un efecto de luz Philips Hue.</p>
     ${img('principal.png', 'Pantalla principal: barra superior, pestañas de categorías, rejilla de botones y panel de directo a la derecha')}
     <ul><li><b>Barra superior</b>: Editar (el primero, para tenerlo a mano), Nuevo, Abrir, Guardar, Salidas, Tarjeta, Hue, Aspecto, Mando, Configuración y Manual.</li>

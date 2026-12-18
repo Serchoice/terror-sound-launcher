@@ -6,6 +6,7 @@ import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSe
 import { Lights } from './lights.js';
 import { LightSync, detectHits } from './sync-lights.js';
 import { createDmx, parseQxf } from './dmx-ui.js';
+import { installHelp } from './help.js';
 import { createMovers } from './movers-ui.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
@@ -3794,6 +3795,8 @@ async function init() {
   state.defaults = await window.tsl.storeGet('predeterminado');
   lights.init().then(() => applyNormalOnOpen()).catch(e => console.warn('Hue', e));
   dmx.init().then(() => dmx.sync()).catch(e => console.warn('DMX', e));
+  // Ayudas ⓘ al lado de cada opción de las ventanas.
+  window.__help = installHelp({ loadManual: async () => { manualMod ||= await import('./manual.js'); return manualMod.SECTIONS; } });
   $('#btnDmx').onclick = () => dmx.dialog();
   $('#btnMovers').onclick = () => dmx.movers.open();
   window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
