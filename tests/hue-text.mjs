@@ -24,3 +24,11 @@ const r3 = parseEffectText('rjo 100%\nfudir 2 s');
 assert.ok(r3.errors[0].includes('rojo'), r3.errors[0]);
 assert.strictEqual(suggestWord('apgaa'), 'apaga');
 console.log('hue-text v2 ok');
+// v0.18: órdenes para cabezas móviles DMX.
+const r18 = parseEffectText('posición Centro escenario en 2 s\nblanco 100% gobo 2\nespera 1 s\nposición Puerta');
+assert.deepStrictEqual(r18.errors, [], JSON.stringify(r18.errors));
+assert.deepStrictEqual(r18.steps[0], { pos: 'centro escenario', fade: 2 });
+assert.deepStrictEqual(r18.steps[1], { on: true, color: '#ffffff', bri: 100, gobo: 2 });
+assert.strictEqual(r18.steps[3].pos, 'puerta');
+assert.strictEqual(parseEffectText(stepsToText(r18)).steps.length, 4);
+console.log('hue-text v0.18 ok');

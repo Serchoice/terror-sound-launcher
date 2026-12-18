@@ -6,6 +6,7 @@ import { Sequencer, STEP_ACTIONS, SHOW_ACTIONS, needsTarget, showMasters, showSe
 import { Lights } from './lights.js';
 import { LightSync, detectHits } from './sync-lights.js';
 import { createDmx, parseQxf } from './dmx-ui.js';
+import { createMovers } from './movers-ui.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
 import { fxActive } from './audio.js';
@@ -1475,7 +1476,41 @@ async function askText(message, def = '') {
 }
 const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty(), uid, COLORS, rooms: () => rooms(), roomOf: (id) => roomOf(id),
   prompt: askText, choose: async (msg, opts) => { const r = await window.tsl.confirm({ message: msg, buttons: [...opts, 'Cancelar'] }); return r >= 0 && r < opts.length ? r : null; },
-  onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } } });
+  onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
+  // «Mis efectos de luz» son los mismos para Hue y DMX (v0.18).
+  customOf: (ref) => lights.customOf(ref), effectsDialog: () => effectsDialog(),
+  customList: () => [...(state.project.hueEffects || []).map(e => ({ id: 'custom:' + e.id, label: '🎛 ' + e.name })), ...state.library.map(e => ({ id: 'lib:' + e.id, label: '⭐ ' + e.name }))] });
+dmx.movers = createMovers({ esc, status: (m) => status(m), dirty: () => dirty(), uid, prompt: askText, render: () => render(), findItem,
+  sounds: () => allItems().filter(i => i.type === 'sound' && i.file), play: (it) => playItem(it), stopItem: (id) => stopItem(id, 0.3), isPlaying: (id) => engine.isPlaying(id),
+  confirm: async (message, detail) => (await window.tsl.confirm({ message, detail, buttons: ['Sí', 'No'] })) === 0 }, dmx);
+// Un efecto de luz Hue con «también en DMX»: lanza a la vez el equivalente en los aparatos DMX.
+{
+  const start0 = lights.start.bind(lights), stop0 = lights.stop.bind(lights);
+  lights.start = async (owner, cfg) => {
+    if (cfg?.dmxAlso?.length && !state.monitor && dmx.hasFixtures()) { const d = dmx.fromHue(cfg); if (d) dmx.start(owner, { ...d, fixtures: cfg.dmxAlso }, findItem(owner)); }
+    return cfg?.lights?.[0] === 'none' ? null : start0(owner, cfg);
+  };
+  lights.stop = (owner, restore) => { if (dmx.isRunning(owner)) dmx.stop(owner); return stop0(owner, restore); };
+}
+// Cabezas móviles en la onda de un sonido (v0.18): escenas en un momento exacto y movimiento grabado.
+const dmxCueSt = new Map();
+setInterval(() => {
+  if (!dmx.hasFixtures()) return;
+  const seen = new Set();
+  for (const p of engine.players.values()) {
+    const it = p.item; if (!it || p.preview || p.monitor || state.monitor || (!it.dmxCues?.length && !it.dmxTrack)) continue;
+    seen.add(p.id); const pos = p.position(); let s = dmxCueSt.get(p.id);
+    if (!s) { s = { last: pos - 0.06, itemId: it.id }; dmxCueSt.set(p.id, s); }
+    if (pos < s.last - 0.25 || pos > s.last + 1.5) { s.last = pos - 0.001; s.trackAt = null; } // salto en la onda
+    for (const c of it.dmxCues || []) if (c.t > s.last && c.t <= pos && c.posId) dmx.start(it.id + ':cue', { effect: 'scene', posId: c.posId, fade: Number(c.fade) || 0, fixtures: ['all'] }, it);
+    if (it.dmxTrack && (s.trackAt == null || Math.abs((pos - s.trackAt) - (performance.now() / 1000 - s.trackT0)) > 0.3)) {
+      dmx.stop(it.id + ':trk'); s.trackAt = pos; s.trackT0 = performance.now() / 1000;
+      dmx.start(it.id + ':trk', { effect: 'track', trackId: it.dmxTrack, fixtures: ['all'], offset: pos }, it);
+    }
+    s.last = pos;
+  }
+  for (const [id, s] of dmxCueSt) if (!seen.has(id)) { dmxCueSt.delete(id); if (s.itemId && !engine.isPlaying(s.itemId)) dmx.stop(s.itemId + ':trk'); }
+}, 50);
 const lightSync = new LightSync({ engine, lights, dmx, hue: window.tsl.hue, allowed: () => !state.monitor, resolve: (ids, it) => selfRoomLights(ids, it) });
 const sequencer = new Sequencer({
   engine, findItem, playItem, stopItem,
@@ -1819,7 +1854,7 @@ function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
   return `<label>Tipo de luz</label><div class="seg huetabs"><button type="button" data-hm="fx" class="${fixed ? '' : 'on'}">✨ Efecto de luz</button><button type="button" data-hm="fixed" class="${fixed ? 'on' : ''}">🎨 Luz fija</button><input type="hidden" name="hueMode" value="${fixed ? 'fixed' : 'fx'}"></div>
     <label class="hm-fx">Efecto de luz</label><select name="hueEffect" class="hm-fx">${effectOptions(fixed ? '' : cfg.effect, withStop ? '— sin luz —' : '')}</select>
     <label class="hm-fixed">Color fijo</label><div class="inline hm-fixed"><input type="color" name="hueFixColor" value="${esc(cfg.color || '#ffd9a0')}" title="Cualquier color">${FIXC.map(c => `<i class="fixsw" data-fc="${c}" style="background:${c}" title="${c}"></i>`).join('')}</div>
-    <label>Luces</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights, { self: withStop })}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
+    <label>${dmx.hasFixtures() ? 'Luces Hue' : 'Luces'}</label><div class="inline"><select name="hueLights" style="flex:1">${lightsSelectOptions(cfg.lights, { self: withStop })}</select><button type="button" data-a="huemulti">Elegir varias…</button></div>
     <label>Intensidad</label><div class="inline"><input type="range" name="hueInt" min="1" max="100" value="${cfg.intensity ?? 100}" style="flex:1"><b>${cfg.intensity ?? 100}%</b></div>
     <label class="hm-fx">Color · velocidad</label><div class="inline hm-fx"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> × <button type="button" data-a="huefx">🎛 Mis efectos…</button></div>
     <label class="only-strobe">Estrobo</label><div class="inline only-strobe"><span title="0 = sin fin (hasta que lo pares)">destellos <input type="number" name="sbCount" min="0" max="500" placeholder="sin fin" value="${sb.count ?? ''}" style="width:72px"></span> <span>por segundo <input type="number" name="sbRate" min="0.5" max="10" step="0.5" value="${sb.rate ?? 4}" style="width:64px"></span> <span>color <input type="color" name="sbColor" value="${esc(sb.color || '#ffffff')}"></span></div>
@@ -1827,6 +1862,7 @@ function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
     ${withHold ? `<label class="hm-fx">Modo</label><label class="inline hm-fx"><input type="checkbox" name="hueHold" ${cfg.hold ? 'checked' : ''}> Solo <b>mientras lo mantienes pulsado</b> (ratón, tecla o móvil): al soltar, para y vuelve la luz de antes</label>` : ''}
     <label>Al terminar</label><div class="inline"><label class="inline"><input type="checkbox" name="hueRestore" ${cfg.restoreAfter !== false ? 'checked' : ''}> volver a como estaban las luces</label> con fundido de <input type="number" name="hueRestFade" min="0" max="30" step="0.5" value="${cfg.restoreFade ?? 2}" style="width:64px"> s</div>
     <label>Duración</label><div class="inline"><input type="number" name="hueDur" min="0" step="0.5" placeholder="hasta apagarlo" value="${Number(cfg.duration) > 0 ? cfg.duration : ''}" style="width:110px"> s <span class="hint">Para efectos en bucle o fijos: al pasar ese tiempo se apagan solos y vuelven las luces de antes.</span></div>
+    ${dmx.hasFixtures() && !withStop ? `<label>También en DMX</label><div class="inline"><select name="hueDmx" style="flex:1"><option value="">— no (solo Hue) —</option>${dmx.fixtureOptions(cfg.dmxAlso?.length ? cfg.dmxAlso : ['__none'], { self: true })}</select><span class="hint hue-dmxnote"></span></div>` : ''}
     ${withStop ? `<label></label><label class="inline"><input type="checkbox" name="hueStop" ${cfg.stopWithSound ? 'checked' : ''}> Parar el efecto y restaurar las luces cuando termine o pares el sonido</label>` : ''}${warn}`;
 }
 function bindHue(dlg) {
@@ -1839,8 +1875,10 @@ function bindHue(dlg) {
     dlg.querySelectorAll('.huetabs [data-hm]').forEach(b => b.classList.toggle('on', b.dataset.hm === f.hueMode.value));
     dlg.querySelectorAll('.hm-fx').forEach(x => { x.style.display = isFixed() ? 'none' : ''; });
     dlg.querySelectorAll('.hm-fixed').forEach(x => { x.style.display = isFixed() ? '' : 'none'; });
-    syncStrobe();
+    syncStrobe(); syncDmx();
   };
+  const syncDmx = () => { const n = dlg.querySelector('.hue-dmxnote'); if (!n) return; n.textContent = !f.hueDmx.value ? '' : dmx.hueHasDmx(f.hueEffect.value, f.hueMode.value) ? '✔ mismo efecto en los focos DMX' : '⚠ este efecto solo existe en Hue'; };
+  f.hueDmx?.addEventListener('change', syncDmx); f.hueEffect.addEventListener('change', syncDmx);
   dlg.querySelectorAll('.huetabs [data-hm]').forEach(b => b.onclick = () => { f.hueMode.value = b.dataset.hm; syncMode(); });
   dlg.querySelectorAll('.fixsw').forEach(x => x.onclick = () => { f.hueFixColor.value = x.dataset.fc; });
   f.hueEffect.addEventListener('change', syncStrobe); syncMode();
@@ -1856,12 +1894,13 @@ function bindHue(dlg) {
       f.hueLights.innerHTML = lightsSelectOptions(ids.length === lights.list.length ? ['all'] : ids); box.remove();
     };
   };
+  const dmxAlso = () => f.hueDmx?.value ? (f.hueDmx.value === 'all' ? ['all'] : f.hueDmx.value.split(',')) : undefined;
   return () => {
     const v = f.hueLights.value;
-    if (isFixed()) return { mode: 'fixed', effect: 'color', lights: v === 'all' ? ['all'] : v.split(','), color: f.hueFixColor.value, speed: 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
+    if (isFixed()) return { dmxAlso: dmxAlso(), mode: 'fixed', effect: 'color', lights: v === 'all' ? ['all'] : v.split(','), color: f.hueFixColor.value, speed: 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
       hold: undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
     const strobe = fxGroupOf(f.hueEffect.value) === 'strobe' ? { count: f.sbCount.value === '' ? '' : Number(f.sbCount.value), rate: Number(f.sbRate.value) || 4, color: f.sbColor.value } : undefined;
-    return { mode: 'fx', effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
+    return { dmxAlso: dmxAlso(), mode: 'fx', effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
       strobe, hold: f.hueHold ? f.hueHold.checked : undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
   };
 }
@@ -2005,6 +2044,7 @@ function editItem(it) {
       <h4 class="full">💡 Luz Philips Hue a la vez que el sonido</h4>
       ${hueFields(it.hue || {}, { withStop: true })}
       ${dmx.hasFixtures() ? `<h4 class="full">🎛 Luz DMX a la vez que el sonido</h4>${dmx.fields(it.dmx || {}, { withStop: true })}` : ''}
+      ${dmx.hasFixtures() ? cueFields(it) : ''}
       ${lightSyncFields(it.lightSync || {})}
     </div></div>
     ${commonFooter()}</form>`;
@@ -2012,6 +2052,7 @@ function editItem(it) {
   let color = it.color, key = it.key, file = it.file, route = [...(it.route || [])];
   const getLs = bindLightSync(dlg, () => file, it.lightSync);
   const getDx = dmx.hasFixtures() ? dmx.bind(dlg) : () => it.dmx || null;
+  const getCues = dmx.hasFixtures() ? bindCues(dlg, it) : () => ({ dmxCues: it.dmxCues, dmxTrack: it.dmxTrack });
   let fx = it.fx || null; let markers = [...(it.markers || [])];
   bindSwatches(dlg, (c) => { color = c; });
   keyCapture(dlg, key, (k) => { key = k; });
@@ -2060,7 +2101,7 @@ function editItem(it) {
     pan: Number(f.pan.value), loop: f.loop.checked, loopXfade: f.loop.checked && f.loopX.checked ? Math.max(0.2, Number(f.loopXfade.value) || 1.5) : 0, fadeIn: Number(f.fadeIn.value), fadeOut: Number(f.fadeOut.value), autoFadeOut: f.autoFadeOut.checked,
     start: Number(f.start.value), end: Number(f.end.value), speed: Number(f.speed.value) || 1, left: f.left.value, right: f.right.value, key, locked: f.locked.checked,
     motion: f.motion.value, motionTime: Number(f.motionTime.value) || 6, varyPitch: Number(f.varyPitch.value) || 0, varyVol: Number(f.varyVol.value) || 0,
-    icon: getIcon(), hue: getHue().effect ? getHue() : null, lightSync: getLs(), dmx: getDx(),
+    icon: getIcon(), hue: getHue().effect ? getHue() : null, lightSync: getLs(), dmx: getDx(), ...getCues(),
     fx, markers, duck: Number(f.duck.value) || 0, xf: f.xf.value,
   });
   dlg.querySelector('[data-a=fx]').onclick = () => extras.fxDialog(fx, (v) => { fx = v; $('.fxsum', dlg).textContent = fxActive(fx) ? (fx.preset ? 'Preajuste: ' + fx.preset : 'Efectos personalizados') : 'Sin efectos'; }, () => ({ ...collect(), loop: false }));
@@ -2213,7 +2254,9 @@ function targetCell(s, excludeId) {
   if (s.action === 'dmx') {
     return `<select data-k="effect" title="Efecto DMX">${dmx.effectOptions(s.effect || 'flashShort')}</select>
       <select data-k="dxFixSel" title="Qué aparatos">${dmx.fixtureOptions(s.fixtures)}</select>
-      <input type="color" data-k="color" value="${esc(s.color || '#ffffff')}" title="Color">
+      ${s.effect === 'scene' ? `<select data-k="posId" title="Escena">${dmx.cfg().positions.map(p => `<option value="${p.id}" ${p.id === s.posId ? 'selected' : ''}>🎬 ${esc(p.name)}</option>`).join('') || '<option value="">(sin escenas)</option>'}</select><label title="Fundido desde donde estén">↗<input type="number" data-k="fade" min="0" max="60" step="0.5" value="${s.fade ?? 1}" style="width:52px">s</label>`
+      : s.effect === 'track' ? `<select data-k="trackId" title="Movimiento grabado">${dmx.cfg().tracks.map(t => `<option value="${t.id}" ${t.id === s.trackId ? 'selected' : ''}>⏺ ${esc(t.name)}</option>`).join('') || '<option value="">(sin grabaciones)</option>'}</select>`
+      : `<input type="color" data-k="color" value="${esc(s.color || '#ffffff')}" title="Color">`}
       <label title="Intensidad">💡<input type="number" data-k="intensity" min="1" max="100" value="${s.intensity ?? 100}" style="width:58px">%</label>
       <label title="Segundos (humo, fundido o apagado automático; vacío = hasta parar)">⏱<input type="number" data-k="duration" min="0" step="0.5" value="${s.duration ?? ''}" style="width:58px">s</label>`;
   }
@@ -2230,6 +2273,7 @@ function bindRow(row, s, redraw) {
     s[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? undefined : Number(inp.value)) : inp.value;
     if (k === 'disabled') row.classList.toggle('off', inp.checked);
     if (k === 'action') { if (s.action === 'light' && !s.effect) { s.effect = 'flashShort'; s.lights = ['all']; } redraw(); }
+    if (k === 'effect' && s.action === 'dmx') { if (s.effect === 'scene' && !s.posId) s.posId = dmx.cfg().positions[0]?.id; if (s.effect === 'track' && !s.trackId) s.trackId = dmx.cfg().tracks[0]?.id; redraw(); }
     if (k === 'with') redraw();
   });
 }
@@ -2237,7 +2281,7 @@ function bindRow(row, s, redraw) {
 // ---------------- Diálogo de botón de luz ----------------
 function editLight(it, isNew = false) {
   const dlg = $('#dlgItem');
-  dlg.innerHTML = `<form method="dialog" class="dlg"><header>Botón de <em>luz</em> Philips Hue</header>
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>Botón de <em>luz</em> · Philips Hue${dmx.hasFixtures() ? ' y DMX' : ''}</header>
     <div class="body"><div class="form">${commonFields(it)}
       <h4 class="full">Efecto</h4>${hueFields(it.hue || {}, { withHold: true })}
       <label></label><div class="hint">Los efectos «en bucle» siguen hasta que vuelves a pulsar el botón, pulsas PARAR TODO o «Luces normales». Al pararlos, las luces vuelven a como estaban. Los relámpagos se restauran solos.</div>
@@ -2251,6 +2295,33 @@ function editLight(it, isNew = false) {
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => { lights.stop('preview', true); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
   dlg.returnValue = ''; dlg.showModal();
+}
+
+// ---------------- Escenas de cabezas móviles en la onda del sonido (v0.18) ----------------
+function cueFields(it) {
+  const C = dmx.cfg();
+  return `<h4 class="full">🎬 Cabezas móviles en la onda</h4>
+    <label>Escenas</label><div class="cues"><div class="cuelist"></div>
+      <div class="inline"><button type="button" data-a="cueadd">＋ Añadir escena</button><button type="button" data-a="cuenow" title="Pulsa ▶ Probar y, cuando llegue el momento, pulsa aquí">⏱ Añadir en el punto que suena ahora</button><button type="button" data-a="movers">🎯 Panel de cabezas…</button></div>
+      <div class="hint">«En el segundo 12, cabezas a «Centro escenario» con fundido de 2 s». Las escenas (posición, color, intensidad y gobo) se crean en 🎯 Cabezas móviles.</div></div>
+    <label>Movimiento grabado</label><select name="dmxTrack"><option value="">— ninguno —</option>${C.tracks.map(t => `<option value="${t.id}" ${t.id === it.dmxTrack ? 'selected' : ''}>⏺ ${esc(t.name)} (${Math.round(t.dur)} s)</option>`).join('')}</select>`;
+}
+function bindCues(dlg, it) {
+  let cues = structuredClone(it.dmxCues || []); const box = dlg.querySelector('.cuelist'); const C = dmx.cfg();
+  const draw = () => {
+    cues.sort((a, b) => a.t - b.t);
+    box.innerHTML = cues.map((c, i) => `<div class="inline cue"><input type="text" data-t="${i}" value="${fmtT(c.t)}" style="width:84px" title="minutos:segundos"><select data-p="${i}" style="flex:1">${C.positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>🎬 ${esc(p.name)}</option>`).join('') || '<option value="">(sin escenas)</option>'}</select> fundido <input type="number" data-f="${i}" min="0" max="30" step="0.5" value="${c.fade ?? 1}" style="width:56px"> s <button type="button" data-x="${i}">✕</button></div>`).join('') || '<div class="hint">Sin escenas en la onda.</div>';
+    box.querySelectorAll('[data-t]').forEach(x => x.onchange = () => { cues[Number(x.dataset.t)].t = parseT(x.value); draw(); });
+    box.querySelectorAll('[data-p]').forEach(x => x.onchange = () => { cues[Number(x.dataset.p)].posId = x.value; });
+    box.querySelectorAll('[data-f]').forEach(x => x.onchange = () => { cues[Number(x.dataset.f)].fade = Math.max(0, Number(x.value) || 0); });
+    box.querySelectorAll('[data-x]').forEach(x => x.onclick = () => { cues.splice(Number(x.dataset.x), 1); draw(); });
+  };
+  const add = (t) => { if (!C.positions.length) { status('Guarda antes una escena en 🎯 Cabezas móviles.'); return; } cues.push({ t: Math.round(t * 100) / 100, posId: C.positions[0].id, fade: 1 }); draw(); };
+  dlg.querySelector('[data-a=cueadd]').onclick = () => add(cues.length ? cues[cues.length - 1].t + 5 : 0);
+  dlg.querySelector('[data-a=cuenow]').onclick = () => { const p = [...engine.players.values()].find(x => x.id === 'preview' || x.item?.id === 'preview' || x.item?.id === it.id); if (!p) return status('Pulsa ▶ Probar y, en el momento justo, este botón.'); add(p.position()); };
+  dlg.querySelector('[data-a=movers]').onclick = () => dmx.movers.open();
+  draw();
+  return () => ({ dmxCues: cues.length ? cues : undefined, dmxTrack: dlg.querySelector('[name=dmxTrack]')?.value || undefined });
 }
 
 // ---------------- Botón de luz DMX (v0.17) ----------------
@@ -2716,7 +2787,8 @@ function effectsDialog(onDone) {
         <button type="button" data-a="new">+ Nuevo</button><button type="button" data-a="dup" ${cur ? '' : 'disabled'}>Duplicar</button><button type="button" class="danger" data-a="del" ${cur ? '' : 'disabled'}>Borrar</button></div>
       ${cur ? `<div class="form"><label>Nombre</label><input type="text" id="fxName" value="${esc(cur.name)}">
         <label>Guardado en</label><div class="hint">${where(cur) === proj ? 'Este proyecto' : '⭐ Tu biblioteca: disponible en todos tus proyectos'}</div>
-        <label>Luces de prueba</label><select id="fxLights">${lightsSelectOptions(['all'])}</select></div>
+        <label>Probar en</label><div class="inline"><select id="fxLights" style="flex:1">${dmx.hasFixtures() ? '<option value="none">— ninguna luz Hue —</option>' : ''}${lightsSelectOptions(['all'])}</select>${dmx.hasFixtures() ? `<select id="fxDmx" style="flex:1"><option value="">— ningún aparato DMX —</option>${dmx.fixtureOptions(['all'])}</select>` : ''}</div>
+        <label></label><div class="hint">El mismo efecto vale para las <b>Hue</b> y para los focos y cabezas <b>DMX</b>: al usarlo en un botón eliges dónde. En DMX los cambios rápidos (relámpagos, parpadeos) salen al instante.${dmx.hasFixtures() ? ' Para cabezas móviles: «posición Centro» (una escena guardada) y «gobo 2».' : ''}</div></div>
         <div class="fx-cols"><div><textarea id="fxText" rows="13" spellcheck="false">${esc(cur.text ?? stepsToText(cur))}</textarea><div id="fxLines" class="fx-lines"></div></div>
           <div class="fx-side">${EXAMPLES.map(([t, ex]) => `<b>${esc(t)}</b>${ex.map(x => `<code data-ins="${esc(x)}" title="Añadir">${esc(x)}</code>`).join('')}`).join('')}
           <b>Ejemplos completos</b>${Object.keys(FX_EXAMPLES).map(k => `<code data-ex="${esc(k)}">${esc(k)}</code>`).join('')}</div></div>
@@ -2766,7 +2838,7 @@ function effectsDialog(onDone) {
       });
     };
     q('#fxName').oninput = () => { cur.name = q('#fxName').value; persist(); };
-    q('[data-a=test]').onclick = () => { compile(); lights.stop('fxtest', true); const v = q('#fxLights').value; lights.start('fxtest', { effect: (where(cur) === proj ? 'custom:' : 'lib:') + cur.id, lights: v === 'all' ? ['all'] : v.split(',') }); };
+    q('[data-a=test]').onclick = () => { compile(); lights.stop('fxtest', true); const v = q('#fxLights').value; const dv = q('#fxDmx')?.value; lights.start('fxtest', { effect: (where(cur) === proj ? 'custom:' : 'lib:') + cur.id, lights: v === 'all' ? ['all'] : v.split(','), dmxAlso: dv ? (dv === 'all' ? ['all'] : dv.split(',')) : undefined }); };
     q('[data-a=stop]').onclick = () => lights.stop('fxtest', true);
     q('[data-a=tolib]')?.addEventListener('click', async () => {
       saveCur();
@@ -3722,6 +3794,7 @@ async function init() {
   lights.init().then(() => applyNormalOnOpen()).catch(e => console.warn('Hue', e));
   dmx.init().then(() => dmx.sync()).catch(e => console.warn('DMX', e));
   $('#btnDmx').onclick = () => dmx.dialog();
+  $('#btnMovers').onclick = () => dmx.movers.open();
   window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
   $('#btnEdit').onclick = toggleEdit;
   $('#btnStopAll').onclick = () => stopEverything(0);

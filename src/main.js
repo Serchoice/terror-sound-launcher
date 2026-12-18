@@ -391,6 +391,34 @@ ipcMain.handle('dmx-set', (_e, id, st) => dmx.set(id, st));
 ipcMain.on('dmx-live', (_e, id, v) => dmx.live(id, v));
 ipcMain.handle('dmx-cap', (_e, pct) => dmx.setCap(pct));
 ipcMain.handle('dmx-identify', (_e, id) => dmx.identify(id));
+// Biblioteca de aparatos (v0.18): modelos incluidos + Open Fixture Library + los .qxf de QLC+ instalados en este PC.
+const fixtureLib = require('./fixture-lib');
+let oflCache = null; let qlcCache = null;
+const QLC_DIRS = () => ['C:\\Program Files\\QLC+\\Fixtures', 'C:\\Program Files (x86)\\QLC+\\Fixtures', 'C:\\QLC+\\Fixtures', path.join(os.homedir(), 'QLC+', 'Fixtures'), ...(process.env.TSL_QLC_DIR ? [process.env.TSL_QLC_DIR] : [])];
+function libAll() {
+  if (!oflCache) { try { oflCache = require('./fixtures/ofl.json').fixtures; } catch { oflCache = []; } }
+  if (!qlcCache) {
+    qlcCache = [];
+    for (const d of QLC_DIRS()) {
+      let makers = []; try { makers = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+      for (const m of makers) {
+        const files = m.isDirectory() ? (() => { try { return fs.readdirSync(path.join(d, m.name)).map(f => path.join(d, m.name, f)); } catch { return []; } })() : [path.join(d, m.name)];
+        for (const f of files) if (f.toLowerCase().endsWith('.qxf')) { const base = path.basename(f, '.qxf'); const maker = m.isDirectory() ? m.name : base.split('-')[0]; qlcCache.push({ id: 'qlc:' + f, maker, model: base.startsWith(maker + '-') ? base.slice(maker.length + 1).replace(/-/g, ' ') : base.replace(/-/g, ' '), cats: ['QLC+'], file: f }); }
+      }
+    }
+  }
+  const own = Object.entries(DMX_PROFILES).map(([id, p]) => ({ id: 'tsl:' + id, maker: p.maker || 'Incluido', model: p.maker && p.name.startsWith(p.maker + ' ') ? p.name.slice(p.maker.length + 1) : p.name, cats: [], featured: !!p.maker, modes: [{ name: p.channels.length + 'ch', channels: p.channels.map(c => typeof c === 'string' ? { role: c } : c) }] }));
+  return [...own, ...oflCache, ...qlcCache];
+}
+ipcMain.handle('dmx-lib-search', (_e, q) => fixtureLib.search(libAll(), q || '', 80).map(f => ({ id: f.id, maker: f.maker, model: f.model, cats: f.cats, qlc: !!f.file, modes: (f.modes || []).map(m => ({ name: m.name, n: m.channels.length })) })));
+ipcMain.handle('dmx-lib-get', (_e, id) => {
+  const f = libAll().find(x => x.id === id); if (!f) return null;
+  if (f.file) { try { return { ...f, qxf: fs.readFileSync(f.file, 'utf8') }; } catch (e) { return { error: e.message }; } }
+  return f;
+});
+ipcMain.handle('dmx-lib-table', (_e, text) => fixtureLib.parseChannelTable(text));
+ipcMain.handle('dmx-current', () => dmx.current());
+ipcMain.handle('dmx-release', (_e, ids) => dmx.release(ids));
 // Importar un aparato de la biblioteca de QLC+ (.qxf): se abre en su carpeta de aparatos.
 ipcMain.handle('pick-qxf', async () => {
   const dirs = ['C:\\Program Files\\QLC+\\Fixtures', 'C:\\Program Files (x86)\\QLC+\\Fixtures', 'C:\\QLC+\\Fixtures', path.join(os.homedir(), 'QLC+', 'Fixtures')];

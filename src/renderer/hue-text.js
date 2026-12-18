@@ -26,7 +26,9 @@ export const HELP = `Una orden por línea:
   3 veces             → repetir esa línea («apaga espera 0,1 s 3 veces»)
   al azar / por turnos → solo una luz al azar / una luz cada vez
   relámpago · parpadeo 8 · latido   → atajos ya hechos
-  bucle  o  repetir 4 → el efecto entero se repite`;
+  bucle  o  repetir 4 → el efecto entero se repite
+  posición Centro     → cabezas móviles DMX a una escena guardada (añade «en 2 s» para fundir)
+  gobo 3              → gobo de las cabezas móviles (0 = sin gobo)`;
 
 function macro(name, n) {
   if (/^rel[aá]mpago/.test(name)) return [{ on: true, color: '#cfe3ff', bri: 100, wait: 0.09 }, { on: false, wait: 0.06, waitMax: 0.14 }, { on: true, color: '#cfe3ff', bri: 100, wait: 0.12 }];
@@ -57,7 +59,7 @@ const SYN = [
 ];
 export function normalizeLine(line) { let l = ' ' + String(line).toLowerCase().trim() + ' '; for (const [re, to] of SYN) l = l.replace(re, to); return l.replace(/\s+/g, ' ').trim(); }
 
-const VOCAB = ['apaga', 'enciende', 'espera', 'en', 'veces', 'al azar', 'por turnos', 'relámpago', 'parpadeo', 'latido', 'bucle', 'repetir', ...Object.keys(COLOR_WORDS)];
+const VOCAB = ['posición', 'gobo', 'apaga', 'enciende', 'espera', 'en', 'veces', 'al azar', 'por turnos', 'relámpago', 'parpadeo', 'latido', 'bucle', 'repetir', ...Object.keys(COLOR_WORDS)];
 function lev(a, b) { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; }
 export function suggestWord(w) {
   let best = null, bd = 9;
@@ -80,6 +82,9 @@ export function parseEffectText(text) {
     };
     if (/^(bucle|repetir siempre|repetir bucle|siempre)$/.test(line)) { loop = true; report(); return; }
     if ((m = /^repetir (\d+)( veces)?$/.exec(line))) { repeat = Number(m[1]); report(); return; }
+    if ((m = /^(?:posici[oó]n|apunta a|apuntar a|escena)\s+(.+?)(?:\s+en\s+(\d+(?:[.,]\d+)?)\s*s)?(?:\s+espera\s+(\d+(?:[.,]\d+)?)\s*s)?$/.exec(line))) {
+      const st = { pos: m[1].trim() }; if (m[2]) st.fade = num(m[2]); if (m[3]) st.wait = num(m[3]); steps.push(st); info.push({ n: i + 1, text: orig, ok: true, as: '' }); return;
+    }
     if ((m = /^(rel[aá]mpago|parpadeo|latido)\s*(\d+)?( veces)?$/.exec(line))) { steps.push(...macro(m[1], Number(m[2]))); info.push({ n: i + 1, text: orig, ok: true, as: '' }); return; }
     const st = {}; let rest = ' ' + line + ' '; let understood = false;
     const take = (re, fn) => { const r = re.exec(rest); if (r) { fn(r); rest = rest.replace(r[0], ' '); understood = true; } };
@@ -93,6 +98,7 @@ export function parseEffectText(text) {
     take(/\s(al azar|una al azar|luz al azar)\s/, () => { st.target = 'random'; });
     take(/\s(por turnos|una a una|de una en una)\s/, () => { st.target = 'one'; });
     take(/\s(#[0-9a-f]{6})\s/, (r) => { st.color = r[1]; });
+    take(/\sgobo\s+(\d{1,2})\s/, (r) => { st.gobo = Number(r[1]); });
     for (const w of Object.keys(COLOR_WORDS).sort((a, b) => b.length - a.length)) {
       if (rest.includes(' ' + w + ' ')) { st.color = COLOR_WORDS[w]; rest = rest.replace(' ' + w + ' ', ' '); understood = true; break; }
     }
@@ -111,6 +117,8 @@ export function stepsToText(c) {
   const name = Object.fromEntries(Object.entries(COLOR_WORDS).map(([k, v]) => [v, k]));
   const lines = (c.steps || []).map(s => {
     const p = [];
+    if (s.pos) return `posición ${s.pos}${s.fade ? ` en ${String(s.fade).replace('.', ',')} s` : ''}${s.wait ? ` espera ${String(s.wait).replace('.', ',')} s` : ''}`;
+    if (s.gobo != null) p.push('gobo ' + s.gobo);
     if (s.on === false) p.push('apaga');
     else { if (s.color) p.push(name[s.color] || s.color); if (s.bri != null) p.push(s.bri + '%'); if (!s.color && s.bri == null && s.on) p.push('enciende'); }
     if (s.fade) p.push(`en ${String(s.fade).replace('.', ',')} s`);
@@ -132,4 +140,5 @@ export const EXAMPLES = [
   ['Repetir', ['apaga espera 0,1 s 5 veces', 'repetir 3', 'bucle']],
   ['Qué luces', ['rojo 100% al azar', 'blanco 100% por turnos espera 0,3 s 4 veces']],
   ['Atajos', ['relámpago', 'parpadeo 8', 'latido']],
+  ['Cabezas móviles (DMX)', ['posición Centro en 2 s', 'gobo 2', 'blanco 100% gobo 0']],
 ];
