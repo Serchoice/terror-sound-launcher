@@ -2,7 +2,7 @@
 // efectos de secuencias, shows y luces que siguen al sonido.
 // © Sergio Moral. Todos los derechos reservados.
 const T = () => window.tsl.dmx;
-const GROUPS = { base: '🎨 Básicos', terror: '🩸 Terror', strobe: '✴ Estrobos', ambient: '🌿 Ambiente', party: '🪩 Fiesta', smoke: '🌫 Humo', move: '🎯 Cabezas móviles' };
+const GROUPS = { custom: '🎛 Mis efectos (Hue y DMX)', base: '🎨 Básicos', terror: '🩸 Terror', strobe: '✴ Estrobos', ambient: '🌿 Ambiente', party: '🪩 Fiesta', smoke: '🌫 Humo', move: '🎯 Cabezas móviles' };
 
 // ---------- Importar aparatos de QLC+ (.qxf) ----------
 const PRESET_ROLE = {
@@ -52,7 +52,7 @@ export function parseQxf(text) {
 export function createDmx(api) {
   const D = { info: { effects: [], profiles: [], roles: {} }, owners: new Map(), status: { connected: false }, ports: [] };
   const esc = api.esc;
-  const cfg = () => { const p = api.state.project; p.dmx ||= {}; p.dmx.fixtures ||= []; p.dmx.custom ||= {}; p.dmx.positions ||= []; p.dmx.base ||= {}; return p.dmx; };
+  const cfg = () => { const p = api.state.project; p.dmx ||= {}; p.dmx.fixtures ||= []; p.dmx.custom ||= {}; p.dmx.positions ||= []; p.dmx.base ||= {}; p.dmx.cal ||= {}; p.dmx.tracks ||= []; return p.dmx; };
   D.cfg = cfg;
   D.init = async () => {
     if (!T()) return;
@@ -95,21 +95,57 @@ export function createDmx(api) {
   };
   D.effectOptions = (sel, { kinds = null, withEmpty = '' } = {}) => {
     let h = withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '';
+    const own = (api.customList?.() || []);
+    if (own.length && (!kinds || kinds.includes('once'))) h += `<optgroup label="${GROUPS.custom}">${own.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`;
     for (const [g, label] of Object.entries(GROUPS)) {
-      const list = D.info.effects.filter(e => e.group === g && (!kinds || kinds.includes(e.kind)));
+      if (g === 'custom') continue;
+      const list = D.info.effects.filter(e => e.group === g && (!kinds || kinds.includes(e.kind)) && (e.id !== 'track' || cfg().tracks.length));
       if (list.length) h += `<optgroup label="${label}">${list.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`;
     }
     return h;
   };
-  const kindOf = (eff) => D.info.effects.find(e => e.id === eff)?.kind;
-  const groupOf = (eff) => D.info.effects.find(e => e.id === eff)?.group;
+  const isCustom = (eff) => /^(custom|lib):/.test(String(eff || ''));
+  const kindOf = (eff) => isCustom(eff) ? 'loop' : D.info.effects.find(e => e.id === eff)?.kind;
+  const groupOf = (eff) => isCustom(eff) ? 'custom' : D.info.effects.find(e => e.id === eff)?.group;
+  D.scene = (id) => cfg().positions.find(p => p.id === id) || null;
+  D.sceneByName = (name) => cfg().positions.find(p => p.name.trim().toLowerCase() === String(name || '').trim().toLowerCase()) || null;
+  // Los efectos Hue que tienen su equivalente en DMX (para «también en DMX» de los botones de luz).
+  const FROM_HUE = { flashShort: ['flashShort'], flashLong: ['flashLong'], storm: ['storm'], stormAmb: ['storm', { speed: 0.6 }], fluoro: ['flicker', { color: '#cfe3ff' }], dying: ['flicker'], spark: ['flashShort'],
+    heartbeat: ['pulse', { color: '#ff0000' }], tachy: ['pulse', { color: '#ff0000', speed: 1.6 }], candle: ['fire'], candleSoft: ['fire', { speed: 0.6 }], hellfire: ['fire'], fireplace: ['fire'],
+    alarm: ['police'], police: ['police'], strobe: ['strobe'], strobeBurst: ['strobe', { count: 12 }], strobePanic: ['strobe', { rate: 14 }], strobeColors: ['strobe'], strobeAlt: ['strobe'], strobeRandom: ['strobe'], strobeChase: ['chase', { speed: 3 }],
+    blackout: ['off'], fadeOff: ['off'], scare: ['color', { color: '#ff0000' }], color: ['color'], blood: ['color', { color: '#a00000' }], redDim: ['color', { color: '#ff0000', intensity: 30 }], toxic: ['color', { color: '#7dff00' }],
+    morgue: ['color', { color: '#9fe0c0', intensity: 30 }], night: ['color', { color: '#0020a0', intensity: 30 }], cinema: ['color', { color: '#0030ff', intensity: 35 }], normal: ['color', { color: '#ffb46b' }], warmDim: ['color', { color: '#ffb46b', intensity: 30 }], daylight: ['color', { color: '#ffffff' }],
+    ghost: ['breathe', { color: '#7a00ff' }], breathRed: ['breathe', { color: '#ff0000' }], relax: ['breathe', { color: '#00e5c0' }], rainbow: ['rainbow'], carouselRainbow: ['rainbow'], party: ['rainbow', { speed: 2 }], disco: ['rainbow', { speed: 4 }],
+    chase: ['chase'], carousel: ['chase'], pingpong: ['chase'], redLightning: ['flashShort'], explosion: ['flashLong'], photo: ['flashShort'], gunshots: ['strobe', { count: 5, rate: 8 }] };
+  D.fromHue = (c) => {
+    if (!c?.effect) return null;
+    if (c.mode === 'fixed') return { effect: 'color', color: c.color, intensity: c.intensity };
+    if (isCustom(c.effect)) return { effect: c.effect, intensity: c.intensity, speed: c.speed };
+    const m = FROM_HUE[c.effect]; if (!m) return null;
+    const sb = c.strobe || {};
+    return { effect: m[0], color: c.color || '#ffffff', intensity: c.intensity, speed: c.speed, ...(m[0] === 'strobe' ? { rate: sb.rate || 10, count: Number(sb.count) || 0, color: sb.color || '#ffffff' } : {}), ...(m[1] || {}), duration: c.duration };
+  };
+  D.hueHasDmx = (effect, mode) => mode === 'fixed' || isCustom(effect) || !!FROM_HUE[effect];
 
   // ---------- Lanzar y parar ----------
   D.start = async (owner, c, item) => {
     if (!c?.effect || !T()) return null;
     const ids = D.expand(c.fixtures, item); if (!ids.length) return null;
     const pos = c.posId ? cfg().positions.find(p => p.id === c.posId) : null;
-    const o = { ...c, fixtures: ids, pos: pos ? ids.map(id => pos.fixtures?.[id] || null) : undefined, pan: c.pan != null ? c.pan / 100 : undefined, tilt: c.tilt != null ? c.tilt / 100 : undefined, size: c.size != null ? c.size / 100 : undefined, smoke: c.smoke != null ? c.smoke / 100 : undefined };
+    const extra = {};
+    if (isCustom(c.effect)) {
+      const own = api.customOf?.(c.effect); if (!own) { api.status('Efecto propio no encontrado.'); return null; }
+      // «posición Centro» dentro del efecto: cada cabeza va a su pan/tilt de esa escena.
+      const steps = (own.steps || []).map(st => { if (!st.pos) return st; const sc = D.sceneByName(st.pos); return sc ? { ...st, pt: ids.map(id => sc.fixtures?.[id] ? { pan: sc.fixtures[id].pan, tilt: sc.fixtures[id].tilt } : null) } : st; });
+      Object.assign(extra, { effect: 'steps', custom: { steps, loop: !!own.loop, repeat: own.repeat } });
+    }
+    if (c.effect === 'scene') { if (!pos) { api.status('Elige una escena guardada.'); return null; } extra.scene = ids.map(id => pos.fixtures?.[id] || null); extra.fade = Number(c.fade) || 0; }
+    if (c.effect === 'track') {
+      const tr = cfg().tracks.find(t => t.id === c.trackId); if (!tr) { api.status('Elige un movimiento grabado.'); return null; }
+      Object.assign(extra, { trk: ids.map(id => tr.fx?.[id] || null), trackDur: tr.dur, trackRate: tr.rate, loop: !!c.loop });
+    }
+    if (c.effect === 'position' && Number(c.fade) > 0) extra.fade = Number(c.fade);
+    const o = { ...c, ...extra, fixtures: ids, pos: pos ? ids.map(id => pos.fixtures?.[id] || null) : undefined, pan: c.pan != null ? c.pan / 100 : undefined, tilt: c.tilt != null ? c.tilt / 100 : undefined, size: c.size != null ? c.size / 100 : undefined, smoke: c.smoke != null ? c.smoke / 100 : undefined };
     const r = await T().start(o);
     if (typeof r !== 'number') { if (r?.error) api.status(r.error); return null; }
     if (owner) { if (!D.owners.has(owner)) D.owners.set(owner, new Set()); D.owners.get(owner).add(r); api.onChange?.(); }
@@ -127,6 +163,8 @@ export function createDmx(api) {
     <label class="dx dx-on">Intensidad · velocidad</label><div class="inline dx dx-on"><input type="range" name="dxInt" min="1" max="100" value="${c.intensity ?? 100}" style="flex:1"> <span class="hint">vel.</span><input type="number" name="dxSpeed" min="0.1" max="5" step="any" value="${c.speed ?? 1}" style="width:64px"></div>
     <label class="dx dx-strobe">Estrobo</label><div class="inline dx dx-strobe"><input type="number" name="dxRate" min="0.5" max="25" step="any" value="${c.rate ?? 10}" style="width:70px"> destellos por segundo · <input type="number" name="dxCount" min="0" step="1" value="${c.count ?? 0}" style="width:64px"> veces <span class="hint">(0 = sin parar)</span></div>
     <label class="dx dx-smoke">Humo</label><div class="inline dx dx-smoke"><input type="number" name="dxSmoke" min="1" max="100" value="${c.smoke ?? 100}" style="width:70px"> % durante <input type="number" name="dxSmokeS" min="0.2" step="any" value="${c.duration || 3}" style="width:70px"> s</div>
+    <label class="dx dx-scene">Escena</label><div class="inline dx dx-scene"><select name="dxScene" style="flex:1">${cfg().positions.length ? '' : '<option value="">(guarda antes una escena en 🎯 Cabezas móviles)</option>'}${cfg().positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>🎬 ${esc(p.name)}</option>`).join('')}</select> fundido <input type="number" name="dxFade" min="0" max="60" step="any" value="${c.fade ?? 1}" style="width:64px"> s</div>
+    <label class="dx dx-track">Grabación</label><div class="inline dx dx-track"><select name="dxTrack" style="flex:1">${cfg().tracks.map(t => `<option value="${t.id}" ${t.id === c.trackId ? 'selected' : ''}>⏺ ${esc(t.name)} (${Math.round(t.dur)} s)</option>`).join('') || '<option value="">(graba antes un movimiento en 🎯 Cabezas móviles)</option>'}</select><label class="inline"><input type="checkbox" name="dxLoop" ${c.loop ? 'checked' : ''}> en bucle</label></div>
     <label class="dx dx-move">Posición</label><div class="inline dx dx-move"><select name="dxPos" style="flex:1"><option value="">Pan y tilt de abajo</option>${cfg().positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>📍 ${esc(p.name)}</option>`).join('')}</select> pan <input type="number" name="dxPan" min="0" max="100" value="${c.pan ?? 50}" style="width:60px">% tilt <input type="number" name="dxTilt" min="0" max="100" value="${c.tilt ?? 50}" style="width:60px">%</div>
     <label class="dx dx-move">Movimiento</label><div class="inline dx dx-move">tamaño <input type="number" name="dxSize" min="1" max="100" value="${c.size ?? 30}" style="width:60px">% <label class="inline"><input type="checkbox" name="dxLight" ${c.light !== false ? 'checked' : ''}> encender la luz con el color e intensidad</label></div>
     <label class="dx dx-dur">Duración</label><div class="inline dx dx-dur"><input type="number" name="dxDur" min="0" step="any" value="${c.duration || ''}" placeholder="hasta apagar" style="width:110px"> s ${withHold ? `<label class="inline"><input type="checkbox" name="dxHold" ${c.hold ? 'checked' : ''}> solo mientras mantienes pulsado</label>` : ''}</div>
@@ -136,7 +174,8 @@ export function createDmx(api) {
     const sync = () => {
       const e = f.dxEffect.value; const g = groupOf(e); const k = kindOf(e);
       if (!e) { dlg.querySelectorAll('.dx').forEach(x => { x.style.display = 'none'; }); return; }
-      const show = { 'dx-on': true, 'dx-color': g !== 'smoke' && !['off'].includes(e) && !['fire', 'police', 'rainbow', 'flashShort', 'flashLong', 'storm'].includes(e), 'dx-strobe': e === 'strobe', 'dx-smoke': g === 'smoke', 'dx-move': g === 'move', 'dx-dur': g !== 'smoke' && k !== 'once' };
+      const mv = g === 'move' && !['scene', 'track'].includes(e);
+      const show = { 'dx-on': true, 'dx-color': g !== 'smoke' && g !== 'custom' && !['off', 'scene', 'track'].includes(e) && !['fire', 'police', 'rainbow', 'flashShort', 'flashLong', 'storm'].includes(e), 'dx-strobe': e === 'strobe', 'dx-smoke': g === 'smoke', 'dx-move': mv, 'dx-scene': e === 'scene', 'dx-track': e === 'track', 'dx-dur': g !== 'smoke' && k !== 'once' && e !== 'scene' };
       dlg.querySelectorAll('.dx').forEach(x => { x.style.display = [...x.classList].filter(c => c.startsWith('dx-')).some(c => show[c]) ? '' : 'none'; });
     };
     f.dxEffect.onchange = sync; sync();
@@ -147,7 +186,7 @@ export function createDmx(api) {
       return { effect: e, fixtures: v === 'all' ? ['all'] : v.split(','), color: f.dxColor.value, intensity: Number(f.dxInt.value) || 100, speed: Number(f.dxSpeed.value) || 1,
         rate: Number(f.dxRate.value) || 10, count: Number(f.dxCount.value) || 0, smoke: Number(f.dxSmoke.value) || 100,
         duration: g === 'smoke' ? Number(f.dxSmokeS.value) || 3 : Number(f.dxDur.value) || 0,
-        posId: f.dxPos.value || '', pan: Number(f.dxPan.value), tilt: Number(f.dxTilt.value), size: Number(f.dxSize.value) || 30, light: f.dxLight.checked,
+        posId: e === 'scene' ? f.dxScene.value : (f.dxPos.value || ''), fade: e === 'scene' ? Math.max(0, Number(f.dxFade.value) || 0) : undefined, trackId: e === 'track' ? f.dxTrack.value : undefined, loop: e === 'track' ? f.dxLoop.checked : undefined, pan: Number(f.dxPan.value), tilt: Number(f.dxTilt.value), size: Number(f.dxSize.value) || 30, light: f.dxLight.checked,
         hold: f.dxHold ? f.dxHold.checked : undefined, stopWithSound: f.dxStopWith ? f.dxStopWith.checked : undefined };
     };
   };
@@ -189,10 +228,11 @@ export function createDmx(api) {
           <select data-k="profile" style="flex:1">${profOpts(f.profile)}</select>
           <label class="inline" title="Dirección DMX: la que pones en el aparato (d001, d008…)">dir. <input type="number" data-k="addr" min="1" max="512" value="${f.addr}" style="width:64px"></label>
           <span class="hint">${f.addr}–${Number(f.addr) + n - 1}</span>
-          <button type="button" data-a="ident" title="El aparato parpadea en blanco 3 segundos">👁 Identificar</button><button type="button" data-a="del" title="Quitar">🗑</button></div>`; }).join('') || '<div class="hint">Todavía no hay aparatos.</div>'}</div>
+          ${chans(D.profile(f.profile)).some(c => c.slots?.length) ? '<button type="button" data-a="wheel" title="Ajustar los valores de la rueda de colores y los gobos">🎨 Rueda y gobos</button>' : ''}<button type="button" data-a="ident" title="El aparato parpadea en blanco 3 segundos">👁 Identificar</button><button type="button" data-a="del" title="Quitar">🗑</button></div>
+          ${D.profile(f.profile)?.approx ? '<div class="hint" style="margin:-4px 0 6px 34px">Plantilla de la UKing según su manual. Si un color o un gobo no coincide, ajústalo en «🎨 Rueda y gobos». Pon la cabeza en modo DMX (A001, d001…) con la dirección indicada.</div>' : ''}`; }).join('') || '<div class="hint">Todavía no hay aparatos.</div>'}</div>
         ${bad.size ? '<div class="hint" style="color:var(--red)">⚠ Hay aparatos que se pisan los canales (o pasan del 512): cambia su dirección.</div>' : ''}
-        <div class="inline"><button type="button" data-a="add">+ Añadir aparato</button><button type="button" data-a="qxf">⬇ Importar de QLC+…</button><button type="button" data-a="customp">✎ Modelo propio…</button></div>
-        <div class="hint">Tus focos <b>LED36PAR</b>: en el foco pulsa MENU hasta <b>d001</b> (modo de 7 canales) y pon la dirección con UP/DOWN; el segundo foco en <b>d008</b>. Guarda con ENTER. Cabezas móviles y otros aparatos: «Importar de QLC+» abre la biblioteca de aparatos de QLC+ que ya tienes instalada.</div>`;
+        <div class="inline"><button type="button" data-a="add" class="danger">🔎 Añadir aparato por marca y modelo…</button><button type="button" data-a="customp">📋 Pegar la tabla del manual…</button><button type="button" data-a="qxf">⬇ Importar .qxf de QLC+…</button></div>
+        <div class="hint">Busca tu aparato por marca y modelo (biblioteca de ${'Open Fixture Library'} con cientos de modelos, más los de QLC+ si lo tienes instalado). Si no sale, copia la tabla de canales del manual y pégala: el programa reconoce cada canal. Tus focos <b>LED36PAR</b>: en el foco pulsa MENU hasta <b>d001</b> (7 canales) y pon la dirección con UP/DOWN; el segundo en <b>d008</b>.</div>`;
       const live = `
         <div class="hint">Lo que ajustes aquí es el <b>estado de reposo</b>: cómo quedan los aparatos cuando no hay ningún efecto. Se guarda con el proyecto.</div>
         <div class="dxlive">${C.fixtures.map(f => { const b = C.base[f.id] || {}; const mv = D.isMover(f); const sm = D.isSmoke(f); return `<div class="dxl" data-id="${f.id}" style="--rc:${f.color || '#bf190d'}">
@@ -201,7 +241,7 @@ export function createDmx(api) {
           <label>Color <input type="color" data-k="color" value="${b.color || '#ffffff'}"></label>`}
           ${mv ? `<div class="xy" title="Arrastra: izquierda/derecha = pan, arriba/abajo = tilt"><i style="left:${(b.pan ?? 0.5) * 100}%;top:${(1 - (b.tilt ?? 0.5)) * 100}%"></i></div><div class="hint">pan ${Math.round((b.pan ?? 0.5) * 100)}% · tilt ${Math.round((b.tilt ?? 0.5) * 100)}%</div>` : ''}
         </div>`; }).join('') || '<div class="hint">Añade antes tus aparatos en «Configurar».</div>'}</div>
-        <div class="inline"><button type="button" data-a="blackout">⚫ Todo a cero</button><button type="button" data-a="stopfx">⏹ Parar efectos DMX</button>${C.fixtures.some(D.isMover) ? '<button type="button" data-a="savepos">📍 Guardar posición de las cabezas…</button>' : ''}</div>
+        <div class="inline"><button type="button" data-a="blackout">⚫ Todo a cero</button><button type="button" data-a="stopfx">⏹ Parar efectos DMX</button>${C.fixtures.some(D.isMover) ? '<button type="button" class="danger" data-a="movers">🎯 Panel de cabezas móviles…</button><button type="button" data-a="savepos">📍 Guardar posición de las cabezas…</button>' : ''}<button type="button" data-a="myfx">🎛 Mis efectos de luz…</button></div>
         ${C.positions.length ? `<div class="hint">Posiciones guardadas: ${C.positions.map(p => `<span class="tag">📍 ${esc(p.name)} <a href="#" data-delpos="${p.id}" title="Borrar">✕</a></span>`).join(' ')}</div>` : ''}`;
       dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>🎛 <em>DMX</em> · focos, humo y cabezas móviles</header><div class="body">
         <div class="seg dxtabs"><button type="button" data-t="live" class="${tab === 'live' ? 'on' : ''}">🎚 En directo</button><button type="button" data-t="setup" class="${tab === 'setup' ? 'on' : ''}">⚙ Configurar</button></div>
@@ -219,7 +259,7 @@ export function createDmx(api) {
       q('#dxPort').onchange = saveCfg; q('#dxIp').onchange = saveCfg;
       q('[data-a=ports]').onclick = async () => { D.ports = await T().ports(); draw(); };
       q('[data-a=conn]').onclick = async () => { await saveCfg(); D.status = D.status.connected ? await T().disconnect() : await T().connect(); D.sync(); draw(); };
-      q('[data-a=add]').onclick = () => { const n = C.fixtures.length; C.fixtures.push({ id: api.uid(), name: 'Foco ' + (n + 1), profile: 'led36par-7', addr: nextAddr(), color: api.COLORS[(n + 3) % api.COLORS.length] }); save(); draw(); };
+      q('[data-a=add]').onclick = () => D.libraryDialog(() => draw());
       q('[data-a=qxf]').onclick = async () => {
         const r = await T().pickQxf(); if (!r) return; if (r.error) return api.status(r.error);
         try {
@@ -232,27 +272,14 @@ export function createDmx(api) {
           save(); draw(); api.status(`✔ Importado: ${d.model} (${m.channels.length} canales)`);
         } catch (e) { api.status('No se pudo importar: ' + e.message); }
       };
-      q('[data-a=customp]').onclick = () => customProfile();
+      q('[data-a=customp]').onclick = () => D.tableDialog(() => draw());
       for (const row of dlg.querySelectorAll('.dxrow')) {
         const f = C.fixtures[Number(row.dataset.i)];
         row.querySelectorAll('[data-k]').forEach(x => x.onchange = () => { f[x.dataset.k] = x.dataset.k === 'addr' ? Math.max(1, Math.min(512, Number(x.value) || 1)) : x.value; save(); draw(); });
         row.querySelector('[data-a=ident]').onclick = () => T().identify(f.id);
+        row.querySelector('[data-a=wheel]')?.addEventListener('click', () => D.wheelDialog(f, () => draw()));
         row.querySelector('[data-a=del]').onclick = () => { C.fixtures.splice(C.fixtures.indexOf(f), 1); delete C.base[f.id]; save(); draw(); };
       }
-    };
-    const customProfile = () => {
-      const d2 = document.createElement('dialog'); d2.className = 'modal'; let list = ['dimmer', 'red', 'green', 'blue'];
-      const rd = () => {
-        d2.innerHTML = `<form method="dialog" class="dlg"><header>✎ Modelo propio</header><div class="body"><div class="form"><label>Nombre</label><input type="text" id="cpName" value="Mi aparato">
-          ${list.map((r, i) => `<label>Canal ${i + 1}</label><div class="inline"><select data-i="${i}" style="flex:1">${Object.entries(D.info.roles).map(([k, v]) => `<option value="${k}" ${k === r ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select><button type="button" data-del="${i}">✕</button></div>`).join('')}
-          <label></label><button type="button" data-a="addc">+ Canal</button></div><div class="hint">Mira en el manual del aparato qué hace cada canal en el modo que vas a usar.</div></div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer></form>`;
-        d2.querySelectorAll('select[data-i]').forEach(s => s.onchange = () => { list[Number(s.dataset.i)] = s.value; });
-        d2.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { list.splice(Number(b.dataset.del), 1); rd(); });
-        d2.querySelector('[data-a=addc]').onclick = () => { list.push('other'); rd(); };
-      };
-      rd(); document.body.appendChild(d2);
-      d2.onclose = () => { if (d2.returnValue === 'ok' && list.length) { const id = 'own:' + api.uid(); C.custom[id] = { name: d2.querySelector('#cpName').value.trim() || 'Mi aparato', channels: list.map(r => ({ role: r })) }; save(); draw(); } d2.remove(); };
-      d2.showModal();
     };
     const bindLive = () => {
       for (const box of dlg.querySelectorAll('.dxl')) {
@@ -272,15 +299,114 @@ export function createDmx(api) {
       const q = (s) => dlg.querySelector(s);
       q('[data-a=blackout]').onclick = () => { for (const f of C.fixtures) { C.base[f.id] = {}; T().set(f.id, { reset: true }); } api.dirty(); draw(); };
       q('[data-a=stopfx]').onclick = () => D.stopAll();
+      q('[data-a=movers]')?.addEventListener('click', () => { dlg.close(); D.movers?.open(); });
+      q('[data-a=myfx]').onclick = () => api.effectsDialog?.();
       q('[data-a=savepos]')?.addEventListener('click', async () => {
         const name = await api.prompt('Nombre de la posición (por ejemplo «Puerta», «Público», «Techo»):', 'Posición ' + (C.positions.length + 1)); if (!name) return;
-        const fixtures = {}; for (const f of C.fixtures) if (D.isMover(f)) fixtures[f.id] = { pan: C.base[f.id]?.pan ?? 0.5, tilt: C.base[f.id]?.tilt ?? 0.5 };
+        const fixtures = {}; for (const f of C.fixtures) if (D.isMover(f)) { const b = C.base[f.id] || {}; fixtures[f.id] = { pan: b.pan ?? 0.5, tilt: b.tilt ?? 0.5, dim: b.dim ?? 1, color: b.color || '#ffffff', ...(b.gobo != null ? { gobo: b.gobo } : {}) }; }
         C.positions.push({ id: api.uid(), name, fixtures }); api.dirty(); draw(); api.status('📍 Posición guardada: úsala en botones DMX con «Posición».');
       });
       dlg.querySelectorAll('[data-delpos]').forEach(a => a.onclick = (e) => { e.preventDefault(); C.positions.splice(C.positions.findIndex(p => p.id === a.dataset.delpos), 1); api.dirty(); draw(); });
     };
     draw(); document.body.appendChild(dlg);
     dlg.onclose = () => { dlg.remove(); api.onChange?.(); };
+    dlg.showModal();
+  };
+  // ---------- Añadir aparatos: biblioteca por marca y modelo ----------
+  const addFixtures = (profileId, prof, name, count) => {
+    const C = cfg(); if (prof) C.custom[profileId] = prof;
+    for (let k = 0; k < count; k++) { const n = C.fixtures.length; C.fixtures.push({ id: api.uid(), name: count > 1 ? `${name} ${k + 1}` : name, profile: profileId, addr: nextAddr(), color: api.COLORS[(n + 3) % api.COLORS.length] }); }
+    api.dirty(); D.sync();
+  };
+  D.libraryDialog = (onDone) => {
+    const dlg = document.createElement('dialog'); dlg.className = 'modal';
+    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>🔎 Añadir <em>aparato</em> por marca y modelo</header><div class="body">
+      <div class="inline"><input type="search" id="libQ" placeholder="Escribe la marca o el modelo: uking, cabeza movil, par, humo, stairville…" style="flex:1" autofocus><label class="inline">cuántos <input type="number" id="libN" min="1" max="16" value="1" style="width:56px"></label></div>
+      <div id="libRes" class="list liblist"></div>
+      <div id="libPick"></div>
+      <div class="hint">Biblioteca: modelos incluidos, <b>Open Fixture Library</b> (gratuita, licencia MIT) y los aparatos de <b>QLC+</b> si está instalado en este PC. Muchas marcas de Amazon venden el mismo aparato con otro nombre: si no encuentras el tuyo, busca por tipo y vatios («spot 60w») o pega la tabla de canales del manual.</div>
+    </div><footer><button type="button" class="left" data-a="table">📋 Pegar la tabla del manual…</button><button value="cancel">Cerrar</button></footer></form>`;
+    document.body.appendChild(dlg);
+    const q = (x) => dlg.querySelector(x); let timer = 0;
+    const find = async () => {
+      const list = await T().libSearch(q('#libQ').value.trim());
+      q('#libRes').innerHTML = list.map((f, i) => `<div class="li" data-i="${i}"><b>${esc(f.maker)}</b> ${esc(f.model)} <span class="hint">${esc((f.cats || []).join(', '))}${f.modes.length ? ' · ' + f.modes.map(m => esc(m.name) + ' (' + m.n + ' can.)').join(' · ') : ''}</span></div>`).join('') || '<div class="hint">No hay resultados. Prueba con menos palabras o pega la tabla de canales del manual.</div>';
+      q('#libRes').querySelectorAll('[data-i]').forEach(el => el.onclick = () => pick(list[Number(el.dataset.i)]));
+    };
+    const pick = async (f) => {
+      const full = await T().libGet(f.id); if (!full || full.error) return api.status('No se pudo leer el aparato: ' + (full?.error || ''));
+      let modes = full.modes || [];
+      if (full.qxf) { try { const d = parseQxf(full.qxf); modes = d.modes.map(m => ({ name: m.name, channels: m.channels })); } catch (e) { return api.status('No se pudo leer: ' + e.message); } }
+      q('#libPick').innerHTML = `<h4>${esc(f.maker)} ${esc(f.model)}</h4><div class="hint">¿Qué modo tiene puesto el aparato? (en su pantalla o en el manual: «9CH», «11CH»…). En las cabezas móviles elige el de más canales: trae el movimiento fino y suave.</div>
+        <div class="inline" style="flex-wrap:wrap">${modes.map((m, i) => `<button type="button" data-m="${i}" ${i === modes.length - 1 ? 'class="danger"' : ''}>${esc(m.name)} · ${m.channels.length} canales</button>`).join('')}</div>
+        <div class="hint">${modes.map(m => `<b>${esc(m.name)}</b>: ${m.channels.map((c, k) => (k + 1) + ' ' + esc(D.info.roles[c.role] || c.role)).join(', ')}`).join('<br>')}</div>`;
+      q('#libPick').querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+        const m = modes[Number(b.dataset.m)]; const n = Math.max(1, Math.min(16, Number(q('#libN').value) || 1));
+        if (f.id.startsWith('tsl:')) addFixtures(f.id.slice(4), null, (f.maker !== 'Incluido' ? f.maker + ' ' : '') + f.model.split(' · ')[0], n);
+        else addFixtures((f.id + '#' + m.name).replace(/\s+/g, '-').toLowerCase(), { name: `${f.maker} ${f.model} · ${m.name}`, channels: m.channels }, f.model, n);
+        api.status(`✔ Añadido: ${f.maker} ${f.model} (${m.channels.length} canales)${n > 1 ? ' × ' + n : ''}. Pon en cada aparato la dirección que indica la lista.`);
+        dlg.close();
+      });
+      q('#libPick').scrollIntoView({ block: 'nearest' });
+    };
+    q('#libQ').oninput = () => { clearTimeout(timer); timer = setTimeout(find, 150); };
+    q('[data-a=table]').onclick = () => { dlg.close(); D.tableDialog(onDone); };
+    dlg.onclose = () => { dlg.remove(); onDone?.(); };
+    dlg.showModal(); find();
+  };
+  // Pegar la tabla de canales del manual («1 Pan», «CH2: Pan fino»…). Cada canal se puede corregir.
+  D.tableDialog = (onDone) => {
+    const dlg = document.createElement('dialog'); dlg.className = 'modal'; let list = []; let name = 'Mi cabeza móvil';
+    const draw = () => {
+      dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>📋 Aparato desde la <em>tabla de canales</em></header><div class="body">
+        <div class="hint">Copia del manual la tabla de canales del modo que vas a usar (una línea por canal: «1 Pan», «CH2 Pan fino», «3: Tilt»…) y pégala aquí. Si el manual es una foto, escríbela tal cual: el programa entiende español e inglés.</div>
+        <div class="form"><label>Nombre</label><input type="text" id="tbName" value="${esc(name)}">
+          <label>Tabla</label><textarea id="tbText" rows="7" placeholder="1 Pan\n2 Pan fino\n3 Tilt\n4 Tilt fino\n5 Velocidad pan/tilt\n6 Dimmer\n7 Estrobo\n8 Color\n9 Gobo\n10 Auto\n11 Reset"></textarea>
+          <label></label><button type="button" data-a="parse">🔍 Reconocer canales</button></div>
+        ${list.length ? `<div class="form">${list.map((c, i) => `<label>Canal ${i + 1}</label><div class="inline"><span class="hint" style="width:180px">${esc(c.name || '')}</span><select data-i="${i}" style="flex:1">${Object.entries(D.info.roles).map(([k, v]) => `<option value="${k}" ${k === c.role ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select><button type="button" data-del="${i}">✕</button></div>`).join('')}<label></label><button type="button" data-a="addc">+ Canal</button></div>` : ''}
+      </div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger" ${list.length ? '' : 'disabled'}>Añadir aparato</button></footer></form>`;
+      const q = (x) => dlg.querySelector(x);
+      q('#tbName').oninput = () => { name = q('#tbName').value; };
+      q('[data-a=parse]').onclick = async () => { const t = q('#tbText').value; list = (await T().libTable(t)).map(c => ({ role: c.role, name: c.name })); if (!list.length) api.status('No reconozco la tabla: pon una línea por canal empezando por su número.'); draw(); q('#tbText').value = t; };
+      dlg.querySelectorAll('select[data-i]').forEach(x => x.onchange = () => { list[Number(x.dataset.i)].role = x.value; });
+      dlg.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { list.splice(Number(b.dataset.del), 1); draw(); });
+      q('[data-a=addc]')?.addEventListener('click', () => { list.push({ role: 'other', name: '' }); draw(); });
+    };
+    draw(); document.body.appendChild(dlg);
+    dlg.onclose = () => {
+      if (dlg.returnValue === 'ok' && list.length) {
+        const chans2 = list.map(c => { const o = { role: c.role, name: c.name }; if (c.role === 'colorWheel') o.slots = D.info.profiles.find(p => p.id === 'uking50-11')?.channels.find(x => x.role === 'colorWheel')?.slots; if (c.role === 'gobo') o.slots = D.info.profiles.find(p => p.id === 'uking50-11')?.channels.find(x => x.role === 'gobo')?.slots; if (c.role === 'shutter') { o.open = 0; o.closed = 0; } return o; });
+        addFixtures('own:' + api.uid(), { name, channels: chans2, approx: chans2.some(c => c.slots) }, name, 1);
+        api.status('✔ Aparato añadido. Si tiene rueda de colores o gobos, ajusta sus valores en «🎨 Rueda y gobos».');
+      }
+      dlg.remove(); onDone?.();
+    };
+    dlg.showModal();
+  };
+  // Rueda de colores y gobos: valor DMX de cada hueco, con prueba en directo.
+  D.wheelDialog = (fx, onDone) => {
+    const C = cfg(); const src = D.profile(fx.profile); if (!src) return;
+    let pid = fx.profile; let prof = structuredClone(src);
+    if (!C.custom[pid]) { pid = 'own:' + api.uid(); prof.name = src.name + ' (ajustado)'; }
+    prof.channels = chans(prof);
+    const dlg = document.createElement('dialog'); dlg.className = 'modal';
+    const rows = (role) => { const ch = prof.channels.find(c => c.role === role); return ch?.slots ? ch.slots.map((s, i) => `<div class="inline"><button type="button" data-try="${role}:${i}" title="Probar">▶</button>${role === 'colorWheel' ? `<input type="color" data-c="${i}" value="${s.color || '#ffffff'}">` : ''}<input type="text" data-n="${role}:${i}" value="${esc(s.name)}" style="flex:1"><label class="inline">valor <input type="number" data-v="${role}:${i}" min="0" max="255" value="${s.v}" style="width:64px"></label></div>`).join('') : '<div class="hint">No tiene.</div>'; };
+    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>🎨 Rueda de colores y gobos · ${esc(fx.name)}</header><div class="body">
+      <div class="hint">Pulsa ▶ para que la cabeza ponga ese hueco. Si sale otro color o gobo, cambia el valor (en el manual vienen los tramos: «0–15 blanco, 16–31 rojo…»; pon un número del medio del tramo).</div>
+      <div class="cols2"><div><h4>Colores</h4>${rows('colorWheel')}</div><div><h4>Gobos</h4>${rows('gobo')}</div></div>
+    </div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer></form>`;
+    document.body.appendChild(dlg);
+    const read = () => { for (const role of ['colorWheel', 'gobo']) { const ch = prof.channels.find(c => c.role === role); ch?.slots?.forEach((s, i) => { s.v = Math.max(0, Math.min(255, Number(dlg.querySelector(`[data-v="${role}:${i}"]`).value) || 0)); s.name = dlg.querySelector(`[data-n="${role}:${i}"]`).value; if (role === 'colorWheel') { const c = dlg.querySelector(`[data-c="${i}"]`).value; s.color = /^#?ffffff$/i.test(c) ? null : c; } }); } };
+    dlg.querySelectorAll('[data-try]').forEach(b => b.onclick = () => {
+      read(); const [role, i] = b.dataset.try.split(':'); const k = prof.channels.findIndex(c => c.role === role);
+      T().set(fx.id, { dim: 1, raw: { [k]: prof.channels[k].slots[Number(i)].v } });
+    });
+    dlg.onclose = () => {
+      const k1 = prof.channels.findIndex(c => c.role === 'colorWheel'), k2 = prof.channels.findIndex(c => c.role === 'gobo');
+      T().set(fx.id, { raw: { [k1]: null, [k2]: null } });
+      if (dlg.returnValue === 'ok') { read(); C.custom[pid] = prof; fx.profile = pid; api.dirty(); D.sync(); api.status('🎨 Rueda y gobos guardados'); }
+      dlg.remove(); onDone?.();
+    };
     dlg.showModal();
   };
   return D;

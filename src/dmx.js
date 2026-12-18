@@ -95,8 +95,8 @@ class Dmx {
   tick() {
     const now = performance.now() / 1000;
     const runs = [...this.runs.values()];
-    const { uni, ended } = core.frame(this.fixtures, this.custom, this.base, runs, now, this.cap);
-    this.uni = uni;
+    const { uni, ended, states } = core.frame(this.fixtures, this.custom, this.base, runs, now, this.cap);
+    this.uni = uni; this.states = states;
     for (const r of ended) this.finish(r.id, r.restore !== false);
     if (!this.connected || this.sending) return;
     if (this.sock) { try { this.artnet(uni); this.frames++; } catch (e) { this.error = e.message; } return; }
@@ -113,8 +113,10 @@ class Dmx {
     const def = core.EFFECTS[o.effect]; if (!def) return { error: 'Efecto DMX desconocido: ' + o.effect };
     const fixtures = this.resolve(o.fixtures); if (!fixtures.length) return null;
     const p = core.params(o); const id = this.nextRun++;
-    const run = { id, effect: o.effect, fixtures, p, t0: performance.now() / 1000, kind: def.kind, restore: o.restoreAfter !== false };
+    const run = { id, effect: o.effect, fixtures, p, t0: performance.now() / 1000 - Math.max(0, Number(o.offset) || 0), kind: def.kind, restore: o.restoreAfter !== false };
     run.data = def.setup ? def.setup(p) : {};
+    // Cómo estaba cada aparato justo ahora: desde ahí sale el fundido (p.fade).
+    if (p.fade > 0) { const now = performance.now() / 1000; const cur = core.frame(this.fixtures, this.custom, this.base, [...this.runs.values()], now, 1).states; run.from = fixtures.map(f => cur.get(f) || null); }
     if (o.effect === 'live') p.live = () => run.live ?? 0;
     // Un efecto nuevo sustituye a los anteriores del mismo tipo de propiedad en esos aparatos
     // (salvo los «fijos», que se quedan debajo como en Hue).
@@ -131,16 +133,21 @@ class Dmx {
     if (Number(o.duration) > 0 && def.kind !== 'once' && o.effect !== 'fadeIn') setTimeout(() => this.finish(id, true), Number(o.duration) * 1000);
     return id;
   }
+  // El panel de cabezas móviles toma el control: se paran los efectos que usan esos aparatos.
+  release(ids) { const set = new Set((ids || []).map(String)); for (const r of [...this.runs.values()]) if (r.fixtures.some(f => set.has(f))) this.finish(r.id, false); return true; }
   live(id, v) { const r = this.runs.get(Number(id)); if (r) r.live = Number(v) || 0; return !!r; }
   finish(id, _restore) { if (!this.runs.delete(Number(id))) return; this.onEnded(Number(id)); }
   stop(id) { this.finish(id, true); }
   stopAll() { for (const id of [...this.runs.keys()]) this.finish(id, true); }
+  // Estado actual de cada aparato (para el panel de cabezas móviles y para grabar).
+  current() { const o = {}; for (const [id, st] of this.states || []) o[id] = { pan: st.pan, tilt: st.tilt, dim: st.dim, rgb: st.rgb, w: st.w, gobo: st.gobo }; return o; }
   // Panel en directo: cambia el estado base de un aparato (lo que se ve sin efectos).
   set(fixtureId, st) {
     const cur = this.base.get(fixtureId) || {}; const nxt = { ...cur };
     if (st.dim != null) nxt.dim = Math.max(0, Math.min(1, Number(st.dim)));
     if (st.color) { const p = core.params({ color: st.color }); nxt.rgb = p.rgb; nxt.w = p.w; }
-    for (const k of ['pan', 'tilt', 'smoke', 'ptSpeed']) if (st[k] != null) nxt[k] = Math.max(0, Math.min(1, Number(st[k])));
+    if (st.gobo != null) nxt.gobo = Math.max(0, Math.round(Number(st.gobo)) || 0);
+    for (const k of ['pan', 'tilt', 'smoke', 'ptSpeed', 'zoom']) if (st[k] != null) nxt[k] = Math.max(0, Math.min(1, Number(st[k])));
     if (st.raw) nxt.raw = { ...(cur.raw || {}), ...st.raw };
     if (st.reset) { this.base.delete(fixtureId); return true; }
     this.base.set(fixtureId, nxt); return true;
