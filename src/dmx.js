@@ -8,7 +8,6 @@ const core = require('./dmx-core');
 
 let SerialPort = null;
 function serial() { if (!SerialPort) { try { ({ SerialPort } = require('serialport')); } catch (e) { SerialPort = null; } } return SerialPort; }
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 class Dmx {
   constructor({ onLog = () => {}, onEnded = () => {}, onStatus = () => {} } = {}) {
@@ -32,7 +31,7 @@ class Dmx {
     if (custom) this.custom = custom || {};
     return this.status();
   }
-  status() { return { connected: this.connected, port: this.portName, driver: this.cfg.driver, error: this.error, frames: this.frames, running: [...this.runs.keys()], universe: Array.from(this.uni) }; }
+  status() { return { connected: this.connected, port: this.portName, driver: this.cfg.driver, error: this.error, frames: this.frames, fps: this.connected ? this.fps || 0 : 0, running: [...this.runs.keys()], universe: Array.from(this.uni) }; }
 
   async listPorts() {
     const SP = serial(); if (!SP) return [];
@@ -79,8 +78,10 @@ class Dmx {
       await new Promise((res, rej) => port.write(msg, e => e ? rej(e) : res()));
       return;
     }
+    // Pausa (break) de al menos 0,12 ms. Antes se esperaba con un temporizador de 1 ms, que en Windows
+    // puede tardar hasta 15 ms y bajaba mucho los cuadros por segundo (estrobos lentos y a saltos).
     await new Promise((res, rej) => port.set({ brk: true }, e => e ? rej(e) : res()));
-    await sleep(1);
+    const t0 = process.hrtime.bigint(); while (process.hrtime.bigint() - t0 < 120000n) { /* espera activa muy corta */ }
     await new Promise((res, rej) => port.set({ brk: false }, e => e ? rej(e) : res()));
     const buf = Buffer.alloc(513); Buffer.from(uni).copy(buf, 1);
     await new Promise((res, rej) => port.write(buf, e => e ? rej(e) : res()));
@@ -93,7 +94,11 @@ class Dmx {
     this.sock.send(b, 6454, this.cfg.artnetIp || '255.255.255.255');
   }
   tick() {
+    // Con la interfaz USB ocupada enviando el cuadro anterior no se calcula uno nuevo: así cada cuadro
+    // calculado es un cuadro que sale de verdad y los efectos rápidos (estrobo) no se saltan destellos.
+    if (this.port && this.connected && this.sending) return;
     const now = performance.now() / 1000;
+    const sec = Math.floor(now); if (sec !== this._sec) { this.fps = this.frames - (this._f0 || 0); this._f0 = this.frames; this._sec = sec; }
     const runs = [...this.runs.values()];
     const { uni, ended, states } = core.frame(this.fixtures, this.custom, this.base, runs, now, this.cap);
     this.uni = uni; this.states = states;

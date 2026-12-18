@@ -1478,7 +1478,7 @@ const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty
   prompt: askText, choose: async (msg, opts) => { const r = await window.tsl.confirm({ message: msg, buttons: [...opts, 'Cancelar'] }); return r >= 0 && r < opts.length ? r : null; },
   onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
   // «Mis efectos de luz» son los mismos para Hue y DMX (v0.18).
-  customOf: (ref) => lights.customOf(ref), effectsDialog: () => effectsDialog(),
+  customOf: (ref) => lights.customOf(ref), effectsDialog: () => effectsDialog(), openManual: (go) => openManual('', go),
   customList: () => [...(state.project.hueEffects || []).map(e => ({ id: 'custom:' + e.id, label: '🎛 ' + e.name })), ...state.library.map(e => ({ id: 'lib:' + e.id, label: '⭐ ' + e.name }))] });
 dmx.movers = createMovers({ esc, status: (m) => status(m), dirty: () => dirty(), uid, prompt: askText, render: () => render(), findItem,
   sounds: () => allItems().filter(i => i.type === 'sound' && i.file), play: (it) => playItem(it), stopItem: (id) => stopItem(id, 0.3), isPlaying: (id) => engine.isPlaying(id),
@@ -3246,7 +3246,7 @@ async function relinkDialog() {
 
 // ---------------- Manual con buscador ----------------
 let manualMod = null;
-async function openManual(query = '') {
+async function openManual(query = '', go = '') {
   manualMod ||= await import('./manual.js');
   const el = $('#manual'); el.hidden = false;
   const S = manualMod.SECTIONS;
@@ -3273,6 +3273,7 @@ async function openManual(query = '') {
     toc.querySelectorAll('[data-go]').forEach(a => a.onclick = (e) => { e.preventDefault(); $('#man-' + a.dataset.go, art)?.scrollIntoView({ behavior: 'smooth' }); });
   };
   q.oninput = show; show(); q.focus();
+  if (go) requestAnimationFrame(() => $('#man-' + go, art)?.scrollIntoView());
   $('[data-a=close]', el).onclick = closeManual;
   $('[data-a=about]', el).onclick = () => { closeManual(); about(); };
 }
