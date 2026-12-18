@@ -221,10 +221,21 @@ const EFFECTS = {
     for (let k = 0; k < 400; k++) { const long = r() < 0.4; bolts.push({ t, plan: boltPlan(r, long), who: r() }); t += (1.5 + r() * 6) / (p.speed || 1); }
     return { bolts };
   }, at: (t, i, n, p, d) => { let v = 0; for (const b of d.bolts) { if (b.t > t) break; if (t - b.t < b.plan.end && (n < 2 || b.who > 0.3 || (Math.floor(b.who * 10) % n) === i)) v = Math.max(v, boltAt(b.plan, t - b.t)); } return { dim: v * p.intensity, rgb: COLD, w: 255 }; } },
-  strobe: { label: '✴ Estrobo', kind: 'loop', group: 'strobe', at: (t, i, n, p) => {
-    const rate = Math.max(0.5, Math.min(25, p.rate || 10)); const ph = (t * rate) % 1;
-    if (p.count > 0 && t * rate >= p.count) return null;
-    return { dim: ph < 0.35 ? p.intensity : 0, rgb: p.rgb, w: p.w };
+  // Estrobo «cuadro a cuadro»: cada destello sale como mínimo en un cuadro DMX encendido y otro apagado,
+  // así nunca se pierde ninguno aunque la interfaz envíe pocos cuadros por segundo. Si el ritmo pedido
+  // es más rápido de lo que da la interfaz, los destellos salen tan seguidos como se puede, pero salen todos.
+  strobe: { label: '✴ Estrobo', kind: 'loop', group: 'strobe', setup: () => ({ k: 0, on: false, n: 0, since: 0, next: 0, lastT: null }), at: (t, i, n, p, d) => {
+    const rate = Math.max(0.5, Math.min(25, p.rate || 10)); const per = 1 / rate; const onDur = per * 0.4;
+    if (t !== d.lastT) {
+      d.lastT = t;
+      if (d.on) { if (d.n >= 1 && t - d.since >= onDur) { d.on = false; d.since = t; d.n = 0; } }
+      else if (!(p.count > 0 && d.k >= p.count) && t >= d.next && (d.k === 0 || d.n >= 1)) {
+        d.on = true; d.since = t; d.n = 0; d.k++; d.next = Math.max(d.next + per, t + per * 0.5);
+      }
+      d.n++;
+    }
+    if (!d.on && p.count > 0 && d.k >= p.count) return null;
+    return { dim: d.on ? p.intensity : 0, rgb: p.rgb, w: p.w };
   } },
   flicker: { label: '💡 Fallo eléctrico (parpadeo)', kind: 'loop', group: 'terror', setup: (p) => ({ r: rng(p.seed), seq: [] }),
     at: (t, i, n, p, d) => { const slot = Math.floor(t * 12 * (p.speed || 1)); const v = ((Math.sin(slot * 12.9898 + i * 78.233) * 43758.5453) % 1 + 1) % 1; return { dim: (v < 0.35 ? 0.05 : v < 0.5 ? 0.4 : 1) * p.intensity, rgb: p.rgb, w: p.w }; } },

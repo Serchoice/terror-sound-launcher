@@ -52,7 +52,7 @@ export function parseQxf(text) {
 export function createDmx(api) {
   const D = { info: { effects: [], profiles: [], roles: {} }, owners: new Map(), status: { connected: false }, ports: [] };
   const esc = api.esc;
-  const cfg = () => { const p = api.state.project; p.dmx ||= {}; p.dmx.fixtures ||= []; p.dmx.custom ||= {}; p.dmx.positions ||= []; p.dmx.base ||= {}; p.dmx.cal ||= {}; p.dmx.tracks ||= []; return p.dmx; };
+  const cfg = () => { const p = api.state.project || {}; p.dmx ||= {}; p.dmx.fixtures ||= []; p.dmx.custom ||= {}; p.dmx.positions ||= []; p.dmx.base ||= {}; p.dmx.cal ||= {}; p.dmx.tracks ||= []; return p.dmx; };
   D.cfg = cfg;
   D.init = async () => {
     if (!T()) return;
@@ -68,7 +68,7 @@ export function createDmx(api) {
   D.isMover = (fx) => chans(D.profile(fx.profile)).some(c => c.role === 'pan' || c.role === 'tilt');
   D.isSmoke = (fx) => chans(D.profile(fx.profile)).some(c => c.role === 'smoke');
   D.hasFixtures = () => cfg().fixtures.length > 0;
-  D.statusHtml = () => D.status.connected ? `<b style="color:#3fbf5f">● Conectada</b> · ${esc(D.status.port || '')}` : `<b style="color:var(--red)">● Sin conectar</b>${D.status.error ? ' · ' + esc(D.status.error) : ''}`;
+  D.statusHtml = () => D.status.connected ? `<b style="color:#3fbf5f">● Conectada</b> · ${esc(D.status.port || '')}${D.status.fps ? ` · <span title="Cuadros DMX que salen por segundo. Con 25 o más, los estrobos rápidos salen bien.">${D.status.fps} cuadros/s</span>` : ''}` : `<b style="color:var(--red)">● Sin conectar</b>${D.status.error ? ' · ' + esc(D.status.error) : ''}`;
 
   // ---------- Qué aparatos ----------
   // 'all', 'room:<id>', 'room:@' (la sala del botón) o ids de aparatos.
@@ -160,8 +160,10 @@ export function createDmx(api) {
     <label>Efecto</label><select name="dxEffect">${D.effectOptions(c.effect || (withStop ? '' : 'color'), { withEmpty: withStop ? '— sin luz DMX —' : '' })}</select>
     <label class="dx dx-on">Aparatos</label><div class="inline dx dx-on"><select name="dxFix" style="flex:1">${D.fixtureOptions(c.fixtures, { self: withStop })}</select><button type="button" data-a="dxmulti">Elegir varios…</button></div>
     <label class="dx dx-color">Color</label><div class="inline dx dx-color"><input type="color" name="dxColor" value="${c.color || '#ff0000'}"><span class="hint">blanco puro = también el LED blanco del foco</span></div>
-    <label class="dx dx-on">Intensidad · velocidad</label><div class="inline dx dx-on"><input type="range" name="dxInt" min="1" max="100" value="${c.intensity ?? 100}" style="flex:1"> <span class="hint">vel.</span><input type="number" name="dxSpeed" min="0.1" max="5" step="any" value="${c.speed ?? 1}" style="width:64px"></div>
-    <label class="dx dx-strobe">Estrobo</label><div class="inline dx dx-strobe"><input type="number" name="dxRate" min="0.5" max="25" step="any" value="${c.rate ?? 10}" style="width:70px"> destellos por segundo · <input type="number" name="dxCount" min="0" step="1" value="${c.count ?? 0}" style="width:64px"> veces <span class="hint">(0 = sin parar)</span></div>
+    <label class="dx dx-int">Intensidad</label><div class="inline dx dx-int"><input type="range" name="dxInt" min="1" max="100" value="${c.intensity ?? 100}" style="flex:1"><span class="hint" data-v="dxInt" style="width:40px;text-align:right">${c.intensity ?? 100}%</span></div>
+    <label class="dx dx-speed">Velocidad</label><div class="inline dx dx-speed"><input type="number" name="dxSpeed" min="0.1" max="5" step="any" value="${c.speed ?? 1}" style="width:64px"><span class="hint">× (1 = normal, 2 = el doble de rápido, 0,5 = la mitad)</span></div>
+    <label class="dx dx-strobe">Estrobo</label><div class="inline dx dx-strobe"><input type="number" name="dxRate" min="0.5" max="25" step="any" value="${c.rate ?? 10}" style="width:70px"> destellos por segundo · <input type="number" name="dxCount" min="0" step="1" value="${c.count ?? 0}" style="width:64px"> destellos en total <span class="hint">(0 = sin parar)</span></div>
+    <label class="dx dx-strobe"></label><div class="hint dx dx-strobe">Ejemplo: 4 destellos muy seguidos = 15 destellos por segundo y 4 en total. El ritmo máximo real depende de la interfaz USB (lo ves en 🎛 DMX › Configurar, «cuadros/s»): con unos 30 cuadros/s llega a unos 15 destellos por segundo. Si pides más, salen todos igualmente, lo más seguidos posible. Aquí no se usa «Velocidad».</div>
     <label class="dx dx-smoke">Humo</label><div class="inline dx dx-smoke"><input type="number" name="dxSmoke" min="1" max="100" value="${c.smoke ?? 100}" style="width:70px"> % durante <input type="number" name="dxSmokeS" min="0.2" step="any" value="${c.duration || 3}" style="width:70px"> s</div>
     <label class="dx dx-scene">Escena</label><div class="inline dx dx-scene"><select name="dxScene" style="flex:1">${cfg().positions.length ? '' : '<option value="">(guarda antes una escena en 🎯 Cabezas móviles)</option>'}${cfg().positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>🎬 ${esc(p.name)}</option>`).join('')}</select> fundido <input type="number" name="dxFade" min="0" max="60" step="any" value="${c.fade ?? 1}" style="width:64px"> s</div>
     <label class="dx dx-track">Grabación</label><div class="inline dx dx-track"><select name="dxTrack" style="flex:1">${cfg().tracks.map(t => `<option value="${t.id}" ${t.id === c.trackId ? 'selected' : ''}>⏺ ${esc(t.name)} (${Math.round(t.dur)} s)</option>`).join('') || '<option value="">(graba antes un movimiento en 🎯 Cabezas móviles)</option>'}</select><label class="inline"><input type="checkbox" name="dxLoop" ${c.loop ? 'checked' : ''}> en bucle</label></div>
@@ -175,10 +177,13 @@ export function createDmx(api) {
       const e = f.dxEffect.value; const g = groupOf(e); const k = kindOf(e);
       if (!e) { dlg.querySelectorAll('.dx').forEach(x => { x.style.display = 'none'; }); return; }
       const mv = g === 'move' && !['scene', 'track'].includes(e);
-      const show = { 'dx-on': true, 'dx-color': g !== 'smoke' && g !== 'custom' && !['off', 'scene', 'track'].includes(e) && !['fire', 'police', 'rainbow', 'flashShort', 'flashLong', 'storm'].includes(e), 'dx-strobe': e === 'strobe', 'dx-smoke': g === 'smoke', 'dx-move': mv, 'dx-scene': e === 'scene', 'dx-track': e === 'track', 'dx-dur': g !== 'smoke' && k !== 'once' && e !== 'scene' };
+      const SPEED = ['storm', 'flicker', 'pulse', 'breathe', 'fire', 'police', 'chase', 'rainbow', 'circle', 'eight', 'sweep', 'searchlight'];
+      const show = { 'dx-int': g !== 'smoke' && !['off', 'track'].includes(e), 'dx-speed': SPEED.includes(e) || g === 'custom',
+        'dx-on': true, 'dx-color': g !== 'smoke' && g !== 'custom' && !['off', 'scene', 'track'].includes(e) && !['fire', 'police', 'rainbow', 'flashShort', 'flashLong', 'storm'].includes(e), 'dx-strobe': e === 'strobe', 'dx-smoke': g === 'smoke', 'dx-move': mv, 'dx-scene': e === 'scene', 'dx-track': e === 'track', 'dx-dur': g !== 'smoke' && k !== 'once' && e !== 'scene' };
       dlg.querySelectorAll('.dx').forEach(x => { x.style.display = [...x.classList].filter(c => c.startsWith('dx-')).some(c => show[c]) ? '' : 'none'; });
     };
     f.dxEffect.onchange = sync; sync();
+    f.dxInt.oninput = () => { const v = dlg.querySelector('[data-v=dxInt]'); if (v) v.textContent = f.dxInt.value + '%'; };
     dlg.querySelector('[data-a=dxmulti]').onclick = () => D.pickFixtures(f.dxFix.value === 'all' ? ['all'] : f.dxFix.value.split(','), (ids) => { f.dxFix.innerHTML = D.fixtureOptions(ids); });
     return () => {
       const e = f.dxEffect.value; const g = groupOf(e); const v = f.dxFix.value;
@@ -231,7 +236,7 @@ export function createDmx(api) {
           ${chans(D.profile(f.profile)).some(c => c.slots?.length) ? '<button type="button" data-a="wheel" title="Ajustar los valores de la rueda de colores y los gobos">🎨 Rueda y gobos</button>' : ''}<button type="button" data-a="ident" title="El aparato parpadea en blanco 3 segundos">👁 Identificar</button><button type="button" data-a="del" title="Quitar">🗑</button></div>
           ${D.profile(f.profile)?.approx ? '<div class="hint" style="margin:-4px 0 6px 34px">Plantilla de la UKing según su manual. Si un color o un gobo no coincide, ajústalo en «🎨 Rueda y gobos». Pon la cabeza en modo DMX (A001, d001…) con la dirección indicada.</div>' : ''}`; }).join('') || '<div class="hint">Todavía no hay aparatos.</div>'}</div>
         ${bad.size ? '<div class="hint" style="color:var(--red)">⚠ Hay aparatos que se pisan los canales (o pasan del 512): cambia su dirección.</div>' : ''}
-        <div class="inline"><button type="button" data-a="add" class="danger">🔎 Añadir aparato por marca y modelo…</button><button type="button" data-a="customp">📋 Pegar la tabla del manual…</button><button type="button" data-a="qxf">⬇ Importar .qxf de QLC+…</button></div>
+        <div class="inline"><button type="button" data-a="add" class="danger">🔎 Añadir aparato por marca y modelo…</button><button type="button" data-a="howto" title="Paso a paso: menú del foco, cables, interfaz y alta en el programa">📖 Cómo montar los focos LED36PAR</button><button type="button" data-a="customp">📋 Pegar la tabla del manual…</button><button type="button" data-a="qxf">⬇ Importar .qxf de QLC+…</button></div>
         <div class="hint">Busca tu aparato por marca y modelo (biblioteca de ${'Open Fixture Library'} con cientos de modelos, más los de QLC+ si lo tienes instalado). Si no sale, copia la tabla de canales del manual y pégala: el programa reconoce cada canal. Tus focos <b>LED36PAR</b>: en el foco pulsa MENU hasta <b>d001</b> (7 canales) y pon la dirección con UP/DOWN; el segundo en <b>d008</b>.</div>`;
       const live = `
         <div class="hint">Lo que ajustes aquí es el <b>estado de reposo</b>: cómo quedan los aparatos cuando no hay ningún efecto. Se guarda con el proyecto.</div>
@@ -260,6 +265,7 @@ export function createDmx(api) {
       q('[data-a=ports]').onclick = async () => { D.ports = await T().ports(); draw(); };
       q('[data-a=conn]').onclick = async () => { await saveCfg(); D.status = D.status.connected ? await T().disconnect() : await T().connect(); D.sync(); draw(); };
       q('[data-a=add]').onclick = () => D.libraryDialog(() => draw());
+      q('[data-a=howto]').onclick = () => { dlg.close(); api.openManual?.('led36par'); };
       q('[data-a=qxf]').onclick = async () => {
         const r = await T().pickQxf(); if (!r) return; if (r.error) return api.status(r.error);
         try {
@@ -309,7 +315,9 @@ export function createDmx(api) {
       dlg.querySelectorAll('[data-delpos]').forEach(a => a.onclick = (e) => { e.preventDefault(); C.positions.splice(C.positions.findIndex(p => p.id === a.dataset.delpos), 1); api.dirty(); draw(); });
     };
     draw(); document.body.appendChild(dlg);
-    dlg.onclose = () => { dlg.remove(); api.onChange?.(); };
+    // Estado y cuadros por segundo al día mientras la ventana está abierta.
+    const poll = setInterval(async () => { const el = dlg.querySelector('#dmxState'); if (!el) return; D.status = await T().status(); el.innerHTML = D.statusHtml(); }, 1000);
+    dlg.onclose = () => { clearInterval(poll); dlg.remove(); api.onChange?.(); };
     dlg.showModal();
   };
   // ---------- Añadir aparatos: biblioteca por marca y modelo ----------

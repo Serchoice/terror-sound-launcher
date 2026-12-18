@@ -11,8 +11,23 @@ assert.deepStrictEqual([...u.slice(0, 14)], [255, 255, 0, 0, 0, 0, 0, 255, 255, 
 u = core.frame(fx, {}, new Map(), [run('color', { color: '#ffffff', intensity: 50 })], 1).uni;
 assert.deepStrictEqual([...u.slice(0, 5)], [128, 255, 255, 255, 255]);
 // Estrobo a 10 Hz: encendido y apagado alternan.
-const st = [0.01, 0.06].map(t => core.frame(fx, {}, new Map(), [run('strobe', { rate: 10 })], t).uni[0]);
+const sr = run('strobe', { rate: 10 });
+const st = [0.01, 0.06].map(t => core.frame(fx, {}, new Map(), [sr], t).uni[0]);
 assert.deepStrictEqual(st, [255, 0]);
+// Estrobo de 4 destellos con una interfaz lenta (12 cuadros/s) y 25 destellos/s pedidos: salen los 4, seguidos, sin perder ninguno.
+{
+  const r4 = run('strobe', { rate: 25, count: 4 }); const seq = []; let ended = false;
+  for (let f = 0; f < 30 && !ended; f++) { const o = core.frame(fx, {}, new Map(), [r4], f / 12); seq.push(o.uni[0] ? 1 : 0); ended = o.ended.includes(r4); }
+  const flashes = seq.join('').split(/0+/).filter(Boolean).length;
+  assert.strictEqual(flashes, 4, 'cuatro destellos: ' + seq.join(''));
+  assert.ok(seq.length <= 10, 'seguidos: ' + seq.join(''));
+}
+// A 40 cuadros/s y 10 destellos/s, 3 destellos duran unos 0,3 s.
+{
+  const r3 = run('strobe', { rate: 10, count: 3 }); let f = 0, on = 0, prev = 0;
+  for (; f < 200; f++) { const o = core.frame(fx, {}, new Map(), [r3], f / 40); const v = o.uni[0] ? 1 : 0; if (v && !prev) on++; prev = v; if (o.ended.includes(r3)) break; }
+  assert.strictEqual(on, 3); assert.ok(f / 40 < 0.35, 'duración ' + f / 40);
+}
 // Relámpago corto: se enciende y acaba solo.
 const r = run('flashShort', { seed: 7 });
 assert.ok(core.frame(fx, {}, new Map(), [r], 0.02).uni[0] > 200);
