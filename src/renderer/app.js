@@ -1921,7 +1921,11 @@ function bindHue(dlg) {
   f.hueEffect.addEventListener('change', syncStrobe); syncMode();
   $('[data-a=huefx]', dlg).onclick = () => effectsDialog(() => { const v = f.hueEffect.value; f.hueEffect.innerHTML = effectOptions(v, f.hueEffect.querySelector('option[value=""]') ? '— sin luz —' : ''); });
   $('[data-a=huemulti]', dlg).onclick = () => {
-    if (!lights.list.length) { status('No hay luces Hue: vincula el puente en 💡 Luces › Philips Hue.'); return; }
+    if (!lights.list.length) {
+      const msg = 'No hay luces Hue: vincula el puente en 💡 Luces › Philips Hue.'; status(msg);
+      if (!dlg.querySelector('.multi-none')) { const n = document.createElement('div'); n.className = 'hint multi-none'; n.style.cssText = 'color:var(--orange);grid-column:2'; n.textContent = '⚠ ' + msg; f.hueLights.parentElement.after(n); }
+      return;
+    }
     const cur = f.hueLights.value.split(',');
     const box = document.createElement('div'); box.className = 'multi-pop';
     box.innerHTML = lights.list.map(l => `<label class="inline"><input type="checkbox" value="${l.id}" ${cur.includes(l.id) || cur[0] === 'all' ? 'checked' : ''}> ${esc(l.name)}</label>`).join('') + '<button type="button">Aceptar</button>';
@@ -3120,6 +3124,7 @@ function normalLights() {
     if (useDmx) { const d = dmx.fromHue({ ...cfg, mode: cfg.hueMode, dmxIntensity: cfg.dmxIntensity ?? cfg.intensity }); if (d) dmx.start('__normal', { ...d, duration: 0, fixtures: cfg.dmxFixtures?.length ? cfg.dmxFixtures : ['all'] }); }
     status('💡 Luces normales: ' + normalLabel(cfg));
   } else status('💡 Luces normales');
+  if (tg !== 'hue' && !dmx.hasFixtures()) status('⚠ Luces normales: este proyecto no tiene focos DMX. Añádelos en 💡 Luces › DMX › Configurar.');
 }
 function normalLightsDialog(onDone) {
   const dlg = document.createElement('dialog'); dlg.className = 'modal';
@@ -3128,13 +3133,31 @@ function normalLightsDialog(onDone) {
     <label>Qué luces</label><select id="nlTargets"><option value="both" ${normalTargets(cfg) === 'both' ? 'selected' : ''}>Hue y DMX</option><option value="hue" ${normalTargets(cfg) === 'hue' ? 'selected' : ''}>Solo Philips Hue</option><option value="dmx" ${normalTargets(cfg) === 'dmx' ? 'selected' : ''}>Solo DMX</option></select>
     <label>Al pulsarlo</label><select id="nlMode"><option value="restore" ${cfg.nlMode !== 'custom' ? 'selected' : ''}>Parar los efectos y dejar las luces como estaban</option><option value="custom" ${cfg.nlMode === 'custom' ? 'selected' : ''}>Parar los efectos y poner esta luz:</option></select>
     <div class="full nl-custom" style="display:contents">${hueFields({ effect: 'normal', intensity: 100, ...cfg, ...(cfg.effect ? {} : { effect: 'normal' }) })}</div>
+    <label></label><div class="hint" id="nlWarn" style="color:var(--orange)"></div>
     <label>Al abrir</label><label class="inline"><input type="checkbox" id="nlOpen" ${cfg.onOpen !== false ? 'checked' : ''}> Ponerlas automáticamente al abrir el programa o este proyecto</label>
     <label></label><div class="hint">Elige un ambiente o efecto, o «🎨 Color fijo elegido» con el color e intensidad que quieras. En DMX se pone el mismo color o efecto en los aparatos de «También en DMX» (todos si no eliges) con su intensidad. Vale para el botón «💡 Luces normales» del panel derecho, el del panel de luces y el del móvil.</div>
   </div></div><footer><button type="button" class="left" data-a="try">▶ Probar</button><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer></form>`;
   document.body.appendChild(dlg);
   const get = bindHue(dlg);
-  const sync = () => dlg.querySelectorAll('.nl-custom select, .nl-custom input, .nl-custom button').forEach(x => { x.disabled = dlg.querySelector('#nlMode').value !== 'custom'; });
-  dlg.querySelector('#nlMode').onchange = sync; sync();
+  const f = dlg.querySelector('form'), nlMode = dlg.querySelector('#nlMode'), nlTg = dlg.querySelector('#nlTargets');
+  const row = (el) => el ? [el.closest('.inline') || el, (el.closest('.inline') || el).previousElementSibling] : [];
+  const sync = () => {
+    const tg = nlTg.value, custom = nlMode.value === 'custom';
+    // Los campos de la luz siempre se pueden tocar: al tocarlos se elige «poner esta luz».
+    dlg.querySelectorAll('.nl-custom > *').forEach(x => { x.style.opacity = custom ? '' : '.55'; });
+    row(f.hueLights).forEach(x => { if (x) x.style.display = tg === 'dmx' ? 'none' : ''; });
+    if (f.hueDmx) { const [d, l] = row(f.hueDmx); d.style.display = l.style.display = tg === 'hue' ? 'none' : ''; l.textContent = tg === 'dmx' ? 'Focos DMX' : 'También en DMX'; if (tg === 'hue') dlg.querySelectorAll('.hue-dmxint').forEach(x => { x.style.display = 'none'; }); else f.hueDmx.dispatchEvent(new Event('change')); }
+    const w = [];
+    if (tg !== 'hue' && !dmx.hasFixtures()) w.push('⚠ Este proyecto no tiene focos DMX: añádelos en 💡 Luces › DMX › Configurar (los aparatos DMX se guardan en cada proyecto).');
+    if (tg !== 'dmx' && !lights.paired) w.push('⚠ Philips Hue no está vinculado: vincúlalo en 💡 Luces › Philips Hue.');
+    if (!custom) w.push('Ahora el botón solo para los efectos. Si cambias algo de la luz de arriba, pasa a «poner esta luz».');
+    dlg.querySelector('#nlWarn').textContent = w.join(' ');
+  };
+  const toCustom = (e) => { if (e.target.closest('.nl-custom') && nlMode.value !== 'custom') { nlMode.value = 'custom'; sync(); } };
+  dlg.querySelector('.nl-custom').addEventListener('click', (e) => { if (e.target.closest('button')) toCustom(e); });
+  dlg.querySelector('.nl-custom').addEventListener('change', toCustom);
+  dlg.querySelector('.nl-custom').addEventListener('input', toCustom);
+  nlMode.onchange = sync; nlTg.onchange = sync; sync();
   const collect = () => { const h = get(); delete h.stopWithSound; delete h.hold; const dx = h.dmxAlso; delete h.dmxAlso; const hueMode = h.mode; delete h.mode; return { ...h, hueMode, mode: dlg.querySelector('#nlMode').value, targets: dlg.querySelector('#nlTargets').value, dmxFixtures: dx?.length ? dx : undefined, onOpen: dlg.querySelector('#nlOpen').checked }; };
   dlg.querySelector('[data-a=try]').onclick = () => { const prev = state.project.settings.normalLights; state.project.settings.normalLights = collect(); normalLights(); state.project.settings.normalLights = prev; };
   dlg.onclose = () => {
