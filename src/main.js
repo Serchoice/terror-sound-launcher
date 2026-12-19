@@ -5,7 +5,9 @@ const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
 const { fitBounds } = require('./window-fit');
-const { RemoteServer } = require('./remote-server');
+const { RemoteServer, lanAddresses } = require('./remote-server');
+const { SustoServer, newToken } = require('./susto-server');
+const QRCode = require('qrcode');
 const { StreamDeckServer } = require('./streamdeck-server');
 const { MediaConverter, needsConversion } = require('./media');
 const { HueBridge, effectList } = require('./hue');
@@ -99,6 +101,10 @@ function createWindow() {
   if (saved && saved.maximized) win.maximize();
   win.once('ready-to-show', () => { keepOnScreen(); win.show(); });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Ventanas nuevas: solo la hoja en blanco para imprimir las tarjetas QR (sin acceso al programa).
+  win.webContents.setWindowOpenHandler(({ url }) => (url === 'about:blank' || url === ''
+    ? { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, title: 'Tarjetas QR', webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true } } }
+    : (/^https?:/.test(url) && shell.openExternal(url), { action: 'deny' })));
 
   win.on('moved', keepOnScreen);
   win.on('resized', keepOnScreen);
@@ -774,6 +780,7 @@ async function depsStatus() {
       { id: 'sdapp', name: 'Aplicación Stream Deck (Elgato)', why: 'Solo si tienes un Stream Deck: es el programa de Elgato para configurarlo.', installed: !!sdApp, recommended: false },
       { id: 'sdplugin', name: 'Plugin de Stream Deck', why: 'Lanzar botones, volumen y luces desde un Stream Deck.', installed: !!plugVer && (!bundled || bundled === '?' || plugVer === bundled), update: !!plugVer && bundled && bundled !== '?' && plugVer !== bundled, needs: sdApp ? '' : 'sdapp', available: !!sdPluginFile(), recommended: !!sdApp },
       { id: 'ftdi', name: 'Controlador de la interfaz DMX USB (FTDI)', why: 'Solo si usas focos DMX con un cable USB-DMX (DSD TECH, Enttec Open DMX…). Windows suele instalarlo solo al enchufar el cable.', installed: (await dmx.listPorts()).some(p => p.ftdi), recommended: false },
+      { id: 'tailscale', name: 'Tailscale', why: 'Opcional: usar el mando del móvil sin la wifi del local (con datos) y abrir los botones de susto por persona a Internet.', installed: !!tailscaleExe(), recommended: false },
       { id: 'vbcable', name: 'Cable virtual (VB-Cable)', why: 'Opcional: una salida de audio virtual para mandar el sonido de la app a otro programa (OBS, grabación, videollamada).', installed: vbCableInstalled(), recommended: false, admin: true },
     ],
   };
@@ -804,6 +811,7 @@ ipcMain.handle('deps-install', async (_e, id) => {
     const err = await shell.openPath(f); return { ok: !err, error: err, confirm: true };
   }
   if (id === 'vbcable') return installVbCable();
+  if (id === 'tailscale') { const ok = await winget('Tailscale.Tailscale'); if (!ok) shell.openExternal('https://tailscale.com/download/windows'); return { ok, web: !ok }; }
   if (id === 'ftdi') { shell.openExternal('https://ftdichip.com/drivers/vcp-drivers/'); return { ok: false, web: true }; }
   return { ok: false, error: 'desconocido' };
 });
@@ -879,6 +887,61 @@ ipcMain.on('remote-status', (_e, st) => { remote.setStatus(st); sdServer.setStat
 ipcMain.on('remote-send', (_e, msg) => remote.broadcast(msg));
 ipcMain.on('remote-images', (_e, map) => remote.setImages(map));
 
+// ---------- Botones de susto por persona (v0.19) ----------
+// Servidor aparte (8092) con una página de un solo botón por enlace. Ver src/susto-server.js.
+const susto = new SustoServer({ onTrigger: (l) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', { cmd: 'trigger', id: l.itemId, button: 'left', from: '📲 ' + (l.person || l.label || 'Enlace') }); } });
+const SUSTO_PORT = Number(process.env.TSL_SUSTO_PORT) || 8092;
+ipcMain.handle('susto-token', () => newToken());
+ipcMain.handle('susto-set', async (_e, list) => {
+  susto.setLinks(list);
+  const want = (list || []).some(l => l && l.on !== false);
+  if (want) await susto.start(SUSTO_PORT); else await susto.stop();
+  return { running: susto.running, port: susto.port, error: susto.error };
+});
+ipcMain.handle('susto-info', async () => ({ running: susto.running, port: susto.port, error: susto.error,
+  networks: lanAddresses().map(a => ({ address: a.address, name: a.name })), presses: susto.presses.slice(0, 10) }));
+ipcMain.handle('qr', async (_e, text) => QRCode.toDataURL(String(text || ''), { margin: 1, width: 300, color: { dark: '#000000', light: '#ffffff' } }));
+
+// Tailscale: «Funnel» publica el servidor de sustos en Internet con una dirección https fija
+// (https://<nombre-del-pc>.<red>.ts.net). Solo se abre el 8092: el mando completo sigue en la red privada.
+const tailscaleExe = () => (process.env.TSL_FAKE_TS ? 'fake' : null) || PF.map(d => path.join(d, 'Tailscale', 'tailscale.exe')).find(exists)
+  || (process.platform !== 'win32' && ['/usr/bin/tailscale', '/usr/local/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'].find(exists)) || null;
+const tsRun = (args, timeout = 20000) => new Promise((resolve) => {
+  const exe = tailscaleExe(); if (!exe) return resolve({ code: -1, out: '', err: 'Tailscale no está instalado' });
+  if (exe === 'fake') return resolve(fakeTs(args));
+  const child = execFile(exe, args, { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(stdout || '') + String(stderr || ''), err: err && err.message }));
+  // Si Tailscale pide activar Funnel en la web, devuelve ya el enlace (no hace falta esperar).
+  let buf = ''; const look = (d) => { buf += d; const m = buf.match(/https:\/\/login\.tailscale\.com\/\S+/); if (m) { try { child.kill(); } catch {} resolve({ code: 1, out: buf, enableUrl: m[0] }); } };
+  child.stdout?.on('data', look); child.stderr?.on('data', look);
+});
+// Para las pruebas automáticas (TSL_FAKE_TS=1): un Tailscale de mentira.
+const fakeTsState = { funnel: false };
+function fakeTs(args) {
+  if (args[0] === 'status') return { code: 0, out: JSON.stringify({ BackendState: 'Running', Self: { DNSName: 'mi-pc.ejemplo.ts.net.', TailscaleIPs: ['100.100.1.2'] } }) };
+  if (args[0] === 'funnel' && args.includes('off')) { fakeTsState.funnel = false; return { code: 0, out: '' }; }
+  if (args[0] === 'funnel' && args[1] === 'status') return { code: 0, out: fakeTsState.funnel ? JSON.stringify({ AllowFunnel: { 'mi-pc.ejemplo.ts.net:443': true } }) : '{}' };
+  if (args[0] === 'funnel') { fakeTsState.funnel = true; return { code: 0, out: 'Available on the internet: https://mi-pc.ejemplo.ts.net/' }; }
+  return { code: 1, out: '' };
+}
+async function tailscaleStatus() {
+  if (!tailscaleExe()) return { installed: false };
+  const st = await tsRun(['status', '--json']); let j = {}; try { j = JSON.parse(st.out.slice(st.out.indexOf('{'))); } catch {}
+  const dns = String(j.Self?.DNSName || '').replace(/\.$/, '');
+  const fs2 = await tsRun(['funnel', 'status', '--json']); let funnel = false;
+  try { const fj = JSON.parse(fs2.out.slice(fs2.out.indexOf('{'))); funnel = !!(fj.AllowFunnel && Object.values(fj.AllowFunnel).some(Boolean)); } catch {}
+  return { installed: true, running: j.BackendState === 'Running', state: j.BackendState || '', dns, ip: j.Self?.TailscaleIPs?.[0] || '', funnel, publicBase: dns && funnel ? `https://${dns}` : '' };
+}
+ipcMain.handle('tailscale-status', () => tailscaleStatus());
+ipcMain.handle('tailscale-funnel', async (_e, on) => {
+  if (!tailscaleExe()) return { ok: false, error: 'Tailscale no está instalado en este PC.' };
+  if (!on) { const r = await tsRun(['funnel', '--https=443', 'off']); return { ok: r.code === 0, out: r.out, ...(await tailscaleStatus()) }; }
+  if (!susto.running) await susto.start(SUSTO_PORT);
+  const r = await tsRun(['funnel', '--bg', String(susto.port)], 30000);
+  if (r.enableUrl) { shell.openExternal(r.enableUrl); return { ok: false, needEnable: true, url: r.enableUrl }; }
+  const st = await tailscaleStatus();
+  return { ok: r.code === 0 && st.funnel, out: r.out.slice(0, 600), error: r.code ? (r.out || r.err || '').slice(0, 300) : '', ...st };
+});
+
 // Evita que el PC apague la pantalla o se suspenda durante el espectáculo.
 ipcMain.handle('keep-awake', (_e, on) => {
   if (on && sleepBlock === null) sleepBlock = powerSaveBlocker.start('prevent-display-sleep');
@@ -888,7 +951,7 @@ ipcMain.handle('keep-awake', (_e, on) => {
 // Al cerrar: para las luces (las deja como estaban) y devuelve la tarjeta a su salida anterior.
 let quitting = false;
 app.on('before-quit', (e) => {
-  remote.stop();
+  remote.stop(); susto.stop();
   if (quitting) return;
   quitting = true;
   hue.stopAll(true);

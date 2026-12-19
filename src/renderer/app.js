@@ -8,6 +8,7 @@ import { LightSync, detectHits } from './sync-lights.js';
 import { createDmx, parseQxf } from './dmx-ui.js';
 import { installHelp } from './help.js';
 import { createMovers } from './movers-ui.js';
+import { createPhoneLinks } from './phone-links.js';
 import { parseEffectText, stepsToText, EXAMPLES } from './hue-text.js';
 import { createExtras, EXTRA_TYPES, isExtraType, newExtra } from './extras.js';
 import { fxActive } from './audio.js';
@@ -268,7 +269,7 @@ async function afterProjectChange() {
   engine.preload(cat().items).then(renderGrid);
   autoAudioProfile();
   extras.applySettings(); extras.resetHistory(); extras.renderPanel(); extras.renderFavs();
-  applyNormalOnOpen();
+  applyNormalOnOpen(); phoneLinks.sync();
   delete $('#clockBoard').dataset.placed; extras.renderClock();
   // Si quedaba abierta la lista de «no encontrados» del proyecto anterior, se cierra (o se rehace).
   const rl = $('#dlgCategory'); if (rl.open && rl.dataset.relink) { rl.close(); delete rl.dataset.relink; }
@@ -868,6 +869,7 @@ function padMenu(e, it) {
   showMenu(e, [
     { label: '✎ Editar…', run: () => editAny(it) },
     { label: '🎛 Llevar a Stream Deck…', run: () => streamDeckDialog(it) },
+    { label: '📲 Dar a una persona (enlace o QR)…', run: () => phoneLinks.dialog(it.id) },
     { label: '📋 Copiar <small>Ctrl+C</small>', run: () => copyItems([it.id]) },
     { label: '✂ Cortar <small>Ctrl+X</small>', run: () => copyItems([it.id], true) },
     { label: '⧉ Duplicar aquí', run: () => { placeItems(cat(), [it], { copy: true, before: it.id, pos: cat().layout === 'free' ? it.pos + 1 : null }); dirty(); render(); } },
@@ -885,7 +887,7 @@ function padMenu(e, it) {
 // ---------------- Asistente de primera vez: programas complementarios ----------------
 // Se abre solo la primera vez en un PC (o cuando la lista de programas cambia) si falta algo recomendado.
 // Si la app empieza a usar otro programa externo, se añade en main.js (depsStatus) y se sube ASSISTANT_REV.
-const ASSISTANT_REV = 2;
+const ASSISTANT_REV = 3; // 3 = Tailscale (v0.19)
 async function depsAssistant(auto = false) {
   const st = await window.tsl.depsStatus();
   if (auto) {
@@ -1481,6 +1483,9 @@ const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty
   // «Mis efectos de luz» son los mismos para Hue y DMX (v0.18).
   customOf: (ref) => lights.customOf(ref), effectsDialog: () => effectsDialog(), openManual: (go) => openManual('', go),
   customList: () => [...(state.project.hueEffects || []).map(e => ({ id: 'custom:' + e.id, label: '🎛 ' + e.name })), ...state.library.map(e => ({ id: 'lib:' + e.id, label: '⭐ ' + e.name }))] });
+// Botones de susto por persona (enlace o QR con un solo botón).
+const phoneLinks = createPhoneLinks({ state, findItem: (id) => findItem(id), itemOptions: (...a) => itemOptions(...a), dirty: () => dirty(), status: (m) => status(m), uid });
+phoneLinks.onPress = (l) => handleRemote({ cmd: 'trigger', id: l.itemId, button: 'left', from: '📲 ' + (l.person || l.label) });
 dmx.movers = createMovers({ esc, status: (m) => status(m), dirty: () => dirty(), uid, prompt: askText, render: () => render(), findItem,
   sounds: () => allItems().filter(i => i.type === 'sound' && i.file), play: (it) => playItem(it), stopItem: (id) => stopItem(id, 0.3), isPlaying: (id) => engine.isPlaying(id),
   confirm: async (message, detail) => (await window.tsl.confirm({ message, detail, buttons: ['Sí', 'No'] })) === 0 }, dmx);
@@ -1489,9 +1494,29 @@ dmx.movers = createMovers({ esc, status: (m) => status(m), dirty: () => dirty(),
   const start0 = lights.start.bind(lights), stop0 = lights.stop.bind(lights);
   lights.start = async (owner, cfg) => {
     if (cfg?.dmxAlso?.length && !state.monitor && dmx.hasFixtures()) { const d = dmx.fromHue(cfg); if (d) dmx.start(owner, { ...d, fixtures: cfg.dmxAlso }, findItem(owner)); }
+    if (cfg?.effect === 'storm' && cfg.storm?.freq === 'sound') {
+      // Fondo azul tenue (fijo: los relámpagos de los truenos caen encima y vuelven a él).
+      if (!state.monitor) stormSound(owner, cfg);
+      cfg = { ...cfg, effect: 'color', color: '#1b2f8f', intensity: Math.max(1, Math.round((Number(cfg.intensity) || 100) * 0.25)), storm: undefined };
+    }
     return cfg?.lights?.[0] === 'none' ? null : start0(owner, cfg);
   };
-  lights.stop = (owner, restore) => { if (dmx.isRunning(owner)) dmx.stop(owner); return stop0(owner, restore); };
+  lights.stop = (owner, restore) => { if (dmx.isRunning(owner)) dmx.stop(owner); stopStormSound(owner); return stop0(owner, restore); };
+}
+// Tormenta «siguiendo el sonido de los truenos»: suena el sonido elegido y cada golpe fuerte (trueno) lanza un
+// relámpago en las mismas luces (Hue y DMX). Si ese sonido ya tiene marcas de golpes, se usan esas.
+const stormPlayers = new Map(); // dueño -> id del reproductor
+async function stormSound(owner, cfg) {
+  const snd = findItem(cfg.storm.sound); if (!snd || snd.type !== 'sound' || snd.id === owner) return;
+  stopStormSound(owner);
+  const ls0 = snd.lightSync?.mode === 'marks' && snd.lightSync.times?.length ? snd.lightSync : { mode: 'level', style: 'hits', sens: 55, gap: 0.6, effect: 'flashLong', color: '#ffffff' };
+  const ls = { ...ls0, lights: cfg.lights?.length ? cfg.lights : ['all'], dmxFixtures: cfg.dmxAlso || [], intensity: Number(cfg.intensity) || 100 };
+  const ps = await playItem({ ...snd, hue: null, dmx: null, lightSync: ls }, { parent: owner });
+  const p = ps?.[0]; if (p?.id != null) stormPlayers.set(owner, p.id);
+}
+function stopStormSound(owner) {
+  const pid = stormPlayers.get(owner); if (pid == null) return; stormPlayers.delete(owner);
+  if (engine.players.has(pid)) engine.stopPlayer(pid, 1.5);
 }
 // Cabezas móviles en la onda de un sonido (v0.18): escenas en un momento exacto y movimiento grabado.
 const dmxCueSt = new Map();
@@ -1859,18 +1884,25 @@ function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
     <label>Intensidad</label><div class="inline"><input type="range" name="hueInt" min="1" max="100" value="${cfg.intensity ?? 100}" style="flex:1"><b>${cfg.intensity ?? 100}%</b></div>
     <label class="hm-fx">Color · velocidad</label><div class="inline hm-fx"><input type="color" name="hueColor" value="${esc(cfg.color || '#ff0000')}" title="Para «Color fijo elegido» y «Pulso del color elegido»"> velocidad <input type="number" name="hueSpeed" min="0.25" max="4" step="0.25" value="${cfg.speed || 1}" style="width:70px"> × <button type="button" data-a="huefx">🎛 Mis efectos…</button></div>
     <label class="only-strobe">Estrobo</label><div class="inline only-strobe"><span title="0 = sin fin (hasta que lo pares)">destellos <input type="number" name="sbCount" min="0" max="500" placeholder="sin fin" value="${sb.count ?? ''}" style="width:72px"></span> <span>por segundo <input type="number" name="sbRate" min="0.5" max="10" step="0.5" value="${sb.rate ?? 4}" style="width:64px"></span> <span>color <input type="color" name="sbColor" value="${esc(sb.color || '#ffffff')}"></span></div>
+    <label class="only-storm">Frecuencia</label><div class="inline only-storm"><select name="stormFreq" style="flex:1"><option value="normal" ${(cfg.storm?.freq || 'normal') === 'normal' ? 'selected' : ''}>Básica (un relámpago cada 4–14 s)</option><option value="rare" ${cfg.storm?.freq === 'rare' ? 'selected' : ''}>Poco frecuente (cada 12–35 s)</option><option value="sound" ${cfg.storm?.freq === 'sound' ? 'selected' : ''}>Siguiendo el sonido de los truenos</option></select></div>
+    <label class="only-storm storm-snd">Sonido de truenos</label><div class="inline only-storm storm-snd"><select name="stormSound" style="flex:1;min-width:200px">${itemOptions(cfg.storm?.sound || '', { types: ['sound'], empty: '— elige el sonido de la tormenta —' })}</select><span class="hint" style="flex:1">suena a la vez y cada trueno fuerte lanza un relámpago</span></div>
     <label class="only-strobe"></label><div class="hint only-strobe">Hue no es un estrobo profesional: con 1 luz llega a unos 4-5 destellos por segundo; con más luces el programa baja el ritmo para no atascar el puente.</div>
     ${withHold ? `<label class="hm-fx">Modo</label><label class="inline hm-fx"><input type="checkbox" name="hueHold" ${cfg.hold ? 'checked' : ''}> Solo <b>mientras lo mantienes pulsado</b> (ratón, tecla o móvil): al soltar, para y vuelve la luz de antes</label>` : ''}
     <label>Al terminar</label><div class="inline"><label class="inline"><input type="checkbox" name="hueRestore" ${cfg.restoreAfter !== false ? 'checked' : ''}> volver a como estaban las luces</label> con fundido de <input type="number" name="hueRestFade" min="0" max="30" step="0.5" value="${cfg.restoreFade ?? 2}" style="width:64px"> s</div>
     <label>Duración</label><div class="inline"><input type="number" name="hueDur" min="0" step="0.5" placeholder="hasta apagarlo" value="${Number(cfg.duration) > 0 ? cfg.duration : ''}" style="width:110px"> s <span class="hint">Para efectos en bucle o fijos: al pasar ese tiempo se apagan solos y vuelven las luces de antes.</span></div>
-    ${dmx.hasFixtures() && !withStop ? `<label>También en DMX</label><div class="inline"><select name="hueDmx" style="flex:1"><option value="">— no (solo Hue) —</option>${dmx.fixtureOptions(cfg.dmxAlso?.length ? cfg.dmxAlso : ['__none'], { self: true })}</select><span class="hint hue-dmxnote"></span></div>` : ''}
+    ${dmx.hasFixtures() && !withStop ? `<label>También en DMX</label><div class="inline"><select name="hueDmx" style="flex:1"><option value="">— no (solo Hue) —</option>${dmx.fixtureOptions(cfg.dmxAlso?.length ? cfg.dmxAlso : ['__none'], { self: true })}</select><span class="hint hue-dmxnote"></span></div>
+      <label class="hue-dmxint">Intensidad DMX</label><div class="inline hue-dmxint"><input type="range" name="hueDmxInt" min="1" max="100" value="${cfg.dmxIntensity ?? cfg.intensity ?? 100}" style="flex:1"><span class="hueDmxIntV" style="min-width:42px">${cfg.dmxIntensity ?? cfg.intensity ?? 100}%</span><label class="inline" title="Si lo marcas, los focos DMX usan la misma intensidad que las luces Hue"><input type="checkbox" name="hueDmxSame" ${cfg.dmxIntensity == null ? 'checked' : ''}> igual que Hue</label></div>` : ''}
     ${withStop ? `<label></label><label class="inline"><input type="checkbox" name="hueStop" ${cfg.stopWithSound ? 'checked' : ''}> Parar el efecto y restaurar las luces cuando termine o pares el sonido</label>` : ''}${warn}`;
 }
 function bindHue(dlg) {
   const f = dlg.querySelector('form');
   f.hueInt.oninput = () => { f.hueInt.nextElementSibling.textContent = f.hueInt.value + '%'; };
   const isFixed = () => f.hueMode.value === 'fixed';
-  const syncStrobe = () => { const on = !isFixed() && fxGroupOf(f.hueEffect.value) === 'strobe'; dlg.querySelectorAll('.only-strobe').forEach(x => { x.style.display = on ? '' : 'none'; }); };
+  const syncStrobe = () => {
+    const on = !isFixed() && fxGroupOf(f.hueEffect.value) === 'strobe'; dlg.querySelectorAll('.only-strobe').forEach(x => { x.style.display = on ? '' : 'none'; });
+    const st = !isFixed() && f.hueEffect.value === 'storm'; dlg.querySelectorAll('.only-storm').forEach(x => { x.style.display = st && (!x.classList.contains('storm-snd') || f.stormFreq.value === 'sound') ? '' : 'none'; });
+  };
+  f.stormFreq.addEventListener('change', syncStrobe);
   // Pestañas «Efecto de luz» / «Luz fija».
   const syncMode = () => {
     dlg.querySelectorAll('.huetabs [data-hm]').forEach(b => b.classList.toggle('on', b.dataset.hm === f.hueMode.value));
@@ -1878,8 +1910,12 @@ function bindHue(dlg) {
     dlg.querySelectorAll('.hm-fixed').forEach(x => { x.style.display = isFixed() ? '' : 'none'; });
     syncStrobe(); syncDmx();
   };
-  const syncDmx = () => { const n = dlg.querySelector('.hue-dmxnote'); if (!n) return; n.textContent = !f.hueDmx.value ? '' : dmx.hueHasDmx(f.hueEffect.value, f.hueMode.value) ? '✔ mismo efecto en los focos DMX' : '⚠ este efecto solo existe en Hue'; };
+  const syncDmx = () => {
+    const on = !!f.hueDmx?.value; dlg.querySelectorAll('.hue-dmxint').forEach(x => { x.style.display = on ? '' : 'none'; });
+    if (f.hueDmxInt) { if (f.hueDmxSame.checked) f.hueDmxInt.value = f.hueInt.value; f.hueDmxInt.disabled = f.hueDmxSame.checked; dlg.querySelector('.hueDmxIntV').textContent = f.hueDmxInt.value + '%'; }
+    const n = dlg.querySelector('.hue-dmxnote'); if (!n) return; n.textContent = !f.hueDmx.value ? '' : dmx.hueHasDmx(f.hueEffect.value, f.hueMode.value) ? '✔ mismo efecto en los focos DMX' : '⚠ este efecto solo existe en Hue'; };
   f.hueDmx?.addEventListener('change', syncDmx); f.hueEffect.addEventListener('change', syncDmx);
+  f.hueDmxInt?.addEventListener('input', syncDmx); f.hueDmxSame?.addEventListener('change', syncDmx); f.hueInt.addEventListener('input', syncDmx);
   dlg.querySelectorAll('.huetabs [data-hm]').forEach(b => b.onclick = () => { f.hueMode.value = b.dataset.hm; syncMode(); });
   dlg.querySelectorAll('.fixsw').forEach(x => x.onclick = () => { f.hueFixColor.value = x.dataset.fc; });
   f.hueEffect.addEventListener('change', syncStrobe); syncMode();
@@ -1896,12 +1932,14 @@ function bindHue(dlg) {
     };
   };
   const dmxAlso = () => f.hueDmx?.value ? (f.hueDmx.value === 'all' ? ['all'] : f.hueDmx.value.split(',')) : undefined;
+  // Intensidad propia de los focos DMX (vacía = la misma que las Hue).
+  const dmxInt = () => f.hueDmx?.value && f.hueDmxInt && !f.hueDmxSame.checked ? Number(f.hueDmxInt.value) || 100 : undefined;
   return () => {
     const v = f.hueLights.value;
-    if (isFixed()) return { dmxAlso: dmxAlso(), mode: 'fixed', effect: 'color', lights: v === 'all' ? ['all'] : v.split(','), color: f.hueFixColor.value, speed: 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
+    if (isFixed()) return { dmxAlso: dmxAlso(), dmxIntensity: dmxInt(), mode: 'fixed', effect: 'color', lights: v === 'all' ? ['all'] : v.split(','), color: f.hueFixColor.value, speed: 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
       hold: undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
     const strobe = fxGroupOf(f.hueEffect.value) === 'strobe' ? { count: f.sbCount.value === '' ? '' : Number(f.sbCount.value), rate: Number(f.sbRate.value) || 4, color: f.sbColor.value } : undefined;
-    return { dmxAlso: dmxAlso(), mode: 'fx', effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
+    return { dmxAlso: dmxAlso(), dmxIntensity: dmxInt(), mode: 'fx', storm: f.hueEffect.value === 'storm' ? { freq: f.stormFreq.value, sound: f.stormFreq.value === 'sound' ? f.stormSound.value || undefined : undefined } : undefined, effect: f.hueEffect.value, lights: v === 'all' ? ['all'] : v.split(','), color: f.hueColor.value, speed: Number(f.hueSpeed.value) || 1, intensity: Number(f.hueInt.value) || 100, stopWithSound: f.hueStop ? f.hueStop.checked : undefined,
       strobe, hold: f.hueHold ? f.hueHold.checked : undefined, restoreAfter: f.hueRestore.checked, restoreFade: Math.max(0, Number(f.hueRestFade.value) || 0), duration: Number(f.hueDur.value) || 0 };
   };
 }
@@ -1914,7 +1952,7 @@ function lightSyncFields(c = {}) {
     <label>Modo</label><select name="lsMode"><option value="" ${!m ? 'selected' : ''}>No</option><option value="marks" ${m === 'marks' ? 'selected' : ''}>Relámpagos en los golpes (marcas en la onda)</option><option value="level" ${m === 'level' ? 'selected' : ''}>En directo, según el volumen</option></select>
     <label class="ls ls-level">Cómo</label><select class="ls ls-level" name="lsStyle"><option value="follow" ${c.style !== 'hits' ? 'selected' : ''}>El brillo sube y baja con el volumen</option><option value="hits" ${c.style === 'hits' ? 'selected' : ''}>Un destello cada vez que hay un golpe fuerte</option></select>
     <label class="ls ls-sens">Sensibilidad</label><div class="inline ls ls-sens"><span class="hint">pocos</span><input type="range" name="lsSens" min="0" max="100" value="${c.sens ?? 50}" style="flex:1"><span class="hint">muchos</span><span class="ls ls-marks"><button type="button" data-a="lsdetect">🔍 Detectar golpes</button></span></div>
-    <label class="ls ls-marks">Marcas</label><div class="ls ls-marks lswave"><canvas width="640" height="70"></canvas><div class="hint"><span class="lscount"></span> Clic = añadir una marca · clic derecho = quitarla · Ctrl + clic derecho = quitarlas todas.</div></div>
+    <label class="ls ls-marks">Marcas</label><div class="ls ls-marks lswave"><canvas width="640" height="70"></canvas><div class="hint"><span class="lscount"></span> Clic = añadir una marca · clic derecho = quitarla · Ctrl + clic derecho = quitarlas todas · rueda = zoom.</div></div>
     <label class="ls ls-flash">Separación mínima</label><div class="inline ls ls-flash"><input type="number" name="lsGap" min="0.05" max="5" step="any" value="${c.gap ?? 0.35}" style="width:80px"> s <span class="hint">entre dos destellos</span></div>
     <label class="ls ls-marks">Adelanto</label><div class="inline ls ls-marks"><input type="number" name="lsLead" min="0" max="600" step="10" value="${c.lead ?? 150}" style="width:80px"> ms <span class="hint">las bombillas Hue tardan 0,1–0,2 s en reaccionar: se lanzan un poco antes</span></div>
     <label class="ls ls-flash">Efecto</label><select class="ls ls-flash" name="lsEffect">${flashEffectOptions(c.effect)}</select>
@@ -1926,7 +1964,7 @@ function lightSyncFields(c = {}) {
 }
 function bindLightSync(dlg, getFile, init) {
   const f = dlg.querySelector('form'); const cv = dlg.querySelector('.lswave canvas');
-  let times = [...(init?.times || [])]; let peaks = null; let dur = 0;
+  let times = [...(init?.times || [])]; let peaks = null; let dur = 0; let zoom = 1, view0 = 0; // rueda = zoom
   const sync = () => {
     const m = f.lsMode.value; const st = f.lsStyle.value;
     const show = { 'ls-on': !!m, 'ls-level': m === 'level', 'ls-marks': m === 'marks', 'ls-sens': m === 'marks' || (m === 'level' && st === 'hits'), 'ls-flash': m === 'marks' || (m === 'level' && st === 'hits'), 'ls-follow': m === 'level' && st !== 'hits' };
@@ -1936,9 +1974,11 @@ function bindLightSync(dlg, getFile, init) {
   const draw = () => {
     if (!cv) return; const w = cv.clientWidth || 640; cv.width = w; const h = cv.height; const g = cv.getContext('2d');
     g.fillStyle = '#111'; g.fillRect(0, 0, w, h);
-    if (peaks) { g.fillStyle = '#7a1c14'; const n = peaks.length; for (let x = 0; x < w; x++) { const v = peaks[Math.floor(x / w * n)] || 0; g.fillRect(x, h / 2 - v * h / 2, 1, Math.max(1, v * h)); } }
+    const span = dur / zoom;
+    if (peaks) { g.fillStyle = '#7a1c14'; const n = peaks.length; for (let x = 0; x < w; x++) { const v = peaks[Math.floor((view0 + x / w * span) / (dur || 1) * n)] || 0; g.fillRect(x, h / 2 - v * h / 2, 1, Math.max(1, v * h)); } }
     else { g.fillStyle = '#888'; g.font = '12px Montserrat'; g.fillText('Leyendo la forma de onda…', 10, h / 2); }
-    g.fillStyle = '#ffcc00'; for (const t of times) { const x = dur ? t / dur * w : 0; g.fillRect(x - 1, 0, 2, h); }
+    g.fillStyle = '#ffcc00'; for (const t of times) { const x = dur ? (t - view0) / span * w : 0; if (x >= -2 && x <= w + 2) g.fillRect(x - 1, 0, 2, h); }
+    if (zoom > 1) { g.fillStyle = '#ddd'; g.font = '10px Montserrat'; g.fillText(`${zoom.toFixed(zoom < 10 ? 1 : 0)}× · ${fmtT(view0)}–${fmtT(view0 + span)}`, 6, 11); }
     const lc = dlg.querySelector('.lscount'); if (lc) lc.textContent = times.length ? `${times.length} marca${times.length > 1 ? 's' : ''}.` : 'Sin marcas: pulsa «Detectar golpes».';
   };
   let loadedFor = null;
@@ -1958,9 +1998,11 @@ function bindLightSync(dlg, getFile, init) {
   f.lsMode.onchange = async () => { sync(); if (f.lsMode.value === 'marks' && !times.length) { await loadWave(); if (peaks) detect(); } };
   f.lsStyle.onchange = sync;
   if (cv) {
-    const tAt = (e) => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(dur, (e.clientX - r.left) / r.width * dur)); };
+    const tAt = (e) => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(dur, view0 + (e.clientX - r.left) / r.width * (dur / zoom))); };
+    cv.addEventListener('wheel', (e) => { if (!dur) return; e.preventDefault(); const r = cv.getBoundingClientRect(); const fr = (e.clientX - r.left) / r.width; const t = view0 + fr * (dur / zoom);
+      zoom = Math.max(1, Math.min(64, zoom * (e.deltaY < 0 ? 1.25 : 0.8))); view0 = Math.max(0, Math.min(dur - dur / zoom, t - fr * (dur / zoom))); draw(); }, { passive: false });
     cv.onclick = (e) => { if (!dur) return; times.push(Math.round(tAt(e) * 100) / 100); times.sort((a, b) => a - b); draw(); };
-    cv.oncontextmenu = (e) => { e.preventDefault(); if (e.ctrlKey) { times = []; return draw(); } if (!dur || !times.length) return; const t = tAt(e); const tol = dur * 8 / (cv.clientWidth || 640); let k = -1, best = 1e9; times.forEach((x, i) => { if (Math.abs(x - t) < best) { best = Math.abs(x - t); k = i; } }); if (best <= tol) { times.splice(k, 1); draw(); } };
+    cv.oncontextmenu = (e) => { e.preventDefault(); if (e.ctrlKey) { times = []; return draw(); } if (!dur || !times.length) return; const t = tAt(e); const tol = (dur / zoom) * 8 / (cv.clientWidth || 640); let k = -1, best = 1e9; times.forEach((x, i) => { if (Math.abs(x - t) < best) { best = Math.abs(x - t); k = i; } }); if (best <= tol) { times.splice(k, 1); draw(); } };
   }
   sync();
   return () => {
@@ -2346,6 +2388,19 @@ function editDmx(it, isNew = false) {
 
 // ---------------- Diálogo de show (línea de tiempo) ----------------
 const fmtT = (t) => { t = Math.max(0, Number(t) || 0); const m = Math.floor(t / 60); return `${m}:${(t % 60).toFixed(2).padStart(5, '0')}`; };
+const TL_ZOOMS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
+// Zoom con la rueda del ratón en una línea de tiempo con barra de desplazamiento: el punto que está
+// debajo del puntero se queda debajo del puntero.
+function wheelZoom(wrap, e, zoom, redraw) {
+  e.preventDefault();
+  const r = wrap.getBoundingClientRect(); const px = e.clientX - r.left;
+  const frac = (wrap.scrollLeft + px) / Math.max(1, wrap.scrollWidth);
+  let k = TL_ZOOMS.findIndex(z => z >= zoom - 1e-6); if (k < 0) k = TL_ZOOMS.length - 1;
+  k = Math.max(0, Math.min(TL_ZOOMS.length - 1, k + (e.deltaY < 0 ? 1 : -1)));
+  const z = TL_ZOOMS[k]; redraw(z);
+  wrap.scrollLeft = Math.max(0, frac * wrap.scrollWidth - px);
+  return z;
+}
 const parseT = (v) => { v = String(v).trim().replace(',', '.'); if (v.includes(':')) { const [m, sec] = v.split(':'); return (Number(m) || 0) * 60 + (Number(sec) || 0); } return Number(v) || 0; };
 function editShow(it, isNew = false) {
   const dlg = $('#dlgItem');
@@ -2366,11 +2421,11 @@ function editShow(it, isNew = false) {
       <label>Limitar volumen</label><div class="inline"><select name="limit">${LIMITS.map(([v, l]) => `<option value="${v}" ${String(it.limit ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="hint">Limitador en directo mientras suena el show: el audio nunca pasa de ese techo (no pica ni distorsiona).</span></div>
     </div>
     <h4>Línea de tiempo</h4>
-    <div class="hint">Clic en la línea de tiempo = mover el cabezal (línea blanca; también se arrastra). <b>Arrastra las marcas</b> para moverlas; clic en una marca = seleccionarla (Ctrl = varias, Mayús = rango). Mientras suena: <b>M</b> = marca de luz, <b>N</b> = marca vacía. Con marcas seleccionadas: <b>Ctrl+D</b> duplica en el cabezal y <b>Supr</b> las borra.</div>
+    <div class="hint"><b>Espacio</b> = escuchar desde la línea blanca / pausar ahí. Clic en la línea de tiempo = mover la línea (también en pausa o mientras suena; se arrastra). <b>Rueda del ratón</b> encima = zoom. ← → = mover 1 s (Mayús = 5 s), Inicio = al principio. <b>Arrastra las marcas</b> para moverlas; clic en una marca = seleccionarla (Ctrl = varias, Mayús = rango). Mientras suena: <b>M</b> = marca de luz, <b>N</b> = marca vacía. Con marcas seleccionadas: <b>Ctrl+D</b> duplica en el cabezal y <b>Supr</b> las borra.</div>
     <div class="tl-tools inline">
       <button type="button" data-a="play" class="tl-play">▶ Probar desde el cabezal</button><button type="button" data-a="pauseplay" title="Pausar / continuar la prueba">⏸ Pausar</button><button type="button" data-a="stopplay" class="danger" title="Parar la prueba">■ Parar</button>
       <span class="tl-time" id="tlTime">0:00.00</span>
-      <label class="inline">Zoom <select id="tlZoom">${[1, 2, 4, 8, 16].map(z => `<option value="${z}">${z}×</option>`).join('')}</select></label>
+      <label class="inline">Zoom <select id="tlZoom">${TL_ZOOMS.map(z => `<option value="${z}">${z}×</option>`).join('')}</select></label>
       <label class="inline">Tecla M = <select id="markFx">${effectOptions(markEffect)}</select></label>
     </div>
     <div class="tl-wrap" id="tlWrap"><canvas id="tl" height="130"></canvas></div>
@@ -2517,7 +2572,7 @@ function editShow(it, isNew = false) {
     for (const [k, t] of drag.orig) events[k].t = Number((t + d2).toFixed(2));
     drawTl(); $('#tlTime', dlg).textContent = '⇔ ' + (d2 >= 0 ? '+' : '') + d2.toFixed(2) + ' s';
   };
-  canvas.onpointerup = canvas.onpointercancel = () => { if (drag?.kind === 'ev' && drag.moved) resort(); drag = null; drawTl(); };
+  canvas.onpointerup = canvas.onpointercancel = () => { const was = drag?.kind; if (drag?.kind === 'ev' && drag.moved) resort(); drag = null; drawTl(); if (was === 'head') dlg.__seekAfterDrag?.(); };
   // Al reordenar por tiempo, la selección sigue a sus eventos.
   const resort = () => { const picked = new Set([...sel].map(k => events[k])); events.sort((a, b) => a.t - b.t); sel.clear(); events.forEach((ev, k) => { if (picked.has(ev)) sel.add(k); }); drawEvents(); };
   const dupSel = () => {
@@ -2531,6 +2586,7 @@ function editShow(it, isNew = false) {
   const delSel = () => { if (!sel.size) return; events = events.filter((_, k) => !sel.has(k)); sel.clear(); redraw(); };
   f.maxDur.onchange = f.endFade.onchange = () => drawTl();
   $('#tlZoom', dlg).onchange = (e) => { zoom = Number(e.target.value); drawTl(); };
+  wrap.addEventListener('wheel', (e) => { if (e.shiftKey) return; zoom = wheelZoom(wrap, e, zoom, (z) => { zoom = z; $('#tlZoom', dlg).value = String(z); drawTl(); }); }, { passive: false });
   $('#markFx', dlg).onchange = (e) => { markEffect = e.target.value; localStorage.setItem('tsl.markEffect', markEffect); };
   const newEv = (o = {}) => ({ t: Number(head.toFixed(2)), action: 'play', target: '', fade: 2, ...o });
   const sortEv = () => resort();
@@ -2551,7 +2607,7 @@ function editShow(it, isNew = false) {
       $('[data-k=target]', row)?.addEventListener('change', () => { loadEv(ev.target); drawTl(); });
       $('[data-sel]', row).onchange = (e) => { if (e.target.checked) sel.add(i); else sel.delete(i); row.classList.toggle('sel', e.target.checked); drawTl(); };
       $('[data-t]', row).onchange = (e) => { ev.t = Math.max(0, parseT(e.target.value)); sortEv(); drawTl(); };
-      $('[data-a=go]', row).onclick = () => { head = ev.t; drawTl(); };
+      $('[data-a=go]', row).onclick = () => seekTo(ev.t);
       $('[data-a=dup]', row).onclick = () => { sel.clear(); sel.add(i); dupSel(); };
       $('[data-a=rm]', row).onclick = () => { events.splice(i, 1); sel.clear(); redraw(); };
       box.appendChild(row);
@@ -2564,33 +2620,65 @@ function editShow(it, isNew = false) {
   $('[data-a=addend]', dlg).onclick = () => { addAt({ action: 'light', effect: 'blackout', lights: ['all'] }); addAt({ action: 'fadeAll', fade: 3 }); };
   const collect = () => ({ ...it, name: f.name.value.trim() || 'Show', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(),
     masters: structuredClone(masters), master: masters[0]?.id || '', repeat: Number(f.repeat.value), limit: f.limit.value, maxDur: maxDurV(), loopFade: Math.max(0, Number(f.loopFade.value) || 0), endFade: Math.max(0, Number(f.endFade.value) || 0), events: structuredClone(events).sort((a, b) => a.t - b.t), duration: maxDurV() || Math.max(mEnd(), ...events.map(e => e.t)) });
-  // Escucha con los eventos reales, desde el cabezal. Pausar congela el show; Parar lo funde.
-  let raf = 0;
-  const follow = () => { const st = sequencer.showTime(tmpId); if (st) { if (!drag) head = st.t; drawTl(); raf = requestAnimationFrame(follow); } else setPauseLbl(); };
+  // Escucha con los eventos reales, desde la línea blanca (cabezal). Espacio = escuchar / pausar ahí.
+  // En pausa la línea se puede mover: al continuar, suena desde donde la dejes.
+  let raf = 0, playTok = 0;
+  const follow = () => {
+    cancelAnimationFrame(raf);
+    const st = sequencer.showTime(tmpId);
+    if (!st) { setPauseLbl(); drawTl(); return; }
+    if (!drag && !sequencer.isPaused(tmpId)) head = st.t;
+    drawTl(); raf = requestAnimationFrame(follow);
+  };
   const setPauseLbl = () => { const b = $('[data-a=pauseplay]', dlg); if (b) b.textContent = sequencer.isPaused(tmpId) ? '▶ Continuar' : '⏸ Pausar'; };
-  const stopPlay = () => { cancelAnimationFrame(raf); sequencer.stop(tmpId, true, 0.3); setPauseLbl(); };
-  $('[data-a=play]', dlg).onclick = async () => { stopPlay(); engine.resumeAll(); const tmp = { ...collect(), id: tmpId, repeat: 0 }; await sequencer.startShow(tmp, { from: head }); setPauseLbl(); follow(); };
-  $('[data-a=pauseplay]', dlg).onclick = () => { if (!sequencer.isRunning(tmpId)) return; sequencer.pauseShow(tmpId); setPauseLbl(); };
+  const stopPlay = () => { playTok++; cancelAnimationFrame(raf); sequencer.stop(tmpId, true, 0.3); setPauseLbl(); };
+  const playFrom = async (t) => {
+    stopPlay(); const tok = playTok; engine.resumeAll(); head = Math.max(0, t);
+    const tmp = { ...collect(), id: tmpId, repeat: 0 };
+    await sequencer.startShow(tmp, { from: head });
+    if (tok !== playTok || !dlg.open) { if (tok === playTok) sequencer.stop(tmpId, true, 0.05); return; }
+    setPauseLbl(); follow();
+  };
+  const pausedAt = () => sequencer.isPaused(tmpId) ? sequencer.showTime(tmpId)?.t : null;
+  // Pausar: se queda la línea donde estaba sonando. Continuar: si has movido la línea, suena desde allí.
+  const togglePlay = () => {
+    if (!sequencer.isRunning(tmpId)) return playFrom(head);
+    if (!sequencer.isPaused(tmpId)) { sequencer.pauseShow(tmpId, true); head = sequencer.showTime(tmpId)?.t ?? head; setPauseLbl(); drawTl(); return; }
+    const at = pausedAt();
+    if (at != null && Math.abs(at - head) < 0.03) { sequencer.pauseShow(tmpId, false); setPauseLbl(); follow(); return; }
+    return playFrom(head);
+  };
+  // Mover la línea mientras suena = seguir sonando desde allí.
+  const seekTo = (t) => { head = Math.max(0, Math.min(duration(), t)); if (sequencer.isRunning(tmpId) && !sequencer.isPaused(tmpId)) playFrom(head); else drawTl(); };
+  dlg.__seekAfterDrag = () => { if (sequencer.isRunning(tmpId) && !sequencer.isPaused(tmpId)) playFrom(head); };
+  $('[data-a=play]', dlg).onclick = () => playFrom(head);
+  $('[data-a=pauseplay]', dlg).onclick = () => { if (sequencer.isRunning(tmpId)) togglePlay(); };
   $('[data-a=stopplay]', dlg).onclick = stopPlay;
+  const typing = (e) => e.target.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, [contenteditable]') || !!$('.keycap.listening', dlg);
   const onKey = (e) => {
-    if (!dlg.open || e.target.matches('input[type=text],input[type=number],select')) return;
+    if (!dlg.open || typing(e)) return;
+    if (e.code === 'Space') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) togglePlay(); return; }
+    if (e.code === 'Home') { e.preventDefault(); return seekTo(0); }
+    if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.ctrlKey && !e.altKey) { e.preventDefault(); return seekTo(head + (e.code === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : 1)); }
     if (sel.size && e.ctrlKey && e.code === 'KeyD') { e.preventDefault(); e.stopPropagation(); return dupSel(); }
     if (sel.size && (e.code === 'Delete' || e.code === 'Backspace')) { e.preventDefault(); e.stopPropagation(); return delSel(); }
-    if (!sequencer.isRunning(tmpId)) return;
+    if (!sequencer.isRunning(tmpId) || sequencer.isPaused(tmpId)) return;
     const t = sequencer.showTime(tmpId)?.t; if (t == null) return;
     if (e.code === 'KeyM') { e.preventDefault(); events.push({ t: Number(t.toFixed(2)), action: 'light', effect: markEffect, lights: ['all'], fade: 2 }); sortEv(); status(`Marca de luz en ${fmtT(t)}`); }
     if (e.code === 'KeyN') { e.preventDefault(); events.push({ t: Number(t.toFixed(2)), action: 'play', target: '', fade: 2 }); sortEv(); status(`Marca en ${fmtT(t)}: elige qué lanza`); }
   };
-  window.addEventListener('keydown', onKey, true);
+  // Que el Espacio no «pulse» también el botón o la casilla que tenga el foco.
+  const onKeyUp = (e) => { if (dlg.open && e.code === 'Space' && !typing(e)) { e.preventDefault(); e.stopPropagation(); } };
+  window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onKeyUp, true);
   drawMasters(); drawEvents(); masters.forEach(m => loadTrack(m.id)); setTimeout(drawTl, 30);
-  dlg.querySelector('[data-a=test]').onclick = () => { head = 0; $('[data-a=play]', dlg).click(); };
+  dlg.querySelector('[data-a=test]').onclick = () => playFrom(head);
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => {
-    stopPlay(); window.removeEventListener('keydown', onKey, true);
+    stopPlay(); window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onKeyUp, true); delete dlg.__seekAfterDrag;
     if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); }
   };
   dlg.returnValue = ''; dlg.showModal();
-  dlg.__show = { sel, events: () => events, masters: () => masters, setHead: (t) => { head = t; drawTl(); }, dupSel, segments }; // para pruebas automáticas
+  dlg.__show = { sel, events: () => events, masters: () => masters, setHead: (t) => { head = t; drawTl(); }, head: () => head, zoom: () => zoom, dupSel, segments, togglePlay, playFrom, seekTo };  // para pruebas automáticas
 }
 
 // ---------------- Philips Hue: vincular el puente ----------------
@@ -3590,13 +3678,14 @@ async function remoteDialog() {
       <div class="hint">1) El móvil y el PC deben estar en la <b>misma red</b> (la wifi del local o la zona wifi del móvil). 2) La primera vez, Windows pedirá permiso en el cortafuegos: marca «Redes privadas» y acepta.
       3) Escanea el QR (o abre la dirección y escribe la clave). 4) Para tenerlo como app: en iPhone, Safari → Compartir → «Añadir a pantalla de inicio»; en Android, Chrome → ⋮ → «Instalar app».
       En el móvil: toque = acción principal, mantener pulsado = acción secundaria, y botones PARAR, FUNDIR y GO siempre a mano.</div>
-    </div><footer>${info.running ? '<button type="button" class="left" data-a="stop">Detener servidor</button><button type="button" data-a="refresh">↻ Actualizar redes</button>' : '<button type="button" class="left danger" data-a="start">Activar mando</button>'}<button value="ok">Cerrar</button></footer></form>`;
+    </div><footer>${info.running ? '<button type="button" class="left" data-a="stop">Detener servidor</button><button type="button" data-a="refresh">↻ Actualizar redes</button>' : '<button type="button" class="left danger" data-a="start">Activar mando</button>'}<button type="button" data-a="links" title="Un enlace o QR por persona con un solo botón grande">📲 Botones de susto por persona…</button><button value="ok">Cerrar</button></footer></form>`;
     const save = () => { cfg.host = $('#rHost', dlg)?.value || cfg.host; cfg.port = Number($('#rPort', dlg).value) || 8090; cfg.key = $('#rKey', dlg).value.trim(); cfg.autostart = $('#rAuto', dlg).checked; localStorage.setItem('tsl.remote', JSON.stringify(cfg)); };
     $('#rAuto', dlg).onchange = save;
     $('#rHost', dlg)?.addEventListener('change', (e) => { cfg.host = e.target.value; save(); draw(); });
     dlg.querySelector('[data-a=newkey]').onclick = () => { $('#rKey', dlg).value = String(Math.floor(100000 + Math.random() * 900000)); save(); };
     dlg.querySelector('[data-a=start]')?.addEventListener('click', async () => { save(); if (cfg.key.length < 4) { status('La clave debe tener al menos 4 caracteres.'); return; } await startRemote(cfg); draw(); });
     dlg.querySelector('[data-a=refresh]')?.addEventListener('click', () => draw());
+    dlg.querySelector('[data-a=links]').onclick = () => phoneLinks.dialog();
     dlg.querySelector('[data-a=stop]')?.addEventListener('click', async () => { await window.tsl.remoteStop(); state.remoteOn = false; $('#btnRemote').classList.remove('on'); draw(); });
   };
   await draw();
@@ -3854,6 +3943,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { mic, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence, dmx, editDmx, parseQxf, holdStart, holdEnd }; // para pruebas automáticas
+  window.__tsl = { mic, phoneLinks, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence, dmx, editDmx, parseQxf, holdStart, holdEnd }; // para pruebas automáticas
 }
 init();

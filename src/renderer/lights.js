@@ -43,7 +43,7 @@ export class Lights {
     const ids = this.expand(cfg.lights?.length ? cfg.lights : ['all']);
     if (!ids.length || ids[0] === 'none') return null; // sala sin luces
     const r = await hue().start({ effect: cfg.effect, lights: ids, color: cfg.color || null, speed: Number(cfg.speed) || 1,
-      intensity: Number(cfg.intensity) || 100, restoreAfter: cfg.restoreAfter, restoreFade: cfg.restoreFade, duration: cfg.duration, strobe: cfg.strobe, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
+      intensity: Number(cfg.intensity) || 100, restoreAfter: cfg.restoreAfter, restoreFade: cfg.restoreFade, duration: cfg.duration, strobe: cfg.strobe, storm: cfg.storm, custom: custom ? { steps: custom.steps, loop: !!custom.loop, repeat: custom.repeat } : undefined });
     if (r && r.error) { this.onLog('Hue: ' + r.error); return null; }
     if (r == null) return null;
     const kind = custom ? (custom.loop ? 'loop' : 'once') : this.kinds[cfg.effect];

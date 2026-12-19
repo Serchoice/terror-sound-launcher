@@ -248,7 +248,10 @@ function streamSource(ctx, url, item, start, end) {
     connect: (n) => out.connect(n),
     start: (_when, offset) => {
       const el = cur.el; el.playbackRate = src.playbackRate.value;
-      const go = () => { el.currentTime = offset || 0; el.play().catch(() => finish()); };
+      // Hasta que el archivo se abre, la posición es la pedida (no 0: así un show que prueba desde la mitad
+      // no ve «0:00» un instante y salta al principio).
+      src.pending = offset || 0;
+      const go = () => { el.currentTime = offset || 0; src.pending = null; if (!src.held) el.play().catch(() => finish()); };
       if (el.readyState >= 1) go(); else el.addEventListener('loadedmetadata', go, { once: true });
     },
     stop: (when) => { clearTimeout(stopT); const ms = Math.max(0, (when - ctx.currentTime) * 1000); stopT = setTimeout(finish, ms); },
@@ -538,13 +541,14 @@ export class AudioEngine {
       rate: src.playbackRate.value, stopping: false, parent: opts.parent || null, preview: !!opts.outputId, monitor: !!opts.monitor,
       position() {
         if (this.pausedAt != null) return this.pausedAt;
-        if (this.src.element) return Math.max(0, this.src.element.currentTime - start);
+        if (this.src.element) return Math.max(0, (this.src.pending != null ? this.src.pending : this.src.element.currentTime) - start);
         const el = (ctx.currentTime - this.startCtx) * this.rate;
         if (this.xfl) return el < this.duration ? el : this.xfl.loopStart + ((el - this.xfl.loopStart) % this.xfl.period);
         if (item.loop) return this.duration > 0 ? (el % this.duration) : 0;
         return Math.min(el, this.duration);
       },
     };
+    player.loading = () => src.pending != null;
     player.buf = buf; player.xfl = xfl; player.volPct = Number(volPct); player.mix = mix; player.fx = fxChain;
     // Para dibujar el fundido en la forma de onda: entrada (s) y salida automática al final.
     player.fadeIn = fadeIn; player.autoFade = (!item.loop && Number(item.fadeOut) > 0 && item.autoFadeOut) ? Number(item.fadeOut) : 0;
@@ -674,11 +678,11 @@ export class AudioEngine {
     const want = on ?? p.pausedAt == null;
     if (want && p.pausedAt == null) {
       const pos = p.position(); p.pausedAt = pos;
-      if (p.src.element) p.src.element.pause();
+      if (p.src.element) { p.src.held = true; p.src.element.pause(); }
       else { const old = p.src; old.onended = null; try { old.stop(); old.disconnect(); } catch {} }
     } else if (!want && p.pausedAt != null) {
       const pos = p.pausedAt; p.pausedAt = null;
-      if (p.src.element) p.src.element.play().catch(() => {});
+      if (p.src.element) { p.src.held = false; if (p.src.pending == null) p.src.element.play().catch(() => {}); }
       else this.restartAt(p, pos);
     }
     this.updateMix(); this.onChange();

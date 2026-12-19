@@ -142,6 +142,7 @@ export class Sequencer {
   // Para la secuencia y TODO lo que lanzó: sus sonidos (aunque la secuencia ya hubiera
   // terminado sus pasos), las secuencias que lanzó y sus luces, que vuelven a como estaban.
   stop(seqId, fadeSounds = false, fade = 2) {
+    if (this.showGen?.has(seqId)) this.showGen.set(seqId, this.showGen.get(seqId) + 1);
     const run = this.runs.get(seqId);
     if (run) {
       run.cancelled = true;
@@ -205,7 +206,10 @@ export class Sequencer {
       switch (st.action) {
         case 'play': case 'playFade': {
           if (!target) return [];
+          const gen0 = this.showGen?.get(owner);
           const ps = [].concat(await this.playItem(target, { parent: owner, ...(st.action === 'playFade' && !(st.at > 0) ? { fadeIn: Number(st.fade) || 2 } : st.at > 0 ? { fadeIn: 0.05 } : {}) }) || []).filter(Boolean);
+          // El show se paró (o se volvió a lanzar) mientras este sonido se abría: no se queda sonando suelto.
+          if (gen0 != null && this.showGen.get(owner) !== gen0) { for (const p of ps) if (p?.id != null && this.engine.players.has(p.id)) this.engine.stopPlayer(p.id, 0.05); return []; }
           // Empezar a mitad (probar un show desde el cabezal): cada sonido salta a su punto.
           if (st.at > 0) for (const p of ps) if (p?.id != null && this.engine.players.has(p.id)) this.engine.seek(p.id, st.at * (p.rate || 1));
           return ps;
@@ -276,6 +280,9 @@ export class Sequencer {
   // del show se sincroniza con ella (el relámpago cae justo en el trueno).
   async startShow(show, { from = 0, fadeIn: loopIn = 0 } = {}) {
     if (this.runs.has(show.id)) this.stop(show.id, true, 0.05);
+    // Cada arranque lleva su número: si mientras se leen las pistas llega otro «Probar» o un «Parar»,
+    // este arranque se cancela (antes quedaban dos shows sonando y uno volvía a empezar).
+    this.showGen ||= new Map(); const gen = (this.showGen.get(show.id) || 0) + 1; this.showGen.set(show.id, gen);
     // Duración fija opcional: lo que pase de ahí no suena y todo se funde al llegar.
     const maxDur = Number(show.maxDur) > 0 ? Number(show.maxDur) : 0;
     const endFade = Math.max(0, Number(show.endFade ?? 3) || 0);
@@ -287,9 +294,19 @@ export class Sequencer {
     const need = [...showMasters(show).map(m => this.findItem(m.id)), ...events.filter(e => ['play', 'playFade'].includes(e.action)).map(e => this.findItem(e.target))]
       .filter(it => it?.type === 'sound' && it.file && !this.engine.info?.get(it.file));
     if (need.length && this.engine.probe) await Promise.all(need.map(it => this.engine.probe(it.file, it.output).catch(() => null)));
+    if (this.showGen.get(show.id) !== gen) return null;
+    if (this.runs.has(show.id)) this.stop(show.id, true, 0.05), this.showGen.set(show.id, gen);
     const spans = eventSpans(events, (id) => this.findItem(id), this.engine);
     const run = { seq: show, show: true, idx: 0, loop: 0, timers: new Set(), cancelled: false, waitingGo: false, fired: new Set(), base: performance.now() - from * 1000, master: null, masters: [], from, paused: false };
     events.forEach((e, i) => { if (e.t < from - 0.001) run.fired.add(i); });
+    // Reloj del show. Con pista maestra va con ella (el relámpago cae justo en el trueno); mientras la pista
+    // aún se está abriendo, el reloj no se mueve hacia atrás (antes la línea saltaba al principio).
+    run.clock = () => {
+      if (run.paused) return run.pausedAt;
+      const m = run.master;
+      if (m && this.engine.players.has(m.id) && !m.stopping && m.pausedAt == null && !m.loading?.()) run.base = performance.now() - (m.segStart + m.position()) * 1000;
+      return (performance.now() - run.base) / 1000;
+    };
     this.runs.set(show.id, run);
     // Probar desde el cabezal (o saltar): los sonidos lanzados antes de ese punto que seguirían sonando
     // arrancan ya, por el sitio que les toca (un ambiente lanzado en 0:05 suena si pruebas desde 0:20).
@@ -307,6 +324,7 @@ export class Sequencer {
       sg.started = true;
       const fadeIn = offset > 0 ? 0.05 : (k > 0 ? sg.xfade : loopIn);
       const ps = await this.playItem({ ...sg.item, start: (Number(sg.item.start) || 0) + offset, loop: false, autoFadeOut: false }, { parent: show.id, fadeIn });
+      if (run.cancelled) { for (const x of ps || []) if (x?.id != null && this.engine.players.has(x.id)) this.engine.stopPlayer(x.id, 0.05); return; }
       const p = ps?.[0] || null; sg.player = p; if (p) { run.masters.push(p); run.master = p; p.segStart = sg.start + offset; }
       // La anterior se funde mientras entra esta.
       if (k > 0 && sg.xfade > 0) { const prev = segs[k - 1]; if (prev.player && this.engine.players.has(prev.player.id)) this.engine.stopPlayer(prev.player.id, sg.xfade); }
@@ -314,12 +332,7 @@ export class Sequencer {
     for (let k = 0; k < segs.length; k++) { if (segs[k].start + segs[k].dur <= from) segs[k].started = true; }
     const first = segs.findIndex(sg => !sg.started);
     if (first >= 0 && segs[first].start <= from) await startSeg(first, from - segs[first].start);
-    run.clock = () => {
-      if (run.paused) return run.pausedAt;
-      const m = run.master;
-      if (m && this.engine.players.has(m.id) && !m.stopping && m.pausedAt == null) run.base = performance.now() - (m.segStart + m.position()) * 1000;
-      return (performance.now() - run.base) / 1000;
-    };
+    if (run.cancelled) return run;
     const lastSeg = segs[segs.length - 1];
     // El show dura hasta que acaba lo último: maestras, eventos y los sonidos que lanzan los eventos.
     const duration = Math.max(Number(show.duration) || 0, lastSeg ? lastSeg.start + lastSeg.dur : 0, events.length ? events[events.length - 1].t + 0.5 : 0,
