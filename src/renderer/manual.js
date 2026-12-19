@@ -100,9 +100,12 @@ export const SECTIONS = [
   { id: 'show', title: 'Show: línea de tiempo', html: `
     ${img('show.png', 'Editor de show: forma de onda, cabezal y eventos')}
     <p>Añade una o varias <b>pistas maestras</b>: suenan una detrás de otra y cada una entra <b>fundiéndose</b> con la anterior los segundos que pongas. Después añade eventos en segundos exactos (lanzar o parar botones, luces, volumen…). El reloj del show va sincronizado con las pistas.</p>
-    <ul><li>Clic en la línea de tiempo = mover el cabezal (también se arrastra). <b>Arrastra las marcas</b> para cambiarlas de sitio.</li>
+    <ul><li><b>Escuchar trozos de la pista</b>: coloca la línea blanca (cabezal) donde quieras y pulsa ${k('Espacio')}: suena desde ahí. Vuelve a pulsar ${k('Espacio')} y se pausa en ese punto. En pausa puedes <b>mover la línea</b> con el ratón: al pulsar ${k('Espacio')} otra vez suena desde donde la dejes. Si haces clic en otro punto mientras suena, salta allí y sigue sonando.</li>
+    <li>${k('←')} ${k('→')} mueven la línea 1 segundo (con ${k('Mayús')}, 5 segundos) e ${k('Inicio')} la lleva al principio.</li>
+    <li><b>Zoom</b>: con el puntero encima de la línea de tiempo, gira la <b>rueda del ratón</b> (acerca o aleja alrededor del puntero). La rueda también hace zoom en el editor de forma de onda y en las marcas de «Luces que siguen al sonido». Con ${k('Mayús')} + rueda te desplazas a los lados.</li>
+    <li>Clic en la línea de tiempo = mover el cabezal (también se arrastra). <b>Arrastra las marcas</b> para cambiarlas de sitio.</li>
     <li>Clic en una marca la selecciona (${k('Ctrl')} = varias, ${k('Mayús')} = rango). Con marcas seleccionadas: <b>⧉ Duplicar en el cabezal</b> (${k('Ctrl')}+${k('D')}) o borrar (${k('Supr')}).</li>
-    <li><b>▶ Probar desde el cabezal</b>, <b>⏸ Pausar</b> / continuar y <b>■ Parar</b>. Si pruebas desde la mitad, los sonidos que se lanzaron antes y seguirían sonando (un ambiente, por ejemplo) arrancan ya por el punto que les toca.</li>
+    <li><b>▶ Probar desde el cabezal</b> (también el «▶ Probar» de abajo: siempre desde la línea blanca), <b>⏸ Pausar</b> / continuar y <b>■ Parar</b>. Si pruebas desde la mitad, los sonidos que se lanzaron antes y seguirían sonando (un ambiente, por ejemplo) arrancan ya por el punto que les toca.</li>
     <li>Debajo de las pistas maestras se ven los <b>sonidos que lanzan los eventos</b>, con su forma de onda y lo que duran (↻ = en bucle).</li>
     <li>Cada evento que lanza un sonido tiene su propio <b>volumen</b> (vacío = el del botón).</li>
     <li><b>Duración del show</b>: corta el show en un tiempo concreto con un fundido final, aunque las pistas duren más.</li>
@@ -121,6 +124,8 @@ export const SECTIONS = [
     ${img('luz.png', 'Botón de luz con efecto, luces, intensidad, color y velocidad')}
     <p>Hay unos 75 efectos, repartidos en apartados del desplegable: <b>🩸 Terror</b> (relámpagos, tormenta, fluorescente, latido, poltergeist, susto, apagón…), <b>✴ Estrobos</b> (todas a la vez, ráfaga, alterno, al azar, en cadena, de colores y de pánico), <b>🪩 Fiesta y discoteca</b> (fiesta, discoteca, arcoíris, club, al ritmo, neón), <b>🎠 Carruseles y persecuciones</b> (carrusel, carrusel arcoíris, ping-pong, ola, policía, faro), <b>🌿 Naturaleza y clima</b> (amanecer, anochecer, lluvia, nevada, otoño, verano, mar, bajo el agua, aurora, bosque…) y <b>🛋 Calma y luz normal</b>.</p>
     <p><b>Estrobos</b>: eliges cuántos destellos (vacío = sin fin), cuántos por segundo y el color (blanco por defecto). Hue no es un estrobo profesional: con una luz da unos 4-5 destellos por segundo y con más luces el programa baja el ritmo para no atascar el puente. Marca <b>«Solo mientras lo mantienes pulsado»</b> para un botón que lanza estrobos mientras lo pulsas (ratón, su tecla o el móvil) y para al soltar.</p>
+    <p><b>🌩 Tormenta</b>: elige la <b>frecuencia</b>: <b>básica</b> (un relámpago cada 4–14 s), <b>poco frecuente</b> (cada 12–35 s) o <b>siguiendo el sonido de los truenos</b>: eliges un sonido de tormenta, suena a la vez y cada trueno fuerte lanza un relámpago (con luz azul tenue de fondo).</p>
+    <p><b>También en DMX</b>: lanza el mismo efecto en tus focos DMX. Debajo sale <b>Intensidad DMX</b>: con «igual que Hue» usan la intensidad de las Hue; quítalo para darles su propia intensidad (los LED DMX suelen brillar más).</p>
     <p><b>Al terminar</b>: «volver a como estaban las luces» con el fundido que elijas (2 s por defecto). Con <b>Duración</b>, los efectos en bucle o fijos se apagan solos pasado ese tiempo.</p>
     <p>En un botón de luz (y en la luz de un sonido) el apartado <b>Efecto</b> tiene dos pestañas: <b>✨ Efecto de luz</b> (efecto, intensidad, color, velocidad, estrobo y «solo mientras lo mantienes pulsado») y <b>🎨 Luz fija</b> (un color y su intensidad, que se queda puesto hasta que lo apagas).</p>
     <p>Cada efecto tiene <b>luces</b> (todas, una habitación o las que elijas), <b>intensidad</b> (1–100 %), <b>color</b> y <b>velocidad</b>. Los efectos en bucle siguen hasta que los paras; al pararlos las luces vuelven a como estaban. <b>💡 Luces normales</b> para todo; en <b>⚙ Configuración</b>, en <b>💡 Hue</b> o en el panel de luces (⚙) puedes hacer que además ponga un ambiente, efecto o color con su intensidad, y que se pongan <b>solas al abrir el programa</b>.</p>
@@ -206,6 +211,37 @@ export const SECTIONS = [
     <h4>Sin wifi: con la zona wifi del móvil</h4>
     <p>Si en el local no hay wifi, activa la <b>zona wifi</b> de tu móvil (iPhone: Ajustes › Compartir internet; Android: Ajustes › Zona wifi / Compartir conexión) y conecta el PC a esa red. En 📱 Mando pulsa «↻ Actualizar redes», elige esa red en <b>Red del QR</b> y escanéalo. El móvil y el PC hablan directamente entre ellos: funciona aunque no haya cobertura y casi no gasta datos. Si no conecta, marca esa wifi como <b>red privada</b> en Windows.</p>
     ${img('mando.png', 'Código QR y red elegida para el QR')}` },
+  { id: 'sustos', title: 'Botones de susto por persona (enlace o QR)', html: `
+    <p>Cada persona del equipo (actores, monitores…) puede tener <b>su propio botón</b> en su móvil: abre su enlace o escanea su QR y ve <b>un único botón grande</b> («SUSTO 1», «Puerta», «Grito»…). Al pulsarlo, el programa hace lo mismo que un clic en el botón que elijas. No hay que instalar nada: se abre en el navegador.</p>
+    <ol><li>Abre <b>📱 Mando › 📲 Botones de susto por persona</b> (o clic derecho en un botón › <b>📲 Dar a una persona</b>).</li>
+    <li>Pulsa <b>＋ Añadir persona</b>: escribe su nombre, el texto del botón, el color y qué botón lanza.</li>
+    <li>Envíale el enlace (<b>📋 Copiar</b> y pégalo en WhatsApp o en un correo) o enséñale el QR. <b>🖨 Imprimir tarjetas QR</b> saca una tarjeta por persona.</li>
+    <li>En el móvil, «Añadir a pantalla de inicio» lo deja como si fuera una app.</li></ol>
+    <ul><li>Cada enlace solo sirve para su botón. <b>🔑 Nuevo enlace</b> crea otro y el anterior deja de funcionar. Quita «activo» para desactivarlo un rato sin borrarlo.</li>
+    <li>Hace lo mismo que un clic normal en el botón (su «clic izquierdo»): si el botón es «encender / apagar», la segunda pulsación lo apaga. Para un susto que suene entero cada vez, pon en el botón «Reproducir desde el principio».</li>
+    <li>Los enlaces se guardan con el proyecto. Los enlaces van en un servidor aparte (puerto 8092) del mando completo.</li>
+    <li><b>Misma wifi</b>: elige en «Dirección de los enlaces» la red del local (o la zona wifi del móvil). La primera vez Windows pide permiso en el cortafuegos: marca «Redes privadas».</li>
+    <li><b>Fuera de la wifi</b> (con datos, en otro sitio): pulsa <b>🌍 Abrir los botones a Internet</b>. Usa Tailscale Funnel (ver «Tailscale paso a paso»). Las personas <b>no</b> necesitan Tailscale: solo tú, en el PC. Solo se abre a Internet la página de botones; el mando completo sigue privado.</li></ul>` },
+  { id: 'tailscale', title: 'Tailscale paso a paso (móvil sin wifi)', html: `
+    <p><b>Tailscale</b> es gratis y crea una red privada entre tus propios aparatos (PC, iPhone, Android) que funciona con cualquier wifi o con datos móviles. Sirve para dos cosas: usar <b>tu mando del móvil</b> lejos de la wifi del local, y abrir los <b>botones de susto por persona</b> a Internet.</p>
+    <h4>1. En el PC (una sola vez)</h4>
+    <ol><li>Instálalo desde el <b>asistente de programas complementarios</b> (o desde tailscale.com/download, «Windows»).</li>
+    <li>Ábrelo: aparece un icono junto al reloj de Windows. Pulsa <b>Log in</b> y entra con una cuenta (Google, Microsoft o Apple). Apunta cuál usas.</li>
+    <li>En el icono de Tailscale debe poner <b>Connected</b> (conectado). Activa «Run unattended» (sigue conectado aunque no hayas iniciado sesión) si el PC del pasaje arranca solo.</li></ol>
+    <h4>2. En el móvil (para tu mando)</h4>
+    <ol><li>Instala la app <b>Tailscale</b> (App Store o Google Play) y entra con <b>la misma cuenta</b> que en el PC.</li>
+    <li>Acepta crear la «VPN» (es la conexión privada de Tailscale) y deja el interruptor activado.</li>
+    <li>En el PC abre <b>📱 Mando</b>, activa el mando y en «Red del QR» elige la que pone <b>Tailscale</b> (empieza por 100.).</li>
+    <li>Escanea el QR con la cámara del móvil y guárdalo en la pantalla de inicio. Ya funciona con wifi o con datos, desde cualquier sitio.</li></ol>
+    <h4>3. Para los botones de susto de otras personas (Funnel)</h4>
+    <ol><li>En <b>📲 Botones de susto por persona</b> pulsa <b>🌍 Abrir los botones a Internet</b>.</li>
+    <li>La primera vez Tailscale abre su web pidiendo permiso para «Funnel»: pulsa <b>Enable</b> (activar) y vuelve a pulsar el botón en el programa.</li>
+    <li>Los enlaces pasan a empezar por <b>https://nombre-del-pc….ts.net</b>. Ya puedes repartirlos: funcionan en cualquier móvil, sin instalar nada, mientras el PC esté encendido con el programa abierto.</li>
+    <li>Para cerrarlo: <b>Cerrar el acceso por Internet</b>. Los enlaces vuelven a funcionar solo en la misma wifi.</li></ol>
+    <h4>Si algo no va</h4>
+    <ul><li>El móvil no conecta al mando: comprueba que la app Tailscale del móvil está activada y con la misma cuenta, y que en el PC pone «Connected».</li>
+    <li>Windows bloquea la conexión: en el Firewall de Windows permite «Terror Sound Launcher» también en redes públicas.</li>
+    <li>El enlace de Internet tarda la primera vez unos segundos (Tailscale prepara el certificado https).</li></ul>` },
   { id: 'config', title: 'Configuración, predeterminados y plantillas', html: `
     <p>En <b>⚙ Configuración</b>:</p>
     <ul><li><b>Este proyecto</b>: nombre, fundido por defecto, rejilla, copia local, <b>copiar al guardar</b> y pantalla encendida.</li>

@@ -117,13 +117,19 @@ export function createDmx(api) {
     morgue: ['color', { color: '#9fe0c0', intensity: 30 }], night: ['color', { color: '#0020a0', intensity: 30 }], cinema: ['color', { color: '#0030ff', intensity: 35 }], normal: ['color', { color: '#ffb46b' }], warmDim: ['color', { color: '#ffb46b', intensity: 30 }], daylight: ['color', { color: '#ffffff' }],
     ghost: ['breathe', { color: '#7a00ff' }], breathRed: ['breathe', { color: '#ff0000' }], relax: ['breathe', { color: '#00e5c0' }], rainbow: ['rainbow'], carouselRainbow: ['rainbow'], party: ['rainbow', { speed: 2 }], disco: ['rainbow', { speed: 4 }],
     chase: ['chase'], carousel: ['chase'], pingpong: ['chase'], redLightning: ['flashShort'], explosion: ['flashLong'], photo: ['flashShort'], gunshots: ['strobe', { count: 5, rate: 8 }] };
+  // c.dmxIntensity: intensidad propia de los focos DMX en «También en DMX» (si no hay, la de las Hue).
   D.fromHue = (c) => {
     if (!c?.effect) return null;
-    if (c.mode === 'fixed') return { effect: 'color', color: c.color, intensity: c.intensity };
-    if (isCustom(c.effect)) return { effect: c.effect, intensity: c.intensity, speed: c.speed };
+    const int = Number(c.dmxIntensity ?? c.intensity ?? 100) || 100;
+    if (c.mode === 'fixed') return { effect: 'color', color: c.color, intensity: int };
+    if (isCustom(c.effect)) return { effect: c.effect, intensity: int, speed: c.speed };
     const m = FROM_HUE[c.effect]; if (!m) return null;
-    const sb = c.strobe || {};
-    return { effect: m[0], color: c.color || '#ffffff', intensity: c.intensity, speed: c.speed, ...(m[0] === 'strobe' ? { rate: sb.rate || 10, count: Number(sb.count) || 0, color: sb.color || '#ffffff' } : {}), ...(m[1] || {}), duration: c.duration };
+    const sb = c.strobe || {}; const extra = { ...(m[1] || {}) };
+    // Tormenta: poco frecuente = relámpagos más espaciados; con el sonido, los pone el sonido de truenos.
+    if (c.effect === 'storm' && c.storm?.freq === 'sound') return null;
+    if (c.effect === 'storm' && c.storm?.freq === 'rare') extra.speed = (Number(c.speed) || 1) * 0.3;
+    if (extra.intensity != null) extra.intensity = Math.max(1, Math.round(extra.intensity * int / 100));
+    return { effect: m[0], color: c.color || '#ffffff', intensity: int, speed: c.speed, ...(m[0] === 'strobe' ? { rate: sb.rate || 10, count: Number(sb.count) || 0, color: sb.color || '#ffffff' } : {}), ...extra, duration: c.duration };
   };
   D.hueHasDmx = (effect, mode) => mode === 'fixed' || isCustom(effect) || !!FROM_HUE[effect];
 

@@ -71,10 +71,14 @@ const EFFECTS = {
     fx.set({ on: true, bri: 254, xy: C.cold, transitiontime: 0 }); await fx.sleep(250);
     fx.set({ bri: 1, transitiontime: 6 }); await fx.sleep(600);
   } },
+  // fx.storm.freq: 'normal' (cada 4–14 s), 'rare' (cada 12–35 s) o 'sound' (los relámpagos los ponen
+  // los golpes del sonido de truenos elegido: aquí solo queda la luz azul de fondo).
   storm: { label: '🌩 Tormenta (relámpagos al azar, en bucle)', kind: 'loop', async run(fx) {
     fx.set({ on: true, bri: 25, xy: C.blue, transitiontime: 10 }); await fx.sleep(1200);
+    const freq = fx.storm?.freq || 'normal';
+    if (freq === 'sound') { while (!fx.cancelled()) await fx.sleep(300); return; }
     while (!fx.cancelled()) {
-      await fx.sleep(rnd(4000, 14000) / fx.speed); if (fx.cancelled()) break;
+      await fx.sleep((freq === 'rare' ? rnd(12000, 35000) : rnd(4000, 14000)) / fx.speed); if (fx.cancelled()) break;
       await (Math.random() < 0.6 ? EFFECTS.flashShort : EFFECTS.flashLong).run(fx);
       fx.set({ on: true, bri: 25, xy: C.blue, transitiontime: 4 });
     }
@@ -480,7 +484,7 @@ class HueBridge {
   }
 
   // Lanza un efecto. Devuelve el id de la ejecución (para pararlo).
-  async start({ effect, lights, color, bri, speed = 1, intensity = 100, restoreAfter, restoreFade, duration, strobe, custom } = {}) {
+  async start({ effect, lights, color, bri, speed = 1, intensity = 100, restoreAfter, restoreFade, duration, strobe, storm, custom } = {}) {
     if (!this.paired) throw new Error('Philips Hue no está vinculado.');
     const def = custom ? customEffect(custom) : EFFECTS[effect]; if (!def) throw new Error('Efecto desconocido: ' + effect);
     restoreAfter ??= def.restoreAfter;
@@ -511,7 +515,7 @@ class HueBridge {
     const run = { id: runId, effect, lights: ids, cancelled: false, kind: def.kind, prev, tt, restoreAfter };
     this.runs.set(runId, run);
     const fx = {
-      lights: ids, speed: Math.max(0.2, Number(speed) || 1), bri, color: color ? rgbToXy(...hex(color)) : null, p: strobe || {},
+      lights: ids, speed: Math.max(0.2, Number(speed) || 1), bri, color: color ? rgbToXy(...hex(color)) : null, p: strobe || {}, storm: storm || {},
       cancelled: () => run.cancelled,
       live: () => run.live ?? 0,
       sleep: (ms) => new Promise(r => setTimeout(r, Math.max(0, ms))),
