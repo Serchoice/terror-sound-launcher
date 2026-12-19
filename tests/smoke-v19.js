@@ -123,7 +123,17 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('#dlgOutputs').close()`); await wait(200);
       await js(`(() => { ${T}.state.project.settings.normalLights = { mode: 'custom', targets: 'dmx', effect: 'color', color: '#ffb46b', intensity: 60, lights: ['all'] }; ${T}.normalLights(); })()`); await wait(400);
       results.normalDmx = await js(`${T}.dmx.isRunning('__normal')`);
-      const ok = results.bar.hub && results.bar.old === 0 && /Editar/.test(results.bar.edit) && results.bar.editBg && results.hubCards === 6 && results.cfg.look && results.cfg.normal && results.normalDmx
+      // «Poner esta luz» configurado desde la ventana (pestaña Luz fija): debe guardarse como «custom» y encender
+      await js(`(() => { ${T}.dmx.stopAll(); ${T}.state.project.settings.normalLights = { mode: 'restore' }; ${T}.normalLightsDialog(); const d = [...document.querySelectorAll('dialog')].pop(); const f = d.querySelector('form');
+        d.querySelector('#nlMode').value = 'custom'; d.querySelector('#nlMode').dispatchEvent(new Event('change')); d.querySelector('#nlTargets').value = 'both';
+        d.querySelector('[data-hm=fixed]').click(); f.hueFixColor.value = '#ff0000'; d.querySelector('button[value=ok]').click(); })()`); await wait(300);
+      results.nlSaved = await js(`(({ mode, hueMode, effect, color }) => ({ mode, hueMode, effect, color }))(${T}.state.project.settings.normalLights)`);
+      await js(`${T}.normalLights()`); await wait(400);
+      results.nlOn = await js(`${T}.dmx.isRunning('__normal')`);
+      // Proyecto guardado con la versión anterior (modo pisado por la pestaña): también funciona
+      await js(`(() => { ${T}.dmx.stopAll(); ${T}.state.project.settings.normalLights = { mode: 'fixed', effect: 'color', color: '#00ff00', intensity: 50, lights: ['all'] }; ${T}.normalLights(); })()`); await wait(400);
+      results.nlOld = await js(`${T}.dmx.isRunning('__normal')`);
+      const ok = results.bar.hub && results.bar.old === 0 && /Editar/.test(results.bar.edit) && results.bar.editBg && results.hubCards === 6 && results.cfg.look && results.cfg.normal && results.normalDmx && results.nlSaved.mode === 'custom' && results.nlSaved.hueMode === 'fixed' && results.nlOn && results.nlOld
         && results.repeat >= 2 && results.awake && results.nosleep === 200 && results.share.code === 200 && results.share.wa && results.share.ana && results.shareBad === 404 && results.wa.startsWith('https://wa.me/34600112233?text=Hola%20Ana')
         && results.tokenLen >= 20 && results.page.code === 200 && results.page.hasLabel && results.bad === 404 && results.getGo === 405 && /"ok":true/.test(results.go)
         && results.playing.includes('a') && /desactivado/.test(results.off) && results.dlgRows === 2 && results.net.sel === 'net' && results.net.url.startsWith('https://mi-pc.ejemplo.ts.net/s/') && results.net.qr

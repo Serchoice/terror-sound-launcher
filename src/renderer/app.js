@@ -3030,9 +3030,9 @@ async function toggleHuePanel(force) {
 let normalOpenDone = '';
 function applyNormalOnOpen() {
   const cfg = normalCfg();
-  if (!lights.paired || cfg.mode !== 'custom' || !cfg.effect || cfg.onOpen === false) return;
+  if (cfg.mode !== 'custom' || !cfg.effect || cfg.onOpen === false || (!lights.paired && !dmx.hasFixtures())) return;
   const key = (state.filePath || '') + JSON.stringify(cfg); if (normalOpenDone === key) return; normalOpenDone = key;
-  lights.start('__normal', cfg); status('💡 Luces normales puestas al abrir: ' + normalLabel(cfg));
+  normalLights(); status('💡 Luces normales puestas al abrir: ' + normalLabel(cfg));
 }
 // Color aproximado (#rrggbb) de una luz Hue a partir de su estado xy.
 function hueHex(st) {
@@ -3094,7 +3094,14 @@ async function lightsHub() {
 // ---------------- Botón «Luces normales» (configurable) ----------------
 // Por defecto para los efectos y deja las luces como estaban. Se puede configurar (⚙ Configuración)
 // para que, además, ponga un efecto, ambiente o color con su intensidad en las luces elegidas.
-const normalCfg = () => state.project.settings.normalLights || { mode: 'restore' };
+// mode: 'restore' | 'custom'; hueMode: pestaña de la luz ('fx' efecto o 'fixed' luz fija).
+// Arreglo v0.19.2: antes, al guardar, la pestaña de la luz («fx»/«fixed») pisaba el modo «custom» y el botón
+// solo devolvía las luces a como estaban. Los proyectos guardados así se leen como «poner esta luz».
+const normalCfg = () => {
+  const c = state.project.settings.normalLights || { mode: 'restore' };
+  if ((c.mode === 'fx' || c.mode === 'fixed') && c.effect) return { ...c, hueMode: c.mode, mode: 'custom' };
+  return c;
+};
 function normalLabel(cfg = normalCfg()) {
   const tg = { hue: 'Solo Hue', dmx: 'Solo DMX', both: 'Hue y DMX' }[normalTargets(cfg)];
   if (cfg.mode !== 'custom' || !cfg.effect) return `${tg}: parar los efectos y dejar las luces como estaban`;
@@ -3109,17 +3116,17 @@ function normalLights() {
   if (useDmx) dmx.stopAll();
   if (cfg.mode === 'custom' && cfg.effect) {
     // Tras devolver las luces a como estaban, se aplica lo configurado.
-    if (useHue && cfg.lights?.[0] !== 'none') setTimeout(() => lights.start('__normal', { ...cfg, dmxAlso: undefined }), 700);
-    if (useDmx) { const d = dmx.fromHue({ ...cfg, dmxIntensity: cfg.dmxIntensity ?? cfg.intensity }); if (d) dmx.start('__normal', { ...d, duration: 0, fixtures: cfg.dmxFixtures?.length ? cfg.dmxFixtures : ['all'] }); }
+    if (useHue && cfg.lights?.[0] !== 'none') setTimeout(() => lights.start('__normal', { ...cfg, mode: cfg.hueMode, dmxAlso: undefined }), 700);
+    if (useDmx) { const d = dmx.fromHue({ ...cfg, mode: cfg.hueMode, dmxIntensity: cfg.dmxIntensity ?? cfg.intensity }); if (d) dmx.start('__normal', { ...d, duration: 0, fixtures: cfg.dmxFixtures?.length ? cfg.dmxFixtures : ['all'] }); }
     status('💡 Luces normales: ' + normalLabel(cfg));
   } else status('💡 Luces normales');
 }
 function normalLightsDialog(onDone) {
   const dlg = document.createElement('dialog'); dlg.className = 'modal';
-  const cfg0 = normalCfg(); const cfg = { ...cfg0, dmxAlso: cfg0.dmxFixtures || (dmx.hasFixtures() ? ['all'] : undefined) };
+  const cfg0 = normalCfg(); const cfg = { ...cfg0, mode: cfg0.hueMode || (cfg0.effect === 'color' ? 'fixed' : 'fx'), nlMode: cfg0.mode, dmxAlso: cfg0.dmxFixtures || (dmx.hasFixtures() ? ['all'] : undefined) };
   dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Configurar <em>luces normales</em></header><div class="body"><div class="form">
     <label>Qué luces</label><select id="nlTargets"><option value="both" ${normalTargets(cfg) === 'both' ? 'selected' : ''}>Hue y DMX</option><option value="hue" ${normalTargets(cfg) === 'hue' ? 'selected' : ''}>Solo Philips Hue</option><option value="dmx" ${normalTargets(cfg) === 'dmx' ? 'selected' : ''}>Solo DMX</option></select>
-    <label>Al pulsarlo</label><select id="nlMode"><option value="restore" ${cfg.mode !== 'custom' ? 'selected' : ''}>Parar los efectos y dejar las luces como estaban</option><option value="custom" ${cfg.mode === 'custom' ? 'selected' : ''}>Parar los efectos y poner esta luz:</option></select>
+    <label>Al pulsarlo</label><select id="nlMode"><option value="restore" ${cfg.nlMode !== 'custom' ? 'selected' : ''}>Parar los efectos y dejar las luces como estaban</option><option value="custom" ${cfg.nlMode === 'custom' ? 'selected' : ''}>Parar los efectos y poner esta luz:</option></select>
     <div class="full nl-custom" style="display:contents">${hueFields({ effect: 'normal', intensity: 100, ...cfg, ...(cfg.effect ? {} : { effect: 'normal' }) })}</div>
     <label>Al abrir</label><label class="inline"><input type="checkbox" id="nlOpen" ${cfg.onOpen !== false ? 'checked' : ''}> Ponerlas automáticamente al abrir el programa o este proyecto</label>
     <label></label><div class="hint">Elige un ambiente o efecto, o «🎨 Color fijo elegido» con el color e intensidad que quieras. En DMX se pone el mismo color o efecto en los aparatos de «También en DMX» (todos si no eliges) con su intensidad. Vale para el botón «💡 Luces normales» del panel derecho, el del panel de luces y el del móvil.</div>
@@ -3128,7 +3135,7 @@ function normalLightsDialog(onDone) {
   const get = bindHue(dlg);
   const sync = () => dlg.querySelectorAll('.nl-custom select, .nl-custom input, .nl-custom button').forEach(x => { x.disabled = dlg.querySelector('#nlMode').value !== 'custom'; });
   dlg.querySelector('#nlMode').onchange = sync; sync();
-  const collect = () => { const h = get(); delete h.stopWithSound; delete h.hold; const dx = h.dmxAlso; delete h.dmxAlso; return { mode: dlg.querySelector('#nlMode').value, targets: dlg.querySelector('#nlTargets').value, ...h, dmxFixtures: dx?.length ? dx : undefined, onOpen: dlg.querySelector('#nlOpen').checked }; };
+  const collect = () => { const h = get(); delete h.stopWithSound; delete h.hold; const dx = h.dmxAlso; delete h.dmxAlso; const hueMode = h.mode; delete h.mode; return { ...h, hueMode, mode: dlg.querySelector('#nlMode').value, targets: dlg.querySelector('#nlTargets').value, dmxFixtures: dx?.length ? dx : undefined, onOpen: dlg.querySelector('#nlOpen').checked }; };
   dlg.querySelector('[data-a=try]').onclick = () => { const prev = state.project.settings.normalLights; state.project.settings.normalLights = collect(); normalLights(); state.project.settings.normalLights = prev; };
   dlg.onclose = () => {
     if (dlg.returnValue === 'ok') { state.project.settings.normalLights = collect(); dirty(); status('✔ «Luces normales»: ' + normalLabel()); }
