@@ -1485,7 +1485,7 @@ const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty
   customList: () => [...(state.project.hueEffects || []).map(e => ({ id: 'custom:' + e.id, label: '🎛 ' + e.name })), ...state.library.map(e => ({ id: 'lib:' + e.id, label: '⭐ ' + e.name }))] });
 // Botones de susto por persona (enlace o QR con un solo botón).
 const phoneLinks = createPhoneLinks({ state, findItem: (id) => findItem(id), itemOptions: (...a) => itemOptions(...a), dirty: () => dirty(), status: (m) => status(m), uid });
-phoneLinks.onPress = (l) => handleRemote({ cmd: 'trigger', id: l.itemId, button: 'left', from: '📲 ' + (l.person || l.label) });
+phoneLinks.onPress = (l) => handleRemote({ cmd: 'susto', id: l.itemId, mode: l.mode, from: '📲 ' + (l.person || l.label) });
 dmx.movers = createMovers({ esc, status: (m) => status(m), dirty: () => dirty(), uid, prompt: askText, render: () => render(), findItem,
   sounds: () => allItems().filter(i => i.type === 'sound' && i.file), play: (it) => playItem(it), stopItem: (id) => stopItem(id, 0.3), isPlaying: (id) => engine.isPlaying(id),
   confirm: async (message, detail) => (await window.tsl.confirm({ message, detail, buttons: ['Sí', 'No'] })) === 0 }, dmx);
@@ -3580,6 +3580,13 @@ function handleRemote(msg) {
       // Con una tecla global no se sabe cuándo se suelta: los botones «mientras pulsas» se encienden y apagan con cada pulsación.
       if (msg.global && isHold(it)) { if ((it.type === 'light' && lights.isRunning(it.id)) || (it.type === 'dmx' && dmx.isRunning(it.id))) holdEnd(it); else if (it.type === 'mic' && it._gHold) { it._gHold = false; holdEnd(it); } else { if (it.type === 'mic') it._gHold = true; holdStart(it); } break; }
       trigger(it, msg.button === 'right' ? it.right : it.left, msg.from || 'Móvil'); break;
+    }
+    // Botón de susto de una persona (enlace del móvil): por defecto vuelve a lanzar cada vez que se pulsa,
+    // aunque siga sonando (no hace falta que acabe). Con mode 'button' hace lo mismo que un clic en el botón.
+    case 'susto': {
+      const it = findItem(msg.id); if (!it) break;
+      const action = msg.mode === 'button' ? it.left : ['sequence', 'show'].includes(it.type) ? 'restart' : 'start';
+      trigger(it, action, msg.from || '📲 Móvil'); break;
     }
     case 'hold': { const it = findItem(msg.id); if (it) holdStart(it); break; }
     case 'release': { const it = findItem(msg.id); if (it) holdEnd(it); break; }

@@ -889,11 +889,11 @@ ipcMain.on('remote-images', (_e, map) => remote.setImages(map));
 
 // ---------- Botones de susto por persona (v0.19) ----------
 // Servidor aparte (8092) con una página de un solo botón por enlace. Ver src/susto-server.js.
-const susto = new SustoServer({ onTrigger: (l) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', { cmd: 'trigger', id: l.itemId, button: 'left', from: '📲 ' + (l.person || l.label || 'Enlace') }); } });
+const susto = new SustoServer({ onTrigger: (l) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', { cmd: 'susto', id: l.itemId, mode: l.mode, from: '📲 ' + (l.person || l.label || 'Enlace') }); } });
 const SUSTO_PORT = Number(process.env.TSL_SUSTO_PORT) || 8092;
 ipcMain.handle('susto-token', () => newToken());
-ipcMain.handle('susto-set', async (_e, list) => {
-  susto.setLinks(list);
+ipcMain.handle('susto-set', async (_e, list, admin) => {
+  susto.setLinks(list); susto.setAdmin(admin);
   const want = (list || []).some(l => l && l.on !== false);
   if (want) await susto.start(SUSTO_PORT); else await susto.stop();
   return { running: susto.running, port: susto.port, error: susto.error };

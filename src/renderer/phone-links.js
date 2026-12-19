@@ -1,6 +1,8 @@
 // Botones de susto por persona (v0.19): un enlace o QR por persona, con un único botón grande que lanza
 // un botón concreto del programa. Se abre en el navegador del móvil, sin instalar nada.
-// Datos en el proyecto: project.phoneLinks = [{ id, person, label, itemId, color, token, on }].
+// Datos en el proyecto: project.phoneLinks = [{ id, person, phone, label, itemId, color, token, on, mode }]
+// (mode: '' = vuelve a lanzar en cada pulsación aunque siga sonando; 'button' = como un clic en el botón) y
+// project.phoneLinksAdmin = clave de la página «Enviar desde mi móvil».
 // © Sergio Moral. Todos los derechos reservados.
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,7 +14,8 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
   P.sync = async () => {
     if (!state.project) return null;
     const ls = list().filter(l => findItem(l.itemId)).map(l => ({ ...l, color: l.color || findItem(l.itemId)?.color }));
-    return window.tsl.sustoSet(ls);
+    if (ls.length && !state.project.phoneLinksAdmin) state.project.phoneLinksAdmin = await window.tsl.sustoToken();
+    return window.tsl.sustoSet(ls, state.project.phoneLinksAdmin || '');
   };
   P.add = async (itemId, person = '') => {
     const n = list().length + 1; const it = findItem(itemId);
@@ -29,6 +32,9 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
     }
     return out;
   };
+  // Mensaje para cada persona y enlace de WhatsApp (wa.me abre WhatsApp Web, la app del PC o la del móvil).
+  P.text = (l, url) => `Hola${l.person ? ' ' + l.person : ''} 👋 Este es tu botón «${l.label}» para el pasaje: ${url}\nÁbrelo en el móvil y déjalo abierto. Puedes pulsarlo todas las veces que quieras.`;
+  P.waUrl = (l, url) => `https://wa.me/${String(l.phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(P.text(l, url))}`;
   P.dialog = async (preItemId) => {
     const dlg = $('#dlgOutputs');
     if (preItemId && !list().some(l => l.itemId === preItemId)) await P.add(preItemId);
@@ -39,19 +45,21 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
       const bs = bases(info, ts); if (!bs.some(b => b.id === where)) where = bs[0]?.id || '';
       const base = bs.find(b => b.id === where)?.base || '';
       const L = list();
+      const adminQr = base && state.project.phoneLinksAdmin && L.some(l => l.on !== false) ? await window.tsl.qr(`${base}/r/${state.project.phoneLinksAdmin}`) : null;
       const qrs = await Promise.all(L.map(l => base && l.on !== false && findItem(l.itemId) ? window.tsl.qr(`${base}/s/${l.token}`) : null));
       dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>Botones de susto <em>por persona</em></header><div class="body">
-        <div class="hint">Cada persona abre <b>su enlace</b> (o escanea su QR) en el navegador del móvil y ve <b>un solo botón grande</b>. Al pulsarlo, el programa hace lo mismo que un clic en el botón elegido. No hay que instalar nada. Cada enlace solo sirve para su botón; «🔑 Nuevo enlace» anula el anterior.</div>
+        <div class="hint">Cada persona abre <b>su enlace</b> (o escanea su QR) en el navegador del móvil y ve <b>un solo botón grande</b>. Al pulsarlo se lanza el botón elegido, todas las veces que quiera. No hay que instalar nada. Cada enlace solo sirve para su botón; «🔑 Nuevo enlace» anula el anterior.</div>
         <div class="inline"><label>Dirección de los enlaces</label><select id="slWhere" style="flex:1">${bs.map(b => `<option value="${esc(b.id)}" ${b.id === where ? 'selected' : ''}>${esc(b.label)}</option>`).join('') || '<option value="">(sin red)</option>'}</select></div>
         ${st?.error ? `<div class="hint" style="color:var(--orange)">⚠ ${esc(st.error)}</div>` : ''}
         <div class="sl-list">${L.map((l, i) => { const it = findItem(l.itemId); const url = base ? `${base}/s/${l.token}` : ''; return `<div class="sl-row" data-i="${i}">
           <div class="sl-qr">${qrs[i] ? `<img src="${qrs[i]}" alt="QR">` : `<div class="qr-off">${l.on === false ? 'Desactivado' : !it ? 'Elige un botón' : 'Sin red'}</div>`}</div>
           <div class="sl-form">
-            <div class="inline"><input type="text" data-k="person" value="${esc(l.person)}" placeholder="Persona (p. ej. Ana)" style="width:150px"><input type="text" data-k="label" value="${esc(l.label)}" placeholder="Texto del botón" style="flex:1" maxlength="30"><input type="color" data-k="color" value="${esc(l.color || '#bf190d')}" title="Color del botón en el móvil"></div>
-            <div class="inline"><span class="hint">Lanza</span><select data-k="itemId" style="flex:1">${itemOptions(l.itemId, { empty: '— elige el botón que lanza —' })}</select><label class="inline" title="Desactivado: el enlace sigue existiendo pero el botón no hace nada"><input type="checkbox" data-k="on" ${l.on !== false ? 'checked' : ''}> activo</label></div>
-            <div class="inline sl-url"><input type="text" readonly value="${esc(url)}" style="flex:1"><button type="button" data-a="copy" ${url ? '' : 'disabled'}>📋 Copiar</button><button type="button" data-a="token" title="Crea un enlace nuevo: el anterior deja de funcionar">🔑 Nuevo enlace</button><button type="button" data-a="test" ${it ? '' : 'disabled'} title="Hace lo mismo que si la persona pulsara su botón">▶ Probar</button><button type="button" data-a="rm" class="danger" title="Borrar este enlace">✕</button></div>
+            <div class="inline"><input type="text" data-k="person" value="${esc(l.person)}" placeholder="Persona (p. ej. Ana)" style="width:130px"><input type="tel" data-k="phone" value="${esc(l.phone || '')}" placeholder="Móvil (opcional)" title="Su número con prefijo (p. ej. 34 600 000 000) para mandárselo por WhatsApp directamente" style="width:140px"><input type="text" data-k="label" value="${esc(l.label)}" placeholder="Texto del botón" style="flex:1" maxlength="30"><input type="color" data-k="color" value="${esc(l.color || '#bf190d')}" title="Color del botón en el móvil"></div>
+            <div class="inline"><span class="hint">Lanza</span><select data-k="itemId" style="flex:1">${itemOptions(l.itemId, { empty: '— elige el botón que lanza —' })}</select><select data-k="mode" title="Qué pasa cada vez que la persona pulsa"><option value="" ${!l.mode ? 'selected' : ''}>Cada pulsación lo lanza otra vez</option><option value="button" ${l.mode === 'button' ? 'selected' : ''}>Como un clic en el botón</option></select><label class="inline" title="Desactivado: el enlace sigue existiendo pero el botón no hace nada"><input type="checkbox" data-k="on" ${l.on !== false ? 'checked' : ''}> activo</label></div>
+            <div class="inline sl-url"><input type="text" readonly value="${esc(url)}" style="flex:1"><button type="button" data-a="wa" class="sl-wa" ${url ? '' : 'disabled'} title="Abre WhatsApp (Web o la app) con el mensaje y el enlace ya escritos">🟢 WhatsApp</button><button type="button" data-a="copy" ${url ? '' : 'disabled'}>📋 Copiar</button><button type="button" data-a="token" title="Crea un enlace nuevo: el anterior deja de funcionar">🔑 Nuevo enlace</button><button type="button" data-a="test" ${it ? '' : 'disabled'} title="Hace lo mismo que si la persona pulsara su botón">▶ Probar</button><button type="button" data-a="rm" class="danger" title="Borrar este enlace">✕</button></div>
           </div></div>`; }).join('') || '<div class="hint">Aún no hay enlaces. Pulsa «＋ Añadir persona».</div>'}</div>
         <div class="inline"><button type="button" data-a="add">＋ Añadir persona</button><span class="hint">${info.running ? `✔ Servidor de botones activo (puerto ${info.port}).` : 'El servidor se enciende solo cuando hay algún enlace activo.'}${info.presses?.length ? ` Última pulsación: ${esc(findItem(L.find(l => l.id === info.presses[0].id)?.itemId)?.name || '')} a las ${new Date(info.presses[0].t).toLocaleTimeString()}.` : ''}</span></div>
+        ${adminQr ? `<div class="sl-row sl-admin"><div class="sl-qr"><img src="${adminQr}" alt="QR"></div><div class="sl-form"><b>📲 Enviar desde mi móvil</b><div class="hint">Escanea este QR con <b>tu</b> móvil: se abre una lista con todas las personas y un botón <b>WhatsApp</b> (o «Compartir») para mandarle a cada una su enlace desde tu teléfono. No hace falta que nadie fotografíe la pantalla. Este QR es solo para ti: no lo compartas.</div></div></div>` : ''}
         <h4>🌍 Fuera de la wifi (por Internet)</h4>
         <div class="hint">Con <b>Tailscale Funnel</b> los enlaces funcionan desde cualquier sitio, con datos móviles y sin que las personas instalen nada. Solo se abre a Internet esta página de botones (el mando completo del móvil no). Tú necesitas Tailscale en este PC con tu cuenta (gratis). Ver Manual (F1) › «Tailscale paso a paso».</div>
         <div class="inline" id="slTs">${!ts.checked ? '<span class="hint">Comprobando Tailscale…</span>' : !ts.installed ? '<span class="hint">Tailscale no está instalado en este PC.</span> <button type="button" data-a="tsinstall">⬇ Instalar Tailscale</button>'
@@ -61,14 +69,15 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
         <div class="hint">En la misma wifi: el móvil y el PC deben estar en la misma red; la primera vez Windows pide permiso en el cortafuegos (marca «Redes privadas»). Consejo: en el móvil, «Añadir a pantalla de inicio» deja el botón como si fuera una app.</div>
       </div><footer><button type="button" class="left" data-a="print" ${base && L.length ? '' : 'disabled'}>🖨 Imprimir tarjetas QR</button><button value="ok">Cerrar</button></footer></form>`;
       $('#slWhere', dlg).onchange = (e) => { where = e.target.value; localStorage.setItem('tsl.sustoWhere', where); draw(); };
-      dlg.querySelectorAll('.sl-row').forEach(row => {
+      dlg.querySelectorAll('.sl-row[data-i]').forEach(row => {
         const l = L[Number(row.dataset.i)];
         row.querySelectorAll('[data-k]').forEach(inp => inp.addEventListener('change', () => {
           const k = inp.dataset.k; l[k] = inp.type === 'checkbox' ? inp.checked : inp.value.trim();
           if (k === 'itemId') { const it = findItem(l.itemId); if (it?.color && it.color !== '#000000' && (!l.color || l.color === '#bf190d')) l.color = it.color; }
           dirty(); draw();
         }));
-        row.querySelector('[data-a=copy]').onclick = () => { const u = row.querySelector('.sl-url input').value; navigator.clipboard?.writeText(u); status('📋 Enlace copiado: mándaselo por WhatsApp, correo…'); };
+        row.querySelector('[data-a=wa]').onclick = () => { const u = row.querySelector('.sl-url input').value; window.open(P.waUrl(l, u), '_blank'); status(`🟢 WhatsApp abierto con el enlace de ${l.person || l.label}${l.phone ? '' : ': elige el contacto'}`); };
+        row.querySelector('[data-a=copy]').onclick = () => { const u = row.querySelector('.sl-url input').value; navigator.clipboard?.writeText(P.text(l, u)); status('📋 Mensaje con el enlace copiado: pégalo en WhatsApp, Telegram, un correo…'); };
         row.querySelector('[data-a=token]').onclick = async () => { l.token = await window.tsl.sustoToken(); dirty(); status('🔑 Enlace nuevo: el anterior ya no funciona.'); draw(); };
         row.querySelector('[data-a=test]').onclick = () => P.onPress?.(l);
         row.querySelector('[data-a=rm]').onclick = () => { L.splice(L.indexOf(l), 1); dirty(); draw(); };

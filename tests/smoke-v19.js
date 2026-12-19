@@ -44,6 +44,15 @@ app.on('browser-window-created', (_e, win) => {
       results.getGo = (await req('GET', '/s/' + tok + '/go')).code;
       const go = await req('POST', '/s/' + tok + '/go'); results.go = go.body; await wait(700);
       results.playing = await js(`[...${T}.engine.players.values()].map(p => p.item.id)`);
+      // Varias pulsaciones seguidas: cada una vuelve a lanzar el sonido (aunque siga sonando)
+      await req('POST', '/s/' + tok + '/go'); await req('POST', '/s/' + tok + '/go'); await wait(700);
+      results.repeat = await js(`[...${T}.engine.players.values()].filter(p => !p.stopping && p.item.id === 'a').length`);
+      results.awake = pg.body.includes('id="aw" checked') && pg.body.includes('wakeLock');
+      results.nosleep = (await req('GET', '/nosleep.mp4')).code;
+      const adm = await js(`${T}.state.project.phoneLinksAdmin`);
+      const sp = await req('GET', '/r/' + adm); results.share = { code: sp.code, wa: sp.body.includes('wa.me'), ana: sp.body.includes('Ana') };
+      results.shareBad = (await req('GET', '/r/AAAAAAAAAAAAAAAAAAAAAA')).code;
+      results.wa = await js(`${T}.phoneLinks.waUrl({ person: 'Ana', label: 'SUSTO 1', phone: '+34 600 11 22 33' }, 'https://x/s/abc')`);
       await js(`${T}.stopEverything(0)`); await wait(300);
       await js(`(async () => { ${T}.state.project.phoneLinks[0].on = false; await ${T}.phoneLinks.sync(); })()`);
       results.off = (await req('POST', '/s/' + tok + '/go')).body;
@@ -51,8 +60,9 @@ app.on('browser-window-created', (_e, win) => {
       await js(`(async () => { ${T}.state.project.phoneLinks[0].on = true; await ${T}.phoneLinks.sync(); })()`);
       // Diálogo y acceso por Internet (Tailscale falso)
       await js(`void ${T}.phoneLinks.dialog()`); await wait(900);
-      results.dlgRows = await js(`document.querySelectorAll('#dlgOutputs .sl-row').length`);
+      results.dlgRows = await js(`document.querySelectorAll('#dlgOutputs .sl-row[data-i]').length`);
       await js(`document.querySelector('#dlgOutputs [data-a=tson]')?.click()`); await wait(1500);
+      results.admQr = await js(`document.querySelectorAll('#dlgOutputs .sl-qr img').length`);
       results.net = await js(`({ sel: document.querySelector('#slWhere').value, url: document.querySelector('#dlgOutputs .sl-url input').value, qr: !!document.querySelector('#dlgOutputs .sl-qr img') })`);
       await shot('v19-sustos.png');
       await js(`document.querySelector('#dlgOutputs').close()`); await wait(200);
@@ -101,7 +111,8 @@ app.on('browser-window-created', (_e, win) => {
       await js(`${T}.lights.stop('st')`); await wait(300);
       results.stormStopped = await js(`[...${T}.engine.players.values()].filter(p => !p.stopping && p.item.id === 't').length`);
 
-      const ok = results.tokenLen >= 20 && results.page.code === 200 && results.page.hasLabel && results.bad === 404 && results.getGo === 405 && /"ok":true/.test(results.go)
+      const ok = results.repeat >= 2 && results.awake && results.nosleep === 200 && results.share.code === 200 && results.share.wa && results.share.ana && results.shareBad === 404 && results.wa.startsWith('https://wa.me/34600112233?text=Hola%20Ana')
+        && results.tokenLen >= 20 && results.page.code === 200 && results.page.hasLabel && results.bad === 404 && results.getGo === 405 && /"ok":true/.test(results.go)
         && results.playing.includes('a') && /desactivado/.test(results.off) && results.dlgRows === 2 && results.net.sel === 'net' && results.net.url.startsWith('https://mi-pc.ejemplo.ts.net/s/') && results.net.qr
         && results.minHead >= 59 && results.paused && Math.abs(results.headAfterMove - 120) < 0.01 && results.resumedAt >= 120 && results.resumedAt < 123
         && results.racePlayers === 1 && results.raceTime >= 40 && results.raceTime < 43 && results.zoom > 1

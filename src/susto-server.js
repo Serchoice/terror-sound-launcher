@@ -6,6 +6,9 @@
 // (Tailscale Funnel) sin dejar expuesto el mando entero. Cada enlace lleva una clave larga propia que
 // solo sirve para su botón; si se cambia la clave, el enlace antiguo deja de funcionar.
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const NOSLEEP = path.join(__dirname, 'susto-nosleep.mp4'); // vídeo negro de 2 s: mantiene la pantalla encendida donde no hay Wake Lock
 const crypto = require('crypto');
 
 const newToken = () => crypto.randomBytes(16).toString('base64url');
@@ -29,14 +32,33 @@ function page(link) {
   button:disabled{filter:grayscale(1) brightness(.5)}
   .st{font-size:16px;min-height:1.4em;color:#bbb;text-align:center}
   .st.ok{color:#2ecc40}.st.err{color:#ff9900}
+  .awake{display:flex;align-items:center;gap:8px;font-size:15px;color:#bbb;padding:8px 12px;border:1px solid #333;border-radius:20px}
+  .awake input{width:20px;height:20px;accent-color:#db0000}
+  video{position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;left:0;top:0}
   footer{position:fixed;bottom:calc(6px + env(safe-area-inset-bottom));width:100%;text-align:center;font-size:11px;color:#555}
 </style></head><body><main>
 <div class="who">${esc(link.person || '')}</div>
 <button id="b" type="button">${esc(link.label)}</button>
-<div class="st" id="st">Pulsa el botón cuando toque</div>
-</main><footer>Terror Sound Launcher · © Sergio Moral</footer>
+<div class="st" id="st">Pulsa el botón cuando toque (puedes pulsarlo todas las veces que quieras)</div>
+<label class="awake"><input type="checkbox" id="aw" checked> 🔆 Pantalla siempre encendida <span id="awSt"></span></label>
+</main><video id="ns" src="/nosleep.mp4" muted playsinline loop preload="auto"></video><footer>Terror Sound Launcher · © Sergio Moral</footer>
 <script>
 const b=document.getElementById('b'),st=document.getElementById('st');let busy=0,lastT=0;
+// Pantalla siempre encendida (activado por defecto): Wake Lock si el navegador lo tiene (https); si no,
+// un vídeo negro silencioso en bucle (truco que también funciona en iPhone con http). Necesita un toque.
+const aw=document.getElementById('aw'),awSt=document.getElementById('awSt'),ns=document.getElementById('ns');let lock=null;
+aw.checked=localStorage.getItem('tsl.awake')!=='0';
+async function keepAwake(){
+  if(!aw.checked){try{lock&&lock.release();}catch(e){}lock=null;ns.pause();awSt.textContent='';return;}
+  if(document.visibilityState!=='visible')return;
+  try{if('wakeLock' in navigator&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>{lock=null;});}}catch(e){lock=null;}
+  if(!lock){try{await ns.play();}catch(e){awSt.textContent='(toca la pantalla)';return;}}
+  awSt.textContent='✔';
+}
+aw.addEventListener('change',()=>{localStorage.setItem('tsl.awake',aw.checked?'1':'0');keepAwake();});
+document.addEventListener('visibilitychange',keepAwake);
+document.addEventListener('pointerdown',()=>{if(aw.checked&&awSt.textContent!=='✔')keepAwake();},{capture:true});
+keepAwake();
 const show=(t,c)=>{st.textContent=t;st.className='st '+(c||'');};
 async function press(){
   b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),180);
@@ -56,6 +78,35 @@ setInterval(ping,5000);
 </script></body></html>`;
 }
 
+// Mensaje que se manda a cada persona (WhatsApp o «Compartir»).
+const shareText = (l, url) => `Hola${l.person ? ' ' + l.person : ''} 👋 Este es tu botón «${l.label}» para el pasaje: ${url}\nÁbrelo en el móvil y déjalo abierto. Puedes pulsarlo todas las veces que quieras.`;
+const waUrl = (l, url) => `https://wa.me/${String(l.phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(shareText(l, url))}`;
+
+// Página para tu propio móvil (QR «Enviar desde mi móvil»): la lista de personas con un botón de WhatsApp
+// y otro de «Compartir» para cada una. Lleva su propia clave larga (solo la tiene quien ve el QR del PC).
+function sharePage(links) {
+  const rows = links.filter(l => l.on !== false).map(l => ({ person: l.person || '', label: l.label || '', phone: String(l.phone || '').replace(/[^0-9]/g, ''), token: l.token, color: safeColor(l.color) }));
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Enviar botones</title>
+<style>body{margin:0;background:#000;color:#eee;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}h1{font-size:20px;margin:0 0 6px}p{color:#999;font-size:14px;margin:0 0 14px}
+.r{border:1px solid #333;border-radius:12px;padding:12px;margin-bottom:10px;display:flex;flex-direction:column;gap:8px}.n{font-weight:800;font-size:17px}.n i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+.b{display:flex;gap:8px;flex-wrap:wrap}a,button{flex:1;min-width:120px;text-align:center;padding:12px;border-radius:10px;border:0;font-size:16px;font-weight:700;text-decoration:none;color:#fff;background:#333;cursor:pointer}a.wa{background:#1fa855}</style></head><body>
+<h1>📲 Enviar los botones de susto</h1><p>Toca «WhatsApp» para mandarle a cada persona su enlace (se abre WhatsApp con el mensaje escrito; si no tiene número guardado, eliges tú el contacto).</p>
+<div id="l"></div>
+<script>
+const rows=${JSON.stringify(rows).replace(/</g, '\\u003c')};
+const txt=(l,u)=>'Hola'+(l.person?' '+l.person:'')+' 👋 Este es tu botón «'+l.label+'» para el pasaje: '+u+'\\nÁbrelo en el móvil y déjalo abierto. Puedes pulsarlo todas las veces que quieras.';
+const box=document.getElementById('l');
+for(const l of rows){const u=location.origin+'/s/'+l.token;const d=document.createElement('div');d.className='r';
+  const n=document.createElement('div');n.className='n';const dot=document.createElement('i');dot.style.background=l.color;n.append(dot,(l.person||'(sin nombre)')+' · '+l.label);
+  const bb=document.createElement('div');bb.className='b';
+  const wa=document.createElement('a');wa.className='wa';wa.textContent='WhatsApp';wa.href='https://wa.me/'+l.phone+'?text='+encodeURIComponent(txt(l,u));wa.target='_blank';wa.rel='noopener';bb.append(wa);
+  const sh=document.createElement('button');sh.textContent=navigator.share?'Compartir…':'Copiar enlace';
+  sh.onclick=async()=>{try{if(navigator.share)await navigator.share({title:l.label,text:txt(l,u)});else{await navigator.clipboard.writeText(u);sh.textContent='✔ Copiado';}}catch(e){}};bb.append(sh);
+  d.append(n,bb);box.append(d);}
+if(!rows.length)box.textContent='No hay enlaces activos.';
+</script></body></html>`;
+}
+
 class SustoServer {
   constructor({ onTrigger }) {
     this.onTrigger = onTrigger;
@@ -65,6 +116,7 @@ class SustoServer {
     this.presses = []; // últimas pulsaciones (para el diálogo)
   }
   get running() { return !!this.server; }
+  setAdmin(token) { this.admin = typeof token === 'string' && token.length >= 16 ? token : ''; }
   setLinks(list) {
     this.links = new Map((Array.isArray(list) ? list : []).filter(l => l && typeof l.token === 'string' && l.token.length >= 16).map(l => [l.token, l]));
   }
@@ -85,6 +137,13 @@ class SustoServer {
     const json = (code, o) => { res.writeHead(code, { ...head, 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
     let u; try { u = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
     const m = u.pathname.match(/^\/s\/([A-Za-z0-9_-]{16,64})(\/(go|estado))?\/?$/);
+    if (u.pathname === '/nosleep.mp4') { res.writeHead(200, { ...head, 'Content-Type': 'video/mp4', 'Cache-Control': 'public, max-age=86400' }); return fs.createReadStream(NOSLEEP).pipe(res); }
+    const r = u.pathname.match(/^\/r\/([A-Za-z0-9_-]{16,64})\/?$/);
+    if (r) {
+      if (!this.admin || r[1] !== this.admin) { res.writeHead(404, head); return res.end('No encontrado'); }
+      res.writeHead(200, { ...head, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" });
+      return res.end(sharePage([...this.links.values()]));
+    }
     if (u.pathname === '/' || u.pathname === '') { res.writeHead(200, { ...head, 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Terror Sound Launcher'); }
     if (!m) { res.writeHead(404, head); return res.end('No encontrado'); }
     const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
@@ -105,9 +164,9 @@ class SustoServer {
       this.onTrigger(link);
       return json(200, { ok: true });
     }
-    res.writeHead(200, { ...head, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" });
+    res.writeHead(200, { ...head, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self'" });
     res.end(page(link));
   }
 }
 
-module.exports = { SustoServer, newToken };
+module.exports = { SustoServer, newToken, shareText, waUrl };

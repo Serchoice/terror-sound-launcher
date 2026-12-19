@@ -58,7 +58,7 @@ contextBridge.exposeInMainWorld('tsl', {
   remoteImages: (m) => ipcRenderer.send('remote-images', m),
   remoteSend: (msg) => ipcRenderer.send('remote-send', msg),
   sustoToken: () => ipcRenderer.invoke('susto-token'),
-  sustoSet: (list) => ipcRenderer.invoke('susto-set', list),
+  sustoSet: (list, admin) => ipcRenderer.invoke('susto-set', list, admin),
   sustoInfo: () => ipcRenderer.invoke('susto-info'),
   qr: (text) => ipcRenderer.invoke('qr', text),
   tailscaleStatus: () => ipcRenderer.invoke('tailscale-status'),

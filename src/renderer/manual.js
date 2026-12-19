@@ -215,10 +215,12 @@ export const SECTIONS = [
     <p>Cada persona del equipo (actores, monitores…) puede tener <b>su propio botón</b> en su móvil: abre su enlace o escanea su QR y ve <b>un único botón grande</b> («SUSTO 1», «Puerta», «Grito»…). Al pulsarlo, el programa hace lo mismo que un clic en el botón que elijas. No hay que instalar nada: se abre en el navegador.</p>
     <ol><li>Abre <b>📱 Mando › 📲 Botones de susto por persona</b> (o clic derecho en un botón › <b>📲 Dar a una persona</b>).</li>
     <li>Pulsa <b>＋ Añadir persona</b>: escribe su nombre, el texto del botón, el color y qué botón lanza.</li>
-    <li>Envíale el enlace (<b>📋 Copiar</b> y pégalo en WhatsApp o en un correo) o enséñale el QR. <b>🖨 Imprimir tarjetas QR</b> saca una tarjeta por persona.</li>
+    <li>Mándale su enlace: <b>🟢 WhatsApp</b> abre WhatsApp Web (o la app del PC) con el mensaje ya escrito; si guardas su <b>móvil</b> (con prefijo, p. ej. 34 600 000 000) va directo a su chat. <b>📋 Copiar</b> copia el mensaje para pegarlo donde quieras. También puedes enseñarle el QR o sacar <b>🖨 tarjetas QR</b>.</li>
+    <li><b>📲 Enviar desde mi móvil</b>: escanea ese QR con <b>tu</b> móvil y te sale la lista de personas con un botón WhatsApp (o «Compartir») para cada una. Ese QR es solo para ti.</li>
     <li>En el móvil, «Añadir a pantalla de inicio» lo deja como si fuera una app.</li></ol>
     <ul><li>Cada enlace solo sirve para su botón. <b>🔑 Nuevo enlace</b> crea otro y el anterior deja de funcionar. Quita «activo» para desactivarlo un rato sin borrarlo.</li>
-    <li>Hace lo mismo que un clic normal en el botón (su «clic izquierdo»): si el botón es «encender / apagar», la segunda pulsación lo apaga. Para un susto que suene entero cada vez, pon en el botón «Reproducir desde el principio».</li>
+    <li><b>Se puede pulsar todas las veces que quiera</b>: cada pulsación vuelve a lanzar el sonido o el efecto aunque el anterior siga sonando (los shows y secuencias vuelven a empezar). Si prefieres que haga lo mismo que un clic en el botón (por ejemplo, encender y apagar), elige «Como un clic en el botón».</li>
+    <li>En el móvil, <b>🔆 Pantalla siempre encendida</b> viene marcado: la pantalla no se apaga ni se bloquea mientras la página esté abierta. En algunos iPhone hay que tocar la pantalla una vez para que se active.</li>
     <li>Los enlaces se guardan con el proyecto. Los enlaces van en un servidor aparte (puerto 8092) del mando completo.</li>
     <li><b>Misma wifi</b>: elige en «Dirección de los enlaces» la red del local (o la zona wifi del móvil). La primera vez Windows pide permiso en el cortafuegos: marca «Redes privadas».</li>
     <li><b>Fuera de la wifi</b> (con datos, en otro sitio): pulsa <b>🌍 Abrir los botones a Internet</b>. Usa Tailscale Funnel (ver «Tailscale paso a paso»). Las personas <b>no</b> necesitan Tailscale: solo tú, en el PC. Solo se abre a Internet la página de botones; el mando completo sigue privado.</li></ul>` },
