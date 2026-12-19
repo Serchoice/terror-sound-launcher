@@ -1332,7 +1332,7 @@ function roomsDialog() {
 }
 // Elegir varias luces Hue (para salas).
 function pickLights(cur = [], onDone) {
-  if (!lights.list.length) { status('No hay luces Hue: vincula el puente con el botón 💡 Hue.'); return; }
+  if (!lights.list.length) { status('No hay luces Hue: vincula el puente en 💡 Luces › Philips Hue.'); return; }
   const dlg = document.createElement('dialog'); dlg.className = 'modal';
   dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Luces de la sala</header><div class="body"><div class="list">${lights.list.map(l => `<label class="inline"><input type="checkbox" value="${l.id}" ${cur.includes(l.id) || cur.includes('all') ? 'checked' : ''}> ${esc(l.name)}</label>`).join('')}</div></div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Aceptar</button></footer></form>`;
   document.body.appendChild(dlg);
@@ -1485,7 +1485,7 @@ const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty
   customList: () => [...(state.project.hueEffects || []).map(e => ({ id: 'custom:' + e.id, label: '🎛 ' + e.name })), ...state.library.map(e => ({ id: 'lib:' + e.id, label: '⭐ ' + e.name }))] });
 // Botones de susto por persona (enlace o QR con un solo botón).
 const phoneLinks = createPhoneLinks({ state, findItem: (id) => findItem(id), itemOptions: (...a) => itemOptions(...a), dirty: () => dirty(), status: (m) => status(m), uid });
-phoneLinks.onPress = (l) => handleRemote({ cmd: 'trigger', id: l.itemId, button: 'left', from: '📲 ' + (l.person || l.label) });
+phoneLinks.onPress = (l) => handleRemote({ cmd: 'susto', id: l.itemId, mode: l.mode, from: '📲 ' + (l.person || l.label) });
 dmx.movers = createMovers({ esc, status: (m) => status(m), dirty: () => dirty(), uid, prompt: askText, render: () => render(), findItem,
   sounds: () => allItems().filter(i => i.type === 'sound' && i.file), play: (it) => playItem(it), stopItem: (id) => stopItem(id, 0.3), isPlaying: (id) => engine.isPlaying(id),
   confirm: async (message, detail) => (await window.tsl.confirm({ message, detail, buttons: ['Sí', 'No'] })) === 0 }, dmx);
@@ -1874,7 +1874,7 @@ function lightsSelectOptions(selIds, { self = false } = {}) {
 }
 function hueFields(cfg = {}, { withStop = false, withHold = false } = {}) {
   const sb = cfg.strobe || {};
-  const warn = lights.paired ? '' : `<label></label><div class="hint" style="color:var(--orange)">Philips Hue todavía no está vinculado. Pulsa <b>💡 Hue</b> arriba para conectarlo. Puedes dejarlo preparado igualmente.</div>`;
+  const warn = lights.paired ? '' : `<label></label><div class="hint" style="color:var(--orange)">Philips Hue todavía no está vinculado. Vincúlalo en <b>💡 Luces › Philips Hue</b> (arriba). Puedes dejarlo preparado igualmente.</div>`;
   const fixed = cfg.mode === 'fixed' || (cfg.mode == null && cfg.effect === 'color');
   const FIXC = ['#ffffff', '#ffd9a0', '#ff9900', '#ff0000', '#bf190d', '#00ff00', '#00b4ff', '#3a3aff', '#8a2be2', '#ff00aa'];
   return `<label>Tipo de luz</label><div class="seg huetabs"><button type="button" data-hm="fx" class="${fixed ? '' : 'on'}">✨ Efecto de luz</button><button type="button" data-hm="fixed" class="${fixed ? 'on' : ''}">🎨 Luz fija</button><input type="hidden" name="hueMode" value="${fixed ? 'fixed' : 'fx'}"></div>
@@ -1921,7 +1921,7 @@ function bindHue(dlg) {
   f.hueEffect.addEventListener('change', syncStrobe); syncMode();
   $('[data-a=huefx]', dlg).onclick = () => effectsDialog(() => { const v = f.hueEffect.value; f.hueEffect.innerHTML = effectOptions(v, f.hueEffect.querySelector('option[value=""]') ? '— sin luz —' : ''); });
   $('[data-a=huemulti]', dlg).onclick = () => {
-    if (!lights.list.length) { status('No hay luces Hue: vincula el puente con el botón 💡 Hue.'); return; }
+    if (!lights.list.length) { status('No hay luces Hue: vincula el puente en 💡 Luces › Philips Hue.'); return; }
     const cur = f.hueLights.value.split(',');
     const box = document.createElement('div'); box.className = 'multi-pop';
     box.innerHTML = lights.list.map(l => `<label class="inline"><input type="checkbox" value="${l.id}" ${cur.includes(l.id) || cur[0] === 'all' ? 'checked' : ''}> ${esc(l.name)}</label>`).join('') + '<button type="button">Aceptar</button>';
@@ -2689,7 +2689,7 @@ async function hueDialog() {
     dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Philips <em>Hue</em></header><div class="body">
       ${lights.paired ? `<div class="hint">Conectado al puente <b>${esc(lights.ip)}</b>. ${lights.list.length} luces.</div>
         <div class="list">${lights.list.map(l => `<div class="li"><span>${esc(l.name)} ${l.reachable ? '' : '<i style="color:var(--red)">(sin conexión)</i>'} ${l.color ? '🎨' : '⚪'}</span><button type="button" data-flash="${l.id}">⚡ Probar</button></div>`).join('') || '<div class="hint">No se han encontrado luces.</div>'}</div>
-        <div class="inline"><button type="button" data-a="fxed">🎛 Mis efectos</button><button type="button" data-a="panel">🎚 Panel en directo</button><button type="button" data-a="flashall">⚡ Relámpago en todas</button><button type="button" data-a="restore">↩ Luces normales</button><button type="button" data-a="normalcfg">⚙ Configurar luces normales…</button><button type="button" data-a="refresh">Actualizar</button><button type="button" class="danger" data-a="forget">Olvidar este puente</button></div>`
+        <div class="inline"><button type="button" data-a="fxed">🎛 Mis efectos</button><button type="button" data-a="panel">🎚 Panel en directo</button><button type="button" data-a="flashall">⚡ Relámpago en todas</button><button type="button" data-a="restore">↩ Luces normales</button><button type="button" data-a="refresh">Actualizar</button><button type="button" class="danger" data-a="forget">Olvidar este puente</button></div>`
       : `<div class="hint">El PC y el puente Hue tienen que estar en la <b>misma red</b> (WiFi o cable). 1) Pulsa «Buscar puente» o escribe su IP (la ves en la app Hue › Ajustes › Puentes Hue). 2) <b>Pulsa el botón redondo del puente</b> y en menos de 30 s dale a «Vincular».</div>
         <div class="form"><label>IP del puente</label><div class="inline"><input type="text" id="hueIp" placeholder="192.168.1.20" value="${esc(lights.ip || '')}" style="flex:1"><button type="button" data-a="discover">Buscar puente</button></div>
         <label></label><div id="found" class="inline"></div>
@@ -2719,7 +2719,6 @@ async function hueDialog() {
     q('[data-a=panel]')?.addEventListener('click', () => { dlg.close(); toggleHuePanel(true); });
     q('[data-a=flashall]')?.addEventListener('click', () => lights.start('test', { effect: 'flashLong', lights: ['all'] }));
     q('[data-a=restore]')?.addEventListener('click', () => normalLights());
-    q('[data-a=normalcfg]')?.addEventListener('click', () => normalLightsDialog());
     q('[data-a=refresh]')?.addEventListener('click', () => draw());
     q('[data-a=forget]')?.addEventListener('click', async () => { if (await window.tsl.confirm({ message: '¿Olvidar el puente Hue?', detail: 'Tendrás que volver a vincularlo.' }) === 0) { await window.tsl.hue.forget(); draw(); } });
   };
@@ -3067,37 +3066,69 @@ function hueEffect(effect, to = 'all') {
   status(`💡 ${lights.label(effect)} · ${lights.lightNames(ids)}`);
 }
 
+// ---------------- Pestaña «💡 Luces» (v0.19.1): Hue, DMX, cabezas y todo lo de luces en un sitio ----------------
+async function lightsHub() {
+  const dlg = $('#dlgOutputs');
+  const C = dmx.cfg(); const nFix = C.fixtures?.length || 0; const movers = (C.fixtures || []).filter(f => /pan|tilt/.test(JSON.stringify(dmx.profile(f.profile)?.channels || ''))).length;
+  const hueSt = lights.paired ? `✔ Vinculado · ${lights.list.length} luces` : 'Sin vincular';
+  const dmxSt = `${dmx.status?.connected ? '✔ Interfaz conectada' : 'Interfaz sin conectar'} · ${nFix} aparato(s)`;
+  const cards = [
+    ['hue', '💡 Philips Hue', `${hueSt}. Vincular el puente, ver y probar las luces.`],
+    ['dmx', '🎛 DMX', `${dmxSt}. Interfaz USB, focos, humo, estrobos, biblioteca de aparatos y panel en directo.`],
+    ['movers', '🎯 Cabezas móviles', `${movers ? movers + ' cabeza(s)' : 'Sin cabezas móviles'}. Apuntar con el ratón, escenas, calibrar y grabar movimientos.`],
+    ['fx', '🎛 Mis efectos de luz', 'Crear tus efectos para Hue y DMX escribiéndolos en español.'],
+    ['panel', '🎚 Panel en directo', 'Encender, apagar, color e intensidad de cada luz Hue y lanzar efectos.'],
+    ['normal', '↩ Luces normales', `${normalLabel()}. Configurar qué luces (Hue, DMX o las dos) y cómo quedan.`],
+  ];
+  dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>💡 <em>Luces</em></header><div class="body">
+    <div class="hint">Todo lo de luces en un sitio: elige qué quieres configurar.</div>
+    <div class="lh-grid">${cards.map(([k, t, d]) => `<button type="button" class="lh-card" data-lh="${k}"><b>${t}</b><span>${esc(d)}</span></button>`).join('')}</div>
+  </div><footer><button type="button" class="left" data-a="now">💡 Poner luces normales ahora</button><button value="ok">Cerrar</button></footer></form>`;
+  const go = { hue: () => hueDialog(), dmx: () => dmx.dialog(), movers: () => dmx.movers.open(), fx: () => effectsDialog(), panel: () => toggleHuePanel(true), normal: () => normalLightsDialog() };
+  dlg.querySelectorAll('[data-lh]').forEach(b => b.onclick = () => { dlg.close(); go[b.dataset.lh](); });
+  dlg.querySelector('[data-a=now]').onclick = () => normalLights();
+  dlg.onclose = () => {}; dlg.returnValue = '';
+  if (!dlg.open) dlg.showModal();
+}
+
 // ---------------- Botón «Luces normales» (configurable) ----------------
 // Por defecto para los efectos y deja las luces como estaban. Se puede configurar (⚙ Configuración)
 // para que, además, ponga un efecto, ambiente o color con su intensidad en las luces elegidas.
 const normalCfg = () => state.project.settings.normalLights || { mode: 'restore' };
 function normalLabel(cfg = normalCfg()) {
-  if (cfg.mode !== 'custom' || !cfg.effect) return 'Parar los efectos y dejar las luces como estaban';
-  return `${lights.label(cfg.effect)}${cfg.effect === 'color' ? ` (${cfg.color})` : ''} · ${cfg.intensity ?? 100}% · ${lights.lightNames(cfg.lights)}`;
+  const tg = { hue: 'Solo Hue', dmx: 'Solo DMX', both: 'Hue y DMX' }[normalTargets(cfg)];
+  if (cfg.mode !== 'custom' || !cfg.effect) return `${tg}: parar los efectos y dejar las luces como estaban`;
+  return `${tg}: ${lights.label(cfg.effect)}${cfg.effect === 'color' ? ` (${cfg.color})` : ''} · ${cfg.intensity ?? 100}%${normalTargets(cfg) !== 'dmx' ? ' · ' + lights.lightNames(cfg.lights) : ''}`;
 }
+// cfg.targets: 'hue' | 'dmx' | 'both' (qué luces toca el botón). Sin elegir: las dos.
+const normalTargets = (cfg = normalCfg()) => cfg.targets || 'both';
 function normalLights() {
-  const cfg = normalCfg();
-  lights.stopAll(true); dmx.stopAll();
+  const cfg = normalCfg(); const tg = normalTargets(cfg);
+  const useHue = tg !== 'dmx', useDmx = tg !== 'hue' && dmx.hasFixtures();
+  if (useHue) lights.stopAll(true);
+  if (useDmx) dmx.stopAll();
   if (cfg.mode === 'custom' && cfg.effect) {
     // Tras devolver las luces a como estaban, se aplica lo configurado.
-    setTimeout(() => lights.start('__normal', cfg), 700);
+    if (useHue && cfg.lights?.[0] !== 'none') setTimeout(() => lights.start('__normal', { ...cfg, dmxAlso: undefined }), 700);
+    if (useDmx) { const d = dmx.fromHue({ ...cfg, dmxIntensity: cfg.dmxIntensity ?? cfg.intensity }); if (d) dmx.start('__normal', { ...d, duration: 0, fixtures: cfg.dmxFixtures?.length ? cfg.dmxFixtures : ['all'] }); }
     status('💡 Luces normales: ' + normalLabel(cfg));
   } else status('💡 Luces normales');
 }
 function normalLightsDialog(onDone) {
   const dlg = document.createElement('dialog'); dlg.className = 'modal';
-  const cfg = normalCfg();
-  dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Botón <em>Luces normales</em></header><div class="body"><div class="form">
+  const cfg0 = normalCfg(); const cfg = { ...cfg0, dmxAlso: cfg0.dmxFixtures || (dmx.hasFixtures() ? ['all'] : undefined) };
+  dlg.innerHTML = `<form method="dialog" class="dlg"><header>💡 Configurar <em>luces normales</em></header><div class="body"><div class="form">
+    <label>Qué luces</label><select id="nlTargets"><option value="both" ${normalTargets(cfg) === 'both' ? 'selected' : ''}>Hue y DMX</option><option value="hue" ${normalTargets(cfg) === 'hue' ? 'selected' : ''}>Solo Philips Hue</option><option value="dmx" ${normalTargets(cfg) === 'dmx' ? 'selected' : ''}>Solo DMX</option></select>
     <label>Al pulsarlo</label><select id="nlMode"><option value="restore" ${cfg.mode !== 'custom' ? 'selected' : ''}>Parar los efectos y dejar las luces como estaban</option><option value="custom" ${cfg.mode === 'custom' ? 'selected' : ''}>Parar los efectos y poner esta luz:</option></select>
     <div class="full nl-custom" style="display:contents">${hueFields({ effect: 'normal', intensity: 100, ...cfg, ...(cfg.effect ? {} : { effect: 'normal' }) })}</div>
     <label>Al abrir</label><label class="inline"><input type="checkbox" id="nlOpen" ${cfg.onOpen !== false ? 'checked' : ''}> Ponerlas automáticamente al abrir el programa o este proyecto</label>
-    <label></label><div class="hint">Elige un ambiente o efecto, o «🎨 Color fijo elegido» con el color e intensidad que quieras. Vale para el botón del panel derecho, el del panel de luces y el del móvil.</div>
+    <label></label><div class="hint">Elige un ambiente o efecto, o «🎨 Color fijo elegido» con el color e intensidad que quieras. En DMX se pone el mismo color o efecto en los aparatos de «También en DMX» (todos si no eliges) con su intensidad. Vale para el botón «💡 Luces normales» del panel derecho, el del panel de luces y el del móvil.</div>
   </div></div><footer><button type="button" class="left" data-a="try">▶ Probar</button><button value="cancel">Cancelar</button><button value="ok" class="danger">Guardar</button></footer></form>`;
   document.body.appendChild(dlg);
   const get = bindHue(dlg);
   const sync = () => dlg.querySelectorAll('.nl-custom select, .nl-custom input, .nl-custom button').forEach(x => { x.disabled = dlg.querySelector('#nlMode').value !== 'custom'; });
   dlg.querySelector('#nlMode').onchange = sync; sync();
-  const collect = () => { const h = get(); delete h.stopWithSound; delete h.hold; return { mode: dlg.querySelector('#nlMode').value, ...h, onOpen: dlg.querySelector('#nlOpen').checked }; };
+  const collect = () => { const h = get(); delete h.stopWithSound; delete h.hold; const dx = h.dmxAlso; delete h.dmxAlso; return { mode: dlg.querySelector('#nlMode').value, targets: dlg.querySelector('#nlTargets').value, ...h, dmxFixtures: dx?.length ? dx : undefined, onOpen: dlg.querySelector('#nlOpen').checked }; };
   dlg.querySelector('[data-a=try]').onclick = () => { const prev = state.project.settings.normalLights; state.project.settings.normalLights = collect(); normalLights(); state.project.settings.normalLights = prev; };
   dlg.onclose = () => {
     if (dlg.returnValue === 'ok') { state.project.settings.normalLights = collect(); dirty(); status('✔ «Luces normales»: ' + normalLabel()); }
@@ -3126,7 +3157,8 @@ async function configDialog() {
         <label>Tipo de proyecto</label><select id="cFormat"><option value="51" ${s.format !== 'stereo' ? 'selected' : ''}>5.1 (surround: altavoces, movimientos y matriz)</option><option value="stereo" ${s.format === 'stereo' ? 'selected' : ''}>Estéreo (2 canales; oculta las opciones de surround)</option></select>
         <label></label><div class="hint">${s.format === 'stereo' ? 'En estéreo, los archivos 5.1 se mezclan a izquierda y derecha.' : `Salida principal: ${esc(layoutName(engine.output()?.channels || 2))}. ${(engine.output()?.channels || 2) < 6 ? '⚠ La tarjeta solo ofrece ' + (engine.output()?.channels || 2) + ' canales: revisa 🔌 Tarjeta.' : '✔ La tarjeta ofrece los 6 canales.'}`}</div>
         <label>«Sonando» en el escritorio</label><select id="cPlayMain"><option value="auto" ${(s.playingMain || 'auto') === 'auto' ? 'selected' : ''}>Automático: debajo de los botones si caben y sobra sitio</option><option value="always" ${s.playingMain === 'always' ? 'selected' : ''}>Siempre debajo de los botones (todo el ancho)</option><option value="never" ${s.playingMain === 'never' ? 'selected' : ''}>Nunca: en la columna de la derecha</option></select>
-        <label>Botón «Luces normales»</label><div class="inline"><span class="hint" style="flex:1">${esc(normalLabel())}</span><button type="button" data-a="normalcfg">Configurar…</button></div>
+        <label>Aspecto</label><div class="inline"><span class="hint" style="flex:1">Fondo de pantalla, iconos, colores y reloj.</span><button type="button" data-a="look">🖼 Aspecto…</button></div>
+        <label>Luces normales</label><div class="inline"><span class="hint" style="flex:1">${esc(normalLabel())}</span><button type="button" data-a="normalcfg" class="danger">💡 Configurar luces normales…</button></div>
         <label>Teclas globales</label><select id="cGKeys"><option value="off" ${(s.globalKeys || 'off') === 'off' ? 'selected' : ''}>No: las teclas solo funcionan con la ventana delante</option><option value="safe" ${s.globalKeys === 'safe' ? 'selected' : ''}>Sí, solo F1–F24, teclado numérico y Ctrl/Alt + tecla (recomendado)</option><option value="all" ${s.globalKeys === 'all' ? 'selected' : ''}>Sí, todas las teclas (las letras dejan de escribirse en otros programas)</option></select>
         <label>GO · Parar todo</label><div class="inline gkeys"><span class="keycap" data-k="globalGo">${esc(s.globalGo || '') || 'ninguna'}</span><span class="keycap" data-k="globalStop">${esc(s.globalStop || '') || 'ninguna'}</span><button type="button" data-a="nogkeys">Quitar</button></div>
         <label></label><div class="hint">Con teclas globales, un teclado numérico inalámbrico o un puntero de presentaciones lanza los botones aunque el programa esté minimizado o detrás de otra ventana. Las teclas de GO y Parar todo solo actúan como globales.${state.globalFailed?.length ? ` <b style="color:var(--orange)">⚠ Ocupadas por otro programa: ${esc(state.globalFailed.join(', '))}</b>` : ''}</div>
@@ -3166,6 +3198,7 @@ async function configDialog() {
     });
     q('[data-a=nogkeys]').onclick = () => { s.globalGo = ''; s.globalStop = ''; dirty(); syncGlobalKeys(); draw(); };
     q('[data-a=normalcfg]').onclick = () => normalLightsDialog(() => draw());
+    q('[data-a=look]').onclick = () => { dlg.close(); appearanceDialog(); };
     q('[data-a=pack]').onclick = () => { dlg.close(); packProject(); };
     q('[data-a=relink]').onclick = () => { if (!state.missing.size) return draw('✔ No falta ningún sonido.'); dlg.close(); relinkDialog(); };
     q('[data-a=setdef]').onclick = async () => { await window.tsl.storeSet('predeterminado', { settings: structuredClone(s), outputs: structuredClone(state.project.outputs) }); state.defaults = { settings: structuredClone(s), outputs: structuredClone(state.project.outputs) }; draw('✔ Los proyectos nuevos usarán estos ajustes.'); };
@@ -3581,6 +3614,13 @@ function handleRemote(msg) {
       if (msg.global && isHold(it)) { if ((it.type === 'light' && lights.isRunning(it.id)) || (it.type === 'dmx' && dmx.isRunning(it.id))) holdEnd(it); else if (it.type === 'mic' && it._gHold) { it._gHold = false; holdEnd(it); } else { if (it.type === 'mic') it._gHold = true; holdStart(it); } break; }
       trigger(it, msg.button === 'right' ? it.right : it.left, msg.from || 'Móvil'); break;
     }
+    // Botón de susto de una persona (enlace del móvil): por defecto vuelve a lanzar cada vez que se pulsa,
+    // aunque siga sonando (no hace falta que acabe). Con mode 'button' hace lo mismo que un clic en el botón.
+    case 'susto': {
+      const it = findItem(msg.id); if (!it) break;
+      const action = msg.mode === 'button' ? it.left : ['sequence', 'show'].includes(it.type) ? 'restart' : 'start';
+      trigger(it, action, msg.from || '📲 Móvil'); break;
+    }
     case 'hold': { const it = findItem(msg.id); if (it) holdStart(it); break; }
     case 'release': { const it = findItem(msg.id); if (it) holdEnd(it); break; }
     case 'stopAll': stopEverything(0); break;
@@ -3767,7 +3807,7 @@ function toggleEdit() {
   if (state.editing) extras.baseline(); else { state.sel.clear(); state.selectMode = false; }
   document.body.classList.toggle('editing', state.editing);
   $('#btnEdit').classList.toggle('on', state.editing);
-  $('#btnEdit').textContent = state.editing ? 'Editando' : 'Editar';
+  $('#btnEdit').textContent = state.editing ? '✎ Editando' : '✎ Editar';
   if (!state.editing && cat().hidden) state.activeCat = Math.max(0, state.project.categories.findIndex(c => !c.hidden));
   status(state.editing ? 'Modo edición: pulsa un botón para editarlo, arrástralo para moverlo (Ctrl = copiar) o suéltalo en una pestaña; clic derecho = copiar, cortar, pegar y mover a otra categoría.' : 'Modo directo');
   render();
@@ -3862,9 +3902,8 @@ async function init() {
   $('#btnOutputs').onclick = editOutputs;
   $('#btnRooms').onclick = roomsDialog;
   $('#btnRemote').onclick = remoteDialog;
-  $('#btnHue').onclick = hueDialog;
+  $('#btnLightsHub').onclick = () => lightsHub();
   $('#btnCard').onclick = () => audioProfileDialog();
-  $('#btnLook').onclick = appearanceDialog;
   $('#btnConfig').onclick = configDialog;
   $('#btnMonitor').onclick = () => toggleMonitor();
   $('#btnManual').onclick = () => openManual();
@@ -3886,8 +3925,6 @@ async function init() {
   dmx.init().then(() => dmx.sync()).catch(e => console.warn('DMX', e));
   // Ayudas ⓘ al lado de cada opción de las ventanas.
   window.__help = installHelp({ loadManual: async () => { manualMod ||= await import('./manual.js'); return manualMod.SECTIONS; } });
-  $('#btnDmx').onclick = () => dmx.dialog();
-  $('#btnMovers').onclick = () => dmx.movers.open();
   window.tsl.onMediaProgress((m) => status(`Convirtiendo «${basename(m.file)}» (5.1 sin pérdidas)… ${Math.round(m.progress * 100)}%`));
   $('#btnEdit').onclick = toggleEdit;
   $('#btnStopAll').onclick = () => stopEverything(0);
@@ -3943,6 +3980,6 @@ async function init() {
   // Estado al móvil 4 veces por segundo mientras el mando esté activo (aunque la ventana esté minimizada).
   setInterval(() => { if (state.remoteOn || state.remoteClients > 0 || state.sdClients > 0) publishStatus(computePlaying()); }, 250);
   addEventListener('resize', () => { if (state.project) applyImgReserve(cat()); });
-  window.__tsl = { mic, phoneLinks, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence, dmx, editDmx, parseQxf, holdStart, holdEnd }; // para pruebas automáticas
+  window.__tsl = { mic, phoneLinks, lightsHub, newExtraFor: (t) => newExtra(t, baseItem()), depsAssistant, streamDeckDialog, sdIconPng, pasteImage, copyImageTo, addImage, moveCategory, renderImages, soundSearch, setSearchFolders, copyAttrs, pasteAttrs, applyNormalOnOpen, deleteItems, showMode, toggleMore, goToItem, editItem, editAny, applyBackground, applyFormat, layoutPlaying, extras, stopItem, engine, state, startRemote, load, createNewProject, newProjectDialog, publishState, normalize, trigger, sequencer, findItem, handleRemote, lights, newShow, newLight, newGroup, render, isActive, copyItems, pasteItems, placeItems, setLayout, sortItems, toggleMonitor, save, stopEverything, padMenu, manageLibrary, editGroup, remoteDialog, normalLights, normalLightsDialog, toggleSel, selectAll, clearSel, deleteSelected, bulkEditDialog, hueEffect, hueSet, toggleHueLink, toggleHuePanel, checkUnsaved, appearanceDialog, configDialog, roomsDialog, roomOf, stopRoom, setRoomVol, renderRooms, lightSync, globalKeyList, syncGlobalKeys, keyToAccel, afterProjectChange, editSequence, dmx, editDmx, parseQxf, holdStart, holdEnd }; // para pruebas automáticas
 }
 init();

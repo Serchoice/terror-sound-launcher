@@ -134,16 +134,16 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('#dlgItem').close(); document.querySelector('.pad[data-id=seq]').click()`); await wait(500); await shot('v03-secuencia.png');
       await js(`document.querySelector('#dlgItem').close(); document.querySelector('.pad[data-id=trueno]').click()`); await wait(500);
       await js(`document.querySelector('#dlgItem .body').scrollTop = 99999`); await wait(200); await shot('v03-sonido-luz.png');
-      await js(`document.querySelector('#dlgItem').close(); document.querySelector('#btnEdit').click(); document.querySelector('#btnHue').click()`); await wait(700); await shot('v03-hue.png');
+      await js(`document.querySelector('#dlgItem').close(); document.querySelector('#btnEdit').click(); document.querySelector('#btnLightsHub').click(); document.querySelector('[data-lh=hue]').click()`); await wait(700); await shot('v03-hue.png');
       await js(`document.querySelector('#dlgOutputs').close(); document.querySelector('#btnCard').click()`); await wait(700); await shot('v03-tarjeta.png');
       await js(`document.querySelector('#dlgOutputs').close()`);
-      await js(`document.querySelector('#btnHue').click()`); await wait(600); await js(`document.querySelector('[data-a=fxed]').click()`); await wait(600); await shot('v04-efectos.png');
+      await js(`document.querySelector('#btnLightsHub').click(); document.querySelector('[data-lh=hue]').click()`); await wait(600); await js(`document.querySelector('[data-a=fxed]').click()`); await wait(600); await shot('v04-efectos.png');
       await js(`document.querySelector('#dlgCategory').close()`);
       await js(`document.querySelector('#btnEdit').click()`); await wait(200); await js(`document.querySelector('.pad[data-id=seq]').click()`); await wait(400);
       await js(`document.querySelector('#steps [data-a=more]').click()`); await wait(200); await js(`document.querySelector('#steps').scrollIntoView()`); await wait(200); await shot('v04-paso.png');
       await js(`document.querySelector('#dlgItem').close(); document.querySelector('.pad[data-id=fluo]').click()`); await wait(400); await shot('v04-luz.png');
       await js(`document.querySelector('#dlgItem').close(); document.querySelector('#btnEdit').click()`);
-      await js(`document.querySelector('#btnLook').click()`); await wait(500); await shot('v03-aspecto.png');
+      await js(`window.__tsl.appearanceDialog()`); await wait(500); await shot('v03-aspecto.png');
       await js(`document.querySelector('#dlgOutputs').close()`);
       // v0.5: monitorizar, compilar, copia local, editor con sugerencias, manual, configuración
       results.monitor = await js(`(async () => {
@@ -164,7 +164,7 @@ app.on('browser-window-created', (_e, win) => {
       results.localPlan = await js(`window.tsl.localCopyPlan({ name: 'Prueba', files: [${S('estereo.wav')}], mode: 'always' })`);
       results.localPlanExt = await js(`window.tsl.localCopyPlan({ name: 'Prueba', files: [${S('estereo.wav')}], mode: 'external' })`);
       await js(`(() => { const p = window.__tsl.state.project; p.hueEffects.push({ id: 'fx2', name: 'Mi tormenta', text: 'luz roja al 50 por ciento fundido de 2 segundos\\nrjo 100%\\nesperar medio segundo\\napgaa\\nbucle' }); })()`);
-      await js(`document.querySelector('#btnHue').click()`); await wait(500); await js(`document.querySelector('[data-a=fxed]').click()`); await wait(400);
+      await js(`document.querySelector('#btnLightsHub').click(); document.querySelector('[data-lh=hue]').click()`); await wait(500); await js(`document.querySelector('[data-a=fxed]').click()`); await wait(400);
       await js(`(() => { const s = document.querySelector('#fxSel'); s.value = 'custom:fx2'; s.onchange({ target: s }); })()`); await wait(400);
       results.fxLines = await js(`[...document.querySelectorAll('#fxLines div')].map(d => d.textContent)`);
       await shot('v05-efectos.png'); await js(`document.querySelector('#dlgCategory').close()`);

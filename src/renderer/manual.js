@@ -8,7 +8,7 @@ export const SECTIONS = [
     <p><b>Ayudas ⓘ</b>: en cualquier ventana de opciones, pasa el ratón por una opción y pulsa la <b>ⓘ</b> que aparece a su lado. Se abre un cuadro al lado con para qué sirve, cómo se usa, sugerencias y la parte del manual, sin cerrar la ventana. Ciérralo con <b>✕ Cerrar</b>.</p>
     <p>Terror Sound Launcher es un lanzador de sonidos y luces para pasajes del terror, espectáculos y eventos. Cada botón de la rejilla lanza un sonido, un grupo de sonidos, una secuencia, un show con línea de tiempo o un efecto de luz Philips Hue.</p>
     ${img('principal.png', 'Pantalla principal: barra superior, pestañas de categorías, rejilla de botones y panel de directo a la derecha')}
-    <ul><li><b>Barra superior</b>: Editar (el primero, para tenerlo a mano), Nuevo, Abrir, Guardar, Salidas, Tarjeta, Hue, Aspecto, Mando, Configuración y Manual.</li>
+    <ul><li><b>Barra superior</b>: <b>✎ Editar</b> (el primero, en naranja, para tenerlo a mano), Nuevo, Abrir, Guardar, Salidas, Salas, Tarjeta, <b>💡 Luces</b> (Philips Hue, DMX, cabezas móviles, mis efectos, panel en directo y luces normales, todo en un sitio), Mando, <b>⚙ Configuración</b> (también el Aspecto y «Configurar luces normales»), Más, Modo Show, buscar y Manual.</li>
     <li><b>Pestañas</b>: categorías para ordenar los botones (por escenas, salas, tipo de sonido…). En modo edición puedes <b>cambiarlas de sitio arrastrando la pestaña</b> y soltándola delante o detrás de otra.</li>
     <li><b>Panel derecho</b>: PARAR TODO, FUNDIR TODO, Monitorizar, Luces normales, Panel de luces, GO, modo al pulsar, volumen general y lo que está sonando (con su forma de onda).</li></ul>
     <p>La ventana se ajusta siempre a tu monitor: nunca se sale de la pantalla.</p>` },
@@ -118,7 +118,7 @@ export const SECTIONS = [
     <p>Pulsa <b>🎭 Modo Show</b> en la barra superior: la pantalla se limpia y solo quedan el fondo y cuatro mandos grandes: <b>volumen general</b>, <b>intensidad de luces</b> (tope para todas las luces Hue, también para los efectos), <b>Pausar show</b> y <b>Detener show</b>. Arriba se ve el show en marcha con su tiempo. Sal con ${k('Esc')}.</p>` },
   { id: 'hue', title: 'Philips Hue: vincular', html: `
     ${img('hue.png', 'Vincular el puente Hue')}
-    <p>El PC y el puente Hue deben estar en la misma red. En <b>💡 Hue</b>: «Buscar puente» (o escribe su IP), <b>pulsa el botón redondo del puente</b> y en menos de 30 segundos «Vincular». Todo funciona en tu red local, sin internet.</p>
+    <p>El PC y el puente Hue deben estar en la misma red. En <b>💡 Luces › 💡 Philips Hue</b>: «Buscar puente» (o escribe su IP), <b>pulsa el botón redondo del puente</b> y en menos de 30 segundos «Vincular». Todo funciona en tu red local, sin internet.</p>
     <p>Hue admite unas 10 órdenes por segundo: con muchas luces los efectos muy rápidos se reparten entre ellas.</p>` },
   { id: 'efectos', title: 'Efectos de luz y botones de luz', html: `
     ${img('luz.png', 'Botón de luz con efecto, luces, intensidad, color y velocidad')}
@@ -132,7 +132,7 @@ export const SECTIONS = [
     <p>En el <b>🎚 Panel en directo</b>, el botón <b>⛓/🔗</b> de cada luz la <b>enlaza</b>: lo que hagas en una enlazada (encender, intensidad, color o lanzarle un efecto) pasa en todas las enlazadas. «Desenlazar» las suelta.</p>` },
   { id: 'misefectos', title: 'Mis efectos: crear los tuyos', html: `
     ${img('efectos.png', 'Editor de efectos propios con ejemplos al lado')}
-    <p>En <b>💡 Hue › 🎛 Mis efectos</b> escribes órdenes en español, una por línea. Gratis y sin internet. Si te equivocas, el programa te dice qué no entiende y te sugiere la palabra correcta («rjo» → «rojo»). Si escribes con tus palabras («luz roja al 50 por ciento fundido de 2 segundos»), te enseña cómo lo ha entendido («rojo 50% en 2 s»).</p>
+    <p>En <b>💡 Luces › 🎛 Mis efectos de luz</b> escribes órdenes en español, una por línea. Gratis y sin internet. Si te equivocas, el programa te dice qué no entiende y te sugiere la palabra correcta («rjo» → «rojo»). Si escribes con tus palabras («luz roja al 50 por ciento fundido de 2 segundos»), te enseña cómo lo ha entendido («rojo 50% en 2 s»).</p>
     <table><tr><th>Escribe</th><th>Hace</th></tr>
     <tr><td><code>rojo 80%</code></td><td>Enciende en rojo al 80 %</td></tr>
     <tr><td><code>azul 40% en 3 s</code></td><td>Funde a azul en 3 segundos</td></tr>
@@ -151,7 +151,7 @@ export const SECTIONS = [
     <p><b>🎚 Panel</b> abre un control flotante: interruptor, brillo y color de cada luz o de todas a la vez, y un desplegable para lanzar cualquier efecto a mano.</p>` },
   { id: 'aspecto', title: 'Iconos y fondo de pantalla', html: `
     ${img('imagen.png', 'Botón con imagen propia de fondo y el texto encima')}
-    <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia. Con <b>Imagen propia</b> eliges cómo se ve: <b>de fondo, con el texto encima</b> (por defecto), pequeña encima del texto o pequeña debajo del texto. En <b>🖼 Aspecto</b>: fondo de pantalla (imagen o <b>vídeo</b> en bucle y sin sonido), oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>
+    <p>En las opciones de cada botón: <b>Icono</b> › Emojis o Imagen propia. Con <b>Imagen propia</b> eliges cómo se ve: <b>de fondo, con el texto encima</b> (por defecto), pequeña encima del texto o pequeña debajo del texto. En <b>⚙ Configuración › 🖼 Aspecto</b>: fondo de pantalla (imagen o <b>vídeo</b> en bucle y sin sonido), oscurecido, mosaico, opacidad de los botones y tamaño de los iconos.</p>
     <p>En <b>⚙ Configuración</b>: <b>Tipo de proyecto</b> (5.1 o estéreo; en estéreo se ocultan movimientos, altavoces y matriz) y <b>«Sonando» en el escritorio</b> (automático, siempre o nunca).</p>` },
   { id: 'tipos', title: 'Más tipos de botón (vídeo, voz, QLC+, OSC…)', html: `
     <p>Al pulsar <b>+</b> en modo edición, debajo de los tipos de siempre están <b>Más tipos</b>. Todos se pueden usar también en secuencias, shows y grupos (paso «Lanzar»).</p>
@@ -215,10 +215,12 @@ export const SECTIONS = [
     <p>Cada persona del equipo (actores, monitores…) puede tener <b>su propio botón</b> en su móvil: abre su enlace o escanea su QR y ve <b>un único botón grande</b> («SUSTO 1», «Puerta», «Grito»…). Al pulsarlo, el programa hace lo mismo que un clic en el botón que elijas. No hay que instalar nada: se abre en el navegador.</p>
     <ol><li>Abre <b>📱 Mando › 📲 Botones de susto por persona</b> (o clic derecho en un botón › <b>📲 Dar a una persona</b>).</li>
     <li>Pulsa <b>＋ Añadir persona</b>: escribe su nombre, el texto del botón, el color y qué botón lanza.</li>
-    <li>Envíale el enlace (<b>📋 Copiar</b> y pégalo en WhatsApp o en un correo) o enséñale el QR. <b>🖨 Imprimir tarjetas QR</b> saca una tarjeta por persona.</li>
+    <li>Mándale su enlace: <b>🟢 WhatsApp</b> abre WhatsApp Web (o la app del PC) con el mensaje ya escrito; si guardas su <b>móvil</b> (con prefijo, p. ej. 34 600 000 000) va directo a su chat. <b>📋 Copiar</b> copia el mensaje para pegarlo donde quieras. También puedes enseñarle el QR o sacar <b>🖨 tarjetas QR</b>.</li>
+    <li><b>📲 Enviar desde mi móvil</b>: escanea ese QR con <b>tu</b> móvil y te sale la lista de personas con un botón WhatsApp (o «Compartir») para cada una. Ese QR es solo para ti.</li>
     <li>En el móvil, «Añadir a pantalla de inicio» lo deja como si fuera una app.</li></ol>
     <ul><li>Cada enlace solo sirve para su botón. <b>🔑 Nuevo enlace</b> crea otro y el anterior deja de funcionar. Quita «activo» para desactivarlo un rato sin borrarlo.</li>
-    <li>Hace lo mismo que un clic normal en el botón (su «clic izquierdo»): si el botón es «encender / apagar», la segunda pulsación lo apaga. Para un susto que suene entero cada vez, pon en el botón «Reproducir desde el principio».</li>
+    <li><b>Se puede pulsar todas las veces que quiera</b>: cada pulsación vuelve a lanzar el sonido o el efecto aunque el anterior siga sonando (los shows y secuencias vuelven a empezar). Si prefieres que haga lo mismo que un clic en el botón (por ejemplo, encender y apagar), elige «Como un clic en el botón».</li>
+    <li>En el móvil, <b>🔆 Pantalla siempre encendida</b> viene marcado: la pantalla no se apaga ni se bloquea mientras la página esté abierta. En algunos iPhone hay que tocar la pantalla una vez para que se active.</li>
     <li>Los enlaces se guardan con el proyecto. Los enlaces van en un servidor aparte (puerto 8092) del mando completo.</li>
     <li><b>Misma wifi</b>: elige en «Dirección de los enlaces» la red del local (o la zona wifi del móvil). La primera vez Windows pide permiso en el cortafuegos: marca «Redes privadas».</li>
     <li><b>Fuera de la wifi</b> (con datos, en otro sitio): pulsa <b>🌍 Abrir los botones a Internet</b>. Usa Tailscale Funnel (ver «Tailscale paso a paso»). Las personas <b>no</b> necesitan Tailscale: solo tú, en el PC. Solo se abre a Internet la página de botones; el mando completo sigue privado.</li></ul>` },
@@ -245,6 +247,8 @@ export const SECTIONS = [
   { id: 'config', title: 'Configuración, predeterminados y plantillas', html: `
     <p>En <b>⚙ Configuración</b>:</p>
     <ul><li><b>Este proyecto</b>: nombre, fundido por defecto, rejilla, copia local, <b>copiar al guardar</b> y pantalla encendida.</li>
+    <li><b>🖼 Aspecto…</b>: fondo de pantalla, iconos, colores y reloj (antes estaba en la barra de arriba).</li>
+    <li><b>💡 Configurar luces normales…</b>: qué luces toca el botón «Luces normales» (<b>Hue, DMX o las dos</b>) y cómo quedan: como estaban antes de los efectos, o con un color, ambiente o efecto con su intensidad (en DMX, en los aparatos que elijas). También se abre desde 💡 Luces.</li>
     <li><b>Buscador de sonidos</b>: las carpetas donde busca «🔍 Buscar sonido tecleando» (con sus subcarpetas). Se guardan para todos los proyectos.</li>
     <li><b>Proyectos nuevos</b>: «Usar los ajustes de este proyecto en los nuevos» guarda salidas, fundido, rejilla, montaje de tarjeta, fondo, etc. como punto de partida.</li>
     <li><b>Plantillas</b>: guarda un proyecto como plantilla (con o sin botones), crea proyectos nuevos desde ella y expórtala o impórtala (<code>.tsltpl</code>). Si ya hay una con el mismo nombre, te pregunta si sobrescribirla.</li></ul>` },
@@ -272,7 +276,7 @@ export const SECTIONS = [
     <li><b>En directo, según el volumen</b>: o bien el brillo sube y baja con el volumen (con brillo mínimo y máximo y un color), o bien salta un destello cada vez que hay un golpe fuerte.</li></ul>
     <p>Funciona también cuando el sonido lo lanza un show, una secuencia o un grupo. En Monitorizar no se encienden las luces. Las Hue aceptan unas 10 órdenes por segundo: para estrobos muy rápidos van mejor los focos DMX.</p>` },
   { id: 'dmx', title: 'DMX: focos, humo y cabezas móviles (v0.17)', html: `
-    <p>Con ${k('🎛 DMX')} el programa maneja directamente focos DMX, máquinas de humo, estrobos y cabezas móviles, sin QLC+.</p>
+    <p>Con ${k('💡 Luces')} › ${k('🎛 DMX')} el programa maneja directamente focos DMX, máquinas de humo, estrobos y cabezas móviles, sin QLC+.</p>
     <p><b>Montaje</b>: PC → cable USB-DMX (por ejemplo DSD TECH SH-RS09B) → <b>DMX IN</b> del primer foco → su <b>DMX OUT</b> al DMX IN del siguiente… y el <b>terminador de 120 Ω</b> en el DMX OUT del último aparato.</p>
     <p><b>⚙ Configurar</b>:</p>
     <ul><li><b>Interfaz</b>: «Cable USB Open DMX» para el DSD TECH, Enttec Open DMX y otros cables FTDI; «USB DMX Pro» para Enttec DMX USB Pro o Eurolite USB-DMX512 PRO; «Art-Net» para nodos de red. El puerto «Automático» busca la interfaz sola. Queda guardada en este PC y se conecta sola al abrir el programa.</li>
@@ -296,7 +300,7 @@ export const SECTIONS = [
     <li><b>DMX OUT</b> del primer foco → cable XLR de 3 pines → <b>DMX IN</b> del segundo.</li>
     <li>El <b>terminador de 120 Ω</b> en el <b>DMX OUT</b> del último foco.</li>
     <li>Cada foco va además enchufado a la corriente: el cable DMX solo lleva la señal.</li></ul>
-    <p><b>3. Conectar la interfaz</b>: ${k('🎛 DMX')} › <b>⚙ Configurar</b> › Tipo <b>Cable USB «Open DMX» (DSD TECH…)</b>, Puerto <b>Automático</b> y <b>Conectar</b>. El Estado debe decir <b>● Conectada</b> y los <b>cuadros/s</b> (cuántas veces por segundo se manda la señal: 25 o más es lo normal). Si no la encuentra, pulsa ↻; Windows instala solo el controlador la primera vez.</p>
+    <p><b>3. Conectar la interfaz</b>: ${k('💡 Luces')} › ${k('🎛 DMX')} › <b>⚙ Configurar</b> › Tipo <b>Cable USB «Open DMX» (DSD TECH…)</b>, Puerto <b>Automático</b> y <b>Conectar</b>. El Estado debe decir <b>● Conectada</b> y los <b>cuadros/s</b> (cuántas veces por segundo se manda la señal: 25 o más es lo normal). Si no la encuentra, pulsa ↻; Windows instala solo el controlador la primera vez.</p>
     <p><b>4. Dar de alta los focos</b>: en la misma pestaña, <b>🔎 Añadir aparato por marca y modelo…</b>, escribe <b>led36</b>, elige <b>LED36PAR · 7 canales (modo d001)</b> y en «cuántos» pon los que tengas. El programa les pone solo las direcciones 1, 8, 15… (las mismas del paso 1). Una fila en rojo = dos focos se pisan los canales.</p>
     <p><b>5. Comprobar</b>: <b>👁 Identificar</b> hace parpadear en blanco el foco de esa fila 3 segundos (así sabes cuál es cuál y le pones nombre: «Izquierda», «Puerta»…). En <b>🎚 En directo</b> sube la intensidad y elige un color.</p>
     <p><b>Si no responde</b>: mira que la pantalla del foco ponga <code>dXXX</code> con el número correcto, que el Estado diga Conectada, que el cable vaya a DMX <b>IN</b> (no OUT) y que esté el terminador.</p>
@@ -315,10 +319,10 @@ export const SECTIONS = [
     <li><b>Solo mientras mantienes pulsado</b> (botones de luz): el efecto dura lo que tengas el botón pulsado. Ideal para estrobo y humo.</li>
     <li><b>Apagar el efecto cuando termine o pares el sonido</b> (en un botón de sonido): la luz se apaga a la vez que el sonido. Desmárcalo si quieres que la luz siga después.</li></ul>` },
   { id: 'cabezas', title: 'Cabezas móviles y efectos Hue + DMX (v0.18)', html: `
-    <p><b>Añadir un aparato por su nombre</b>: ${k('🎛 DMX')} › Configurar › <b>🔎 Añadir aparato por marca y modelo</b>. Escribe la marca o el modelo («uking», «stairville», «cabeza movil», «spot 60w»…), elige el modo que tiene puesto el aparato (9CH, 11CH…) y cuántos tienes. El programa trae su propia lista (con la <b>UKing 50 W</b> de 9 y 11 canales), la biblioteca gratuita <b>Open Fixture Library</b> y, si tienes QLC+ instalado, también sus aparatos.</p>
+    <p><b>Añadir un aparato por su nombre</b>: ${k('💡 Luces')} › ${k('🎛 DMX')} › Configurar › <b>🔎 Añadir aparato por marca y modelo</b>. Escribe la marca o el modelo («uking», «stairville», «cabeza movil», «spot 60w»…), elige el modo que tiene puesto el aparato (9CH, 11CH…) y cuántos tienes. El programa trae su propia lista (con la <b>UKing 50 W</b> de 9 y 11 canales), la biblioteca gratuita <b>Open Fixture Library</b> y, si tienes QLC+ instalado, también sus aparatos.</p>
     <p><b>Si tu modelo no aparece</b> (pasa con marcas de Amazon que venden lo mismo con otro nombre): pulsa <b>📋 Pegar la tabla del manual</b>, pega o escribe la tabla de canales («1 Pan, 2 Pan fino, 3 Tilt…») y el programa reconoce cada canal. Puedes corregir cualquiera.</p>
     <p><b>Rueda de colores y gobos</b>: las cabezas baratas no mezclan cualquier color: tienen una rueda con colores fijos. El programa elige el hueco más parecido al color que pidas. Si un hueco no coincide, ajústalo en <b>🎨 Rueda y gobos</b> (pulsa ▶ para probar cada uno).</p>
-    <p><b>Panel de cabezas</b> (${k('🎯 Cabezas')}): una ventana flotante que no tapa los botones, así puedes lanzar sonidos y mover las cabezas a la vez.</p>
+    <p><b>Panel de cabezas</b> (${k('💡 Luces')} › ${k('🎯 Cabezas móviles')}): una ventana flotante que no tapa los botones, así puedes lanzar sonidos y mover las cabezas a la vez.</p>
     <ul><li><b>Calibrar</b> (una vez por montaje): pulsa «🎯 Calibrar escenario» y lleva la luz a las 4 esquinas del escenario. Desde ese momento, el recuadro es el escenario visto desde arriba (abajo el público): pinchas donde quieres la luz y todas las cabezas apuntan a ese punto, cada una desde su sitio.</li>
     <li><b>Sin calibrar</b> el recuadro es pan (izquierda/derecha) y tilt (arriba/abajo). Las flechas del teclado afinan; con Mayúsculas, pasos grandes.</li>
     <li><b>Color, intensidad y gobo</b> a la derecha. «🔦 Spot al centro» = blanco al 100 % en el centro del escenario.</li>
@@ -337,7 +341,7 @@ export const SECTIONS = [
     <ul><li><b>El 5.1 sale en estéreo</b>: la tarjeta no está en 5.1 en Windows o Creative App. Mira «Tarjeta de sonido».</li>
     <li><b>Por óptico solo se oyen dos altavoces</b>: falta Dolby Digital Live en Creative App.</li>
     <li><b>Un sonido tarda en sonar</b>: está en un disco lento; deja activada la copia local.</li>
-    <li><b>Las luces no responden</b>: el PC y el puente tienen que estar en la misma red; vuelve a vincular en 💡 Hue.</li>
+    <li><b>Las luces no responden</b>: el PC y el puente tienen que estar en la misma red; vuelve a vincular en 💡 Luces › Philips Hue.</li>
     <li><b>El móvil no conecta</b>: misma red (wifi del local o zona wifi del móvil), elige la red correcta en «Red del QR» y permite el programa en el cortafuegos de Windows la primera vez (la wifi tiene que ser «privada»).</li>
     <li><b>Un botón no responde y tiene un candado 🔒</b>: estás monitorizando y ya sonaba para el público. Desactiva Monitorizar.</li></ul>` },
   { id: 'acerca', title: 'Acerca de', html: `<p><b>Terror Sound Launcher</b> · © Sergio Moral. Todos los derechos reservados. Incluye FFmpeg (licencia GPL) como programa aparte para leer formatos de cine y DVD, y la biblioteca de aparatos DMX de Open Fixture Library (licencia MIT, open-fixture-library.org).</p>` },
