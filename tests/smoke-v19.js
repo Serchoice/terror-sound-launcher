@@ -111,7 +111,20 @@ app.on('browser-window-created', (_e, win) => {
       await js(`${T}.lights.stop('st')`); await wait(300);
       results.stormStopped = await js(`[...${T}.engine.players.values()].filter(p => !p.stopping && p.item.id === 't').length`);
 
-      const ok = results.repeat >= 2 && results.awake && results.nosleep === 200 && results.share.code === 200 && results.share.wa && results.share.ana && results.shareBad === 404 && results.wa.startsWith('https://wa.me/34600112233?text=Hola%20Ana')
+      // 4) Barra superior: pestaña Luces, Editar destacado, Aspecto y Luces normales en Configuración
+      results.bar = await js(`({ hub: !!document.querySelector('#btnLightsHub'), old: ['#btnHue', '#btnDmx', '#btnMovers', '#btnLook'].filter(x => document.querySelector(x)).length, edit: document.querySelector('#btnEdit').textContent, editBg: getComputedStyle(document.querySelector('#btnEdit')).backgroundImage.includes('gradient') })`);
+      await js(`document.querySelector('#btnLightsHub').click()`); await wait(500);
+      results.hubCards = await js(`document.querySelectorAll('#dlgOutputs [data-lh]').length`);
+      await shot('v191-luces.png');
+      await js(`document.querySelector('#dlgOutputs').close()`); await wait(200);
+      await js(`document.querySelector('#btnConfig').click()`); await wait(700);
+      results.cfg = await js(`({ look: !!document.querySelector('#dlgOutputs [data-a=look]'), normal: !!document.querySelector('#dlgOutputs [data-a=normalcfg]') })`);
+      await shot('v191-configuracion.png');
+      await js(`document.querySelector('#dlgOutputs').close()`); await wait(200);
+      await js(`(() => { ${T}.state.project.settings.normalLights = { mode: 'custom', targets: 'dmx', effect: 'color', color: '#ffb46b', intensity: 60, lights: ['all'] }; ${T}.normalLights(); })()`); await wait(400);
+      results.normalDmx = await js(`${T}.dmx.isRunning('__normal')`);
+      const ok = results.bar.hub && results.bar.old === 0 && /Editar/.test(results.bar.edit) && results.bar.editBg && results.hubCards === 6 && results.cfg.look && results.cfg.normal && results.normalDmx
+        && results.repeat >= 2 && results.awake && results.nosleep === 200 && results.share.code === 200 && results.share.wa && results.share.ana && results.shareBad === 404 && results.wa.startsWith('https://wa.me/34600112233?text=Hola%20Ana')
         && results.tokenLen >= 20 && results.page.code === 200 && results.page.hasLabel && results.bad === 404 && results.getGo === 405 && /"ok":true/.test(results.go)
         && results.playing.includes('a') && /desactivado/.test(results.off) && results.dlgRows === 2 && results.net.sel === 'net' && results.net.url.startsWith('https://mi-pc.ejemplo.ts.net/s/') && results.net.qr
         && results.minHead >= 59 && results.paused && Math.abs(results.headAfterMove - 120) < 0.01 && results.resumedAt >= 120 && results.resumedAt < 123

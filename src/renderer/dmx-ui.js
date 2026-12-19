@@ -202,7 +202,7 @@ export function createDmx(api) {
     };
   };
   D.pickFixtures = (cur, onDone) => {
-    if (!cfg().fixtures.length) { api.status('No hay aparatos DMX: añádelos en 🎛 DMX.'); return; }
+    if (!cfg().fixtures.length) { api.status('No hay aparatos DMX: añádelos en 💡 Luces › DMX.'); return; }
     const dlg = document.createElement('dialog'); dlg.className = 'modal';
     dlg.innerHTML = `<form method="dialog" class="dlg"><header>🎛 Aparatos</header><div class="body"><div class="list">${cfg().fixtures.map(f => `<label class="inline"><input type="checkbox" value="${f.id}" ${cur.includes(f.id) || cur.includes('all') ? 'checked' : ''}> ${esc(f.name)} <span class="hint">${esc(D.profileName(f.profile))}</span></label>`).join('')}</div></div><footer><button value="cancel">Cancelar</button><button value="ok" class="danger">Aceptar</button></footer></form>`;
     document.body.appendChild(dlg);
