@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('tsl', {
   mediaPrepare: (p) => ipcRenderer.invoke('media-prepare', p),
   readHead: (p, n) => ipcRenderer.invoke('read-head', p, n),
   mediaPeaks: (p, n) => ipcRenderer.invoke('media-peaks', p, n),
+  mediaDuration: (p) => ipcRenderer.invoke('media-duration', p),
   mediaCache: (op) => ipcRenderer.invoke('media-cache', op),
   onMediaProgress: (fn) => ipcRenderer.on('media-progress', (_e, m) => fn(m)),
   dmx: {
@@ -83,7 +84,7 @@ contextBridge.exposeInMainWorld('tsl', {
     status: () => ipcRenderer.invoke('dmx-status'),
     fixtures: (o) => ipcRenderer.invoke('dmx-fixtures', o),
     start: (o) => ipcRenderer.invoke('dmx-start', o),
-    stop: (id) => ipcRenderer.invoke('dmx-stop', id),
+    stop: (id, fade) => ipcRenderer.invoke('dmx-stop', id, fade),
     stopAll: () => ipcRenderer.invoke('dmx-stop-all'),
     set: (id, st) => ipcRenderer.invoke('dmx-set', id, st),
     live: (id, v) => ipcRenderer.send('dmx-live', id, v),

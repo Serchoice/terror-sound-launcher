@@ -399,6 +399,8 @@ export class AudioEngine {
       const size = await window.tsl.fileSize(r.path);
       const info = { path: r.path, converted: r.converted, duration: r.duration || 0, channels: r.channels || 0, size };
       if (!info.channels) Object.assign(info, headerInfo(await window.tsl.readHead(r.path, 65536), size));
+      // MP3, OGG… de mucha duración: se mira la cabecera (al momento) para no descomprimir una hora entera en memoria.
+      if (!info.duration && size <= STREAM_BYTES) info.duration = Number(await window.tsl.mediaDuration?.(r.path).catch(() => 0)) || 0;
       info.stream = size > STREAM_BYTES || info.duration > STREAM_SECONDS;
       if (info.stream && !info.duration) info.duration = await mediaDuration(mediaUrl(r.path));
       if (info.stream) this.info.set(path, { channels: info.channels || 2, duration: info.duration, sampleRate: info.sampleRate || 48000, stream: true, converted: r.converted });

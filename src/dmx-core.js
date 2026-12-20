@@ -319,7 +319,10 @@ function frame(fixtures, custom, base, runs, now, cap = 1) {
       if (part === null) { if (!ended.includes(r)) ended.push(r); continue; }
       // Fundido desde como estaba el aparato al lanzar el efecto (escenas, posiciones, colores).
       const fade = r.p.fade > 0 && r.from?.[k] ? clamp((now - r.t0) / r.p.fade) : 1;
+      const before = st;
       st = fade < 1 ? { ...st, ...blendState(r.from[k], { ...r.from[k], ...part }, fade) } : { ...st, ...part };
+      // Fundido de salida (botón con «toggle con fundido», PARAR con fundido…): de la luz del efecto a lo de debajo.
+      if (r.out) { const f = 1 - clamp((now - r.out.t) / r.out.dur); if (f <= 0) { st = before; if (!ended.includes(r)) ended.push(r); } else st = { ...before, ...blendState(before, st, f) }; }
     }
     states.set(fx.id, st);
     if (cap < 1 && st.dim != null) st = { ...st, dim: st.dim * cap };

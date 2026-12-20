@@ -369,6 +369,16 @@ ipcMain.handle('media-peaks', async (_e, p, points = 2000) => {
     });
   });
 });
+// Duración de un archivo leyendo solo su cabecera (al momento, aunque dure una hora): la línea de tiempo
+// del show ya tiene su largo antes de que termine de leerse la forma de onda.
+ipcMain.handle('media-duration', async (_e, p) => {
+  const { ffmpegPath } = require('./media'); const bin = ffmpegPath(); if (!bin || !p) return 0;
+  return await new Promise((resolve) => {
+    const proc = require('child_process').spawn(bin, ['-hide_banner', '-nostdin', '-i', p], { windowsHide: true });
+    let err = ''; proc.stderr.on('data', d => { err += d; }); proc.on('error', () => resolve(0));
+    proc.on('close', () => { const m = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(err); resolve(m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0); });
+  });
+});
 ipcMain.handle('media-cache', (_e, op) => { if (op === 'clear') converter.clear(); return { bytes: converter.size(), dir: converter.cacheDir }; });
 
 // ---------- DMX directo (v0.17) ----------
@@ -391,7 +401,7 @@ ipcMain.handle('dmx-disconnect', async () => { await dmx.disconnect(); return dm
 ipcMain.handle('dmx-status', () => dmx.status());
 ipcMain.handle('dmx-fixtures', (_e, o) => { dmx.configure({ fixtures: o?.fixtures || [], custom: o?.custom || {} }); if (o?.base) dmx.setBase(o.base); return true; });
 ipcMain.handle('dmx-start', (_e, o) => dmx.start(o));
-ipcMain.handle('dmx-stop', (_e, id) => { dmx.stop(id); return true; });
+ipcMain.handle('dmx-stop', (_e, id, fade) => { dmx.stop(id, fade); return true; });
 ipcMain.handle('dmx-stop-all', () => { dmx.stopAll(); return true; });
 ipcMain.handle('dmx-set', (_e, id, st) => dmx.set(id, st));
 ipcMain.on('dmx-live', (_e, id, v) => dmx.live(id, v));

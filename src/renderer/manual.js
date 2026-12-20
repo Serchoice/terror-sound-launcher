@@ -108,8 +108,8 @@ export const SECTIONS = [
     <li><b>▶ Probar desde el cabezal</b> (también el «▶ Probar» de abajo: siempre desde la línea blanca), <b>⏸ Pausar</b> / continuar y <b>■ Parar</b>. Si pruebas desde la mitad, los sonidos que se lanzaron antes y seguirían sonando (un ambiente, por ejemplo) arrancan ya por el punto que les toca.</li>
     <li>Debajo de las pistas maestras se ven los <b>sonidos que lanzan los eventos</b>, con su forma de onda y lo que duran (↻ = en bucle).</li>
     <li>Cada evento que lanza un sonido tiene su propio <b>volumen</b> (vacío = el del botón).</li>
-    <li><b>Duración del show</b>: corta el show en un tiempo concreto con un fundido final, aunque las pistas duren más.</li>
-    <li><b>Fundido al repetir</b> (en bucle): el final del show se funde con su principio.</li>
+    <li>La línea de tiempo dura lo que el <b>sonido más largo</b> del show (pistas maestras y sonidos de los eventos, también los que van en bucle).</li>
+    <li><b>Final del show</b>: arrastra la barra roja <b>FIN</b> de la línea de tiempo (o escribe el tiempo) para que el show acabe ahí. Al llegar: <b>Fundir y parar</b> (con los segundos que pongas), <b>Parar en seco</b>, <b>Volver al principio fundiendo</b> o <b>Volver al principio</b> con corte seco. Vacío: acaba con el sonido más largo.</li>
     <li><b>Limitar volumen</b> (−0,5 / −1 / −2 / −3 / −5 / −6 dB): limitador en directo para que el show nunca pique ni distorsione.</li>
     <li>Mientras suena, pulsa ${k('M')} para marcar un efecto de luz en ese instante y ${k('N')} para un evento vacío. El tiempo se puede escribir como <code>1:23.50</code> o en segundos.</li></ul>
     <p>Con un show en marcha, su botón muestra el <b>tiempo que lleva y el que falta</b>, los botones que lanza llevan la etiqueta <b>🎬 nombre del show</b> y aparece una <b>pestaña roja a la derecha</b> que te lleva a su botón.</p>` },
@@ -215,7 +215,7 @@ export const SECTIONS = [
     <p>Cada persona del equipo (actores, monitores…) puede tener <b>su propio botón</b> en su móvil: abre su enlace o escanea su QR y ve <b>un único botón grande</b> («SUSTO 1», «Puerta», «Grito»…). Al pulsarlo, el programa hace lo mismo que un clic en el botón que elijas. No hay que instalar nada: se abre en el navegador.</p>
     <ol><li>Abre <b>📱 Mando › 📲 Botones de susto por persona</b> (o clic derecho en un botón › <b>📲 Dar a una persona</b>).</li>
     <li>Pulsa <b>＋ Añadir persona</b>: escribe su nombre, el texto del botón, el color y qué botón lanza.</li>
-    <li>Mándale su enlace: <b>🟢 WhatsApp</b> abre WhatsApp Web (o la app del PC) con el mensaje ya escrito; si guardas su <b>móvil</b> (con prefijo, p. ej. 34 600 000 000) va directo a su chat. <b>📋 Copiar</b> copia el mensaje para pegarlo donde quieras. También puedes enseñarle el QR o sacar <b>🖨 tarjetas QR</b>.</li>
+    <li>Mándale su enlace por WhatsApp en <b>dos mensajes</b>: <b>🟢 1 · Saludo</b> abre WhatsApp con el saludo escrito; envíalo y pulsa <b>🟢 2 · Enlace</b>, que manda el enlace solo, en azul, para abrirlo con un toque. Si guardas su <b>móvil</b> (con prefijo, p. ej. 34 600 000 000) va directo a su chat. Con la dirección de internet (…ts.net) el enlace siempre sale en azul; con la de la wifi (http://192.168…) algunos móviles no lo marcan.</li>
     <li><b>📲 Enviar desde mi móvil</b>: escanea ese QR con <b>tu</b> móvil y te sale la lista de personas con un botón WhatsApp (o «Compartir») para cada una. Ese QR es solo para ti.</li>
     <li>En el móvil, «Añadir a pantalla de inicio» lo deja como si fuera una app.</li></ol>
     <ul><li>Cada enlace solo sirve para su botón. <b>🔑 Nuevo enlace</b> crea otro y el anterior deja de funcionar. Quita «activo» para desactivarlo un rato sin borrarlo.</li>
