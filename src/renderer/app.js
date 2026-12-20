@@ -1347,7 +1347,7 @@ async function playItem(it, opts = {}) {
   if (it.type === 'sequence') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.start(it); return []; }
   if (it.type === 'show') { sequencer.adopt(opts.parent, it.id); if (!sequencer.isRunning(it.id)) sequencer.startShow(it); return []; }
   if (it.type === 'light') { if (!state.monitor) await lights.start(opts.parent || it.id, it.hue); return []; }
-  if (it.type === 'dmx') { if (!state.monitor) await dmx.start(opts.parent || it.id, it.dmx, it); return []; }
+  if (it.type === 'dmx') { if (!state.monitor) await dmx.start(opts.parent || it.id, Number(opts.fadeIn) > 0 ? { ...it.dmx, fadeIn: Number(opts.fadeIn) } : it.dmx, it); return []; }
   // Monitorizar: todo lo que se lance suena solo por la salida de preescucha (auriculares).
   if (state.monitor && engine.previewOutput() && !opts.outputId) opts = { ...opts, outputId: engine.previewOutput().cfg.id, monitor: true };
   if (!it.file || state.missing.has(it.id)) { status('No se encuentra el archivo: ' + it.file); return []; }
@@ -1372,7 +1372,7 @@ function stopItem(id, fade = 0) {
   if (isExtraType(it?.type)) return extras.stop(id, fade);
   if (it?.type === 'sequence' || it?.type === 'show') sequencer.stop(id, true, fade || state.project.settings.defaultFade);
   else if (it?.type === 'light') lights.stop(id);
-  else if (it?.type === 'dmx') dmx.stop(id);
+  else if (it?.type === 'dmx') dmx.stop(id, fade);
   else if (it?.type === 'group') { engine.stopItem(id, fade); lights.stop(id); dmx.stop(id); }
   else { engine.stopItem(id, fade); if (it?.hue?.effect && it.hue.stopWithSound) lights.stop(id); if (it?.dmx?.effect && it.dmx.stopWithSound) dmx.stop(id); }
 }
@@ -2377,13 +2377,14 @@ function editDmx(it, isNew = false) {
   dlg.innerHTML = `<form method="dialog" class="dlg"><header>Botón de <em>luz DMX</em></header>
     <div class="body"><div class="form">${commonFields(it)}
       <h4 class="full">Efecto</h4>${dmx.fields(it.dmx || {}, { withHold: true })}
+      <label>Fundidos</label><div class="inline">entrada <input type="number" name="dbFadeIn" min="0" max="60" step="any" value="${it.fadeIn > 0 ? it.fadeIn : ''}" placeholder="${state.project.settings.defaultFade}" style="width:70px"> s · salida <input type="number" name="dbFadeOut" min="0" max="60" step="any" value="${it.fadeOut > 0 ? it.fadeOut : ''}" placeholder="${state.project.settings.defaultFade}" style="width:70px"> s <span class="hint" style="flex:1">para «Toggle con fundido», «Fade in» y «Parar con fundido». Vacío: el del proyecto.</span></div>
       <label></label><div class="hint">${dmx.hasFixtures() ? 'Los efectos en bucle y los colores fijos siguen hasta que vuelves a pulsar el botón, PARAR TODO o «Luces normales». Los relámpagos y el humo acaban solos.' : '⚠ Aún no hay aparatos DMX: añádelos en <b>🎛 DMX › Configurar</b>.'}</div>
     </div></div>${commonFooter()}</form>`;
   const f = dlg.querySelector('form');
   let color = it.color, key = it.key;
   bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
   const getIcon = bindIcon(dlg, it); const getDmx = dmx.bind(dlg);
-  const collect = () => ({ ...it, name: f.name.value.trim() || 'Luz DMX', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(), dmx: getDmx() });
+  const collect = () => ({ ...it, name: f.name.value.trim() || 'Luz DMX', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(), dmx: getDmx(), fadeIn: Math.max(0, Number(f.dbFadeIn.value) || 0), fadeOut: f.dbFadeOut.value === '' ? 0 : Math.max(0, Number(f.dbFadeOut.value) || 0) });
   dlg.querySelector('[data-a=test]').onclick = () => { dmx.stop('preview'); dmx.start('preview', getDmx(), it); };
   bindCommon(dlg, it, collect, isNew);
   dlg.onclose = () => { dmx.stop('preview'); if (dlg.returnValue === 'ok') { Object.assign(it, collect()); dirty(); render(); } };
@@ -2406,6 +2407,8 @@ function wheelZoom(wrap, e, zoom, redraw) {
   return z;
 }
 const parseT = (v) => { v = String(v).trim().replace(',', '.'); if (v.includes(':')) { const [m, sec] = v.split(':'); return (Number(m) || 0) * 60 + (Number(sec) || 0); } return Number(v) || 0; };
+// Qué hace un show al llegar a su final (barra FIN): parar, fundir, o volver al principio (con o sin fundido).
+function showEndMode(it) { if (Number(it.repeat) === -1) return Number(it.loopFade) > 0 ? 'loopFade' : 'loop'; return Number(it.endFade ?? 3) > 0 ? 'fade' : 'stop'; }
 function editShow(it, isNew = false) {
   const dlg = $('#dlgItem');
   let events = structuredClone(it.events || []);
@@ -2419,9 +2422,11 @@ function editShow(it, isNew = false) {
   dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>Show · <em>línea de tiempo</em></header>
     <div class="body"><div class="form">${commonFields(it)}
       <label>Pistas maestras</label><div class="full"><div id="masters" class="masters"></div><div class="inline"><select id="addMaster" style="flex:1">${itemOptions('', { types: ['sound'], empty: '+ Añadir pista maestra…' })}</select><span class="hint">Suenan una detrás de otra; cada una entra fundiéndose con la anterior durante los segundos que pongas.</span></div></div>
-      <label>Al terminar</label><select name="repeat"><option value="0" ${Number(it.repeat) !== -1 ? 'selected' : ''}>Parar</option><option value="-1" ${Number(it.repeat) === -1 ? 'selected' : ''}>Volver a empezar (bucle)</option></select>
-      <label>Fundido al repetir</label><div class="inline"><input type="number" name="loopFade" min="0" step="0.5" value="${it.loopFade ?? 0}" style="width:70px"> s <span class="hint">Solo en bucle: el final del show se funde con su principio (0 = corte seco).</span></div>
-      <label>Duración del show</label><div class="inline"><input type="text" name="maxDur" placeholder="libre" value="${Number(it.maxDur) > 0 ? fmtT(Number(it.maxDur)) : ''}" style="width:90px" title="min:seg o segundos; vacío = hasta que acabe la última pista"> fundido final <input type="number" name="endFade" min="0" step="0.5" value="${it.endFade ?? 3}" style="width:64px"> s <span class="hint">Corta el show a ese tiempo aunque las pistas duren más (o menos).</span></div>
+      <label>Final del show</label><div class="inline" style="flex-wrap:nowrap"><span>en</span><input type="text" name="maxDur" placeholder="al acabar todo" value="${Number(it.maxDur) > 0 ? fmtT(Number(it.maxDur)) : ''}" style="width:110px;flex:0 0 auto" title="min:seg o segundos; vacío = cuando acabe el sonido más largo">
+        <select name="endMode" style="width:auto;flex:1 1 auto;min-width:0" title="Qué pasa al llegar a la barra FIN">${(() => { const m = showEndMode(it); return [['fade', 'Fundir y parar'], ['stop', 'Parar en seco'], ['loopFade', 'Volver al principio fundiendo'], ['loop', 'Volver al principio (corte seco)']].map(([v, l]) => `<option value="${v}" ${m === v ? 'selected' : ''}>${l}</option>`).join(''); })()}</select>
+        <span class="end-sec" style="white-space:nowrap;flex:0 0 auto">fundido <input type="number" name="endSec" min="0" step="0.5" value="${Number(it.repeat) === -1 ? (it.loopFade ?? 0) : (it.endFade ?? 3)}" style="width:64px"> s</span>
+        <input type="hidden" name="repeat"><input type="hidden" name="loopFade"><input type="hidden" name="endFade"></div>
+      <label></label><div class="hint">Arrastra la barra <b style="color:#db0000">FIN</b> de la línea de tiempo para elegir dónde acaba el show. Vacío: acaba con el sonido más largo.</div>
       <label>Limitar volumen</label><div class="inline"><select name="limit">${LIMITS.map(([v, l]) => `<option value="${v}" ${String(it.limit ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="hint">Limitador en directo mientras suena el show: el audio nunca pasa de ese techo (no pica ni distorsiona).</span></div>
     </div>
     <h4>Línea de tiempo</h4>
@@ -2441,6 +2446,14 @@ function editShow(it, isNew = false) {
   let color = it.color, key = it.key;
   bindSwatches(dlg, (c) => { color = c; }); keyCapture(dlg, key, (k) => { key = k; });
   const getIcon = bindIcon(dlg, it);
+  // «Final del show» → los campos que usa el reproductor (repeat, loopFade, endFade).
+  const syncEnd = () => {
+    const m = f.endMode.value; if ((m === 'fade' || m === 'loopFade') && !(Number(f.endSec.value) > 0)) f.endSec.value = 3;
+    const sec = Math.max(0, Number(f.endSec.value) || 0);
+    f.repeat.value = m === 'loop' || m === 'loopFade' ? -1 : 0; f.loopFade.value = m === 'loopFade' ? sec : 0; f.endFade.value = m === 'fade' ? sec : 0;
+    dlg.querySelector('.end-sec').style.visibility = m === 'fade' || m === 'loopFade' ? '' : 'hidden';
+  };
+  syncEnd();
   const canvas = $('#tl', dlg), wrap = $('#tlWrap', dlg);
   const segments = () => showSegments({ masters }, findItem, { info: new Map([...trackInfo].map(([id, t]) => [findItem(id)?.file, { duration: t.full }])) });
   const mEnd = () => { const sg = segments(); const l = sg[sg.length - 1]; return l ? l.start + l.dur : 0; };
@@ -2456,12 +2469,18 @@ function editShow(it, isNew = false) {
   const loadEv = async (id) => {
     if (!id || evInfo.has(id)) return; const m = findItem(id); if (!m?.file || m.type !== 'sound') return;
     evInfo.set(id, { peaks: null, full: engine.info.get(m.file)?.duration || 0 });
+    if (!evInfo.get(id).full) { const d0 = await window.tsl.mediaDuration?.(m.file).catch(() => 0); if (d0 > 0 && !evInfo.get(id).peaks) { evInfo.set(id, { peaks: null, full: d0 }); if (dlg.open) drawTl(); } }
     const r = await window.tsl.mediaPeaks(m.file, 1500).catch(() => null);
     if (!r || r.error) return;
     const mx = Math.max(0.05, ...r.peaks); evInfo.set(id, { peaks: r.peaks.map(v => v / mx), full: r.duration }); if (dlg.open) drawTl();
   };
   const loadEvAll = () => events.forEach(e => { if (['play', 'playFade'].includes(e.action)) loadEv(e.target); });
-  const duration = () => maxDurV() || Math.max(mEnd(), ...events.map(e => e.t + 2), ...clips().filter(c => !c.loop).map(c => c.ev.t + c.dur), 10);
+  // Lo que dura todo lo cargado (maestras, eventos y sus sonidos): el más largo manda.
+  // (un sonido en bucle cuenta una vuelta entera: antes no contaba y la línea se quedaba en 20 s)
+  const natural = () => Math.max(mEnd(), ...events.map(e => e.t + 2), ...clips().map(c => c.ev.t + c.dur), 10);
+  // La línea de tiempo enseña siempre todo, también lo que queda detrás de la barra FIN (para poder moverla).
+  const duration = () => Math.max(natural(), maxDurV());
+  const endAt = () => maxDurV() || natural();
   const evColor = (e) => (e.action === 'light' || e.action === 'dmx') ? '#ffcc00' : e.action === 'lightStop' ? '#7fa7ff' : ['stop', 'fade', 'fadeAll', 'stopAll'].includes(e.action) ? '#db0000' : '#ff9900';
   const SEG_COLORS = ['#5c0d07', '#16324f', '#1d4d2b', '#3d1a4f', '#5a3a10'];
   const xOf = (t) => (t / duration()) * canvas.width;
@@ -2507,7 +2526,7 @@ function editShow(it, isNew = false) {
       if (sg.xfade) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(x0, 14, (sg.xfade / d) * w, H0 - 28); }
     });
     g.fillStyle = '#777'; g.font = '10px Montserrat, sans-serif';
-    const step = d / zoom > 600 ? 60 : d / zoom > 120 ? 10 : d / zoom > 30 ? 5 : 1;
+    const step = d / zoom > 2400 ? 300 : d / zoom > 1200 ? 120 : d / zoom > 600 ? 60 : d / zoom > 120 ? 10 : d / zoom > 30 ? 5 : 1;
     for (let t = 0; t <= d; t += step) { const x = (t / d) * w; g.fillRect(x, H0 - 10, 1, 10); g.fillText(fmtT(t).replace(/\.\d+$/, ''), x + 2, H0 - 1); }
     events.forEach((e, i) => {
       const x = (e.t / d) * w; const on = sel.has(i);
@@ -2517,7 +2536,15 @@ function editShow(it, isNew = false) {
       if (on) { g.strokeStyle = '#7fd1ff'; g.lineWidth = 2; g.strokeRect(x - 7, 13, 14, h - 24); }
       g.fillStyle = on ? '#7fd1ff' : '#fff'; g.font = 'bold 10px Montserrat, sans-serif'; g.fillText(String(i + 1), x + 5, 34);
     });
-    if (maxDurV()) { const ef = Math.max(0, Number(f.endFade.value) || 0); const xe = ((maxDurV() - ef) / d) * w; const grd = g.createLinearGradient(xe, 0, w, 0); grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,.8)'); g.fillStyle = grd; g.fillRect(xe, 14, w - xe, h - 28); g.fillStyle = '#db0000'; g.fillRect(w - 2, 0, 2, h); }
+    // Barra FIN (se arrastra): lo de detrás queda en sombra y el fundido final se ve como degradado.
+    { const te = endAt(), xc = (te / d) * w; const mode = f.endMode.value; const sec = Math.max(0, Number(f.endSec.value) || 0);
+      const ef = mode === 'stop' || mode === 'loop' ? 0 : sec; const xe = (Math.max(0, te - ef) / d) * w;
+      if (xc > xe + 1) { const grd = g.createLinearGradient(xe, 0, xc, 0); grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,.75)'); g.fillStyle = grd; g.fillRect(xe, 14, xc - xe, h - 28); }
+      if (xc < w) { g.fillStyle = 'rgba(0,0,0,.72)'; g.fillRect(xc, 0, w - xc, h); }
+      const set = !!maxDurV(); g.fillStyle = set ? '#db0000' : '#888'; g.fillRect(Math.min(w - 3, xc - 1.5), 0, 3, h);
+      const lbl = (mode === 'loop' || mode === 'loopFade' ? '↻ ' : '■ ') + 'FIN ' + fmtT(te).replace(/\.\d+$/, '');
+      g.font = 'bold 11px Montserrat, sans-serif'; const tw = g.measureText(lbl).width + 10; const lx = Math.max(0, Math.min(w - tw, xc - tw / 2));
+      g.fillRect(lx, h - 16, tw, 16); g.fillStyle = '#fff'; g.fillText(lbl, lx + 5, h - 4); }
     const hx = (head / d) * w; g.fillStyle = '#fff'; g.fillRect(hx - 1, 0, 2, h);
     g.beginPath(); g.moveTo(hx - 6, 0); g.lineTo(hx + 6, 0); g.lineTo(hx, 9); g.closePath(); g.fill();
     $('#tlTime', dlg).textContent = fmtT(head) + ' / ' + fmtT(duration());
@@ -2526,7 +2553,9 @@ function editShow(it, isNew = false) {
   };
   const loadTrack = async (id) => {
     if (trackInfo.has(id)) return; const m = findItem(id); if (!m?.file) return;
-    trackInfo.set(id, { peaks: null, full: 0 });
+    trackInfo.set(id, { peaks: null, full: engine.info.get(m.file)?.duration || 0 });
+    const setDur = (d0) => { const mm = masters.find(x => x.id === id); if (mm) mm.dur = trackDuration(m, { info: new Map([[m.file, { duration: d0 }]]) }); };
+    if (!trackInfo.get(id).full) { const d0 = await window.tsl.mediaDuration?.(m.file).catch(() => 0); if (d0 > 0 && !trackInfo.get(id).peaks) { trackInfo.set(id, { peaks: null, full: d0 }); setDur(d0); if (dlg.open) { drawTl(); drawMasters(); } } }
     const r = await window.tsl.mediaPeaks(m.file, 4000);
     if (r.error) { $('#tlInfo', dlg).textContent = 'Sin forma de onda: ' + r.error; return; }
     const mx = Math.max(0.05, ...r.peaks); trackInfo.set(id, { peaks: r.peaks.map(v => v / mx), full: r.duration });
@@ -2555,7 +2584,8 @@ function editShow(it, isNew = false) {
   let drag = null;
   canvas.onpointerdown = (e) => {
     if (e.button !== 0) return; canvas.setPointerCapture(e.pointerId);
-    const i = hitEvent(e); const r = canvas.getBoundingClientRect(); const nearHead = Math.abs(xOf(head) - (e.clientX - r.left) * (canvas.width / r.width)) < 6;
+    const i = hitEvent(e); const r = canvas.getBoundingClientRect(); const px = (e.clientX - r.left) * (canvas.width / r.width); const nearHead = Math.abs(xOf(head) - px) < 6;
+    if (!nearHead && Math.abs(xOf(endAt()) - px) < 7) { drag = { kind: 'end' }; return; }
     if (i >= 0 && !nearHead) {
       if (e.shiftKey && sel.size) { const ts = [...sel].map(k => events[k].t); const a = Math.min(...ts, events[i].t), b = Math.max(...ts, events[i].t); events.forEach((ev, k) => { if (ev.t >= a && ev.t <= b) sel.add(k); }); }
       else if (e.ctrlKey || e.metaKey) { if (sel.has(i)) sel.delete(i); else sel.add(i); }
@@ -2568,8 +2598,10 @@ function editShow(it, isNew = false) {
     redraw();
   };
   canvas.onpointermove = (e) => {
-    const i = hitEvent(e); canvas.style.cursor = drag?.kind === 'ev' ? 'grabbing' : i >= 0 ? 'grab' : 'col-resize';
+    const i = hitEvent(e); const rr = canvas.getBoundingClientRect(); const nearEnd = Math.abs(xOf(endAt()) - (e.clientX - rr.left) * (canvas.width / rr.width)) < 7;
+    canvas.style.cursor = drag?.kind === 'ev' ? 'grabbing' : drag?.kind === 'end' || nearEnd ? 'ew-resize' : i >= 0 ? 'grab' : 'col-resize';
     if (!drag) return;
+    if (drag.kind === 'end') { const t = Math.max(1, Math.min(duration(), tAt(e))); f.maxDur.value = fmtT(Math.round(t * 10) / 10); drawTl(); $('#tlTime', dlg).textContent = 'FIN ' + fmtT(t); return; }
     if (drag.kind === 'head') { head = tAt(e); drawTl(); return; }
     const dt = tAt(e) - drag.t0; drag.moved = drag.moved || Math.abs(dt) > 0.01;
     const minT = Math.min(...drag.orig.values()); const d2 = Math.max(-minT, dt);
@@ -2588,7 +2620,7 @@ function editShow(it, isNew = false) {
     redraw(); status(`⧉ ${copies.length} evento(s) duplicado(s) en ${fmtT(at)}`);
   };
   const delSel = () => { if (!sel.size) return; events = events.filter((_, k) => !sel.has(k)); sel.clear(); redraw(); };
-  f.maxDur.onchange = f.endFade.onchange = () => drawTl();
+  f.maxDur.onchange = () => drawTl(); f.endMode.onchange = f.endSec.onchange = f.endSec.oninput = () => { syncEnd(); drawTl(); };
   $('#tlZoom', dlg).onchange = (e) => { zoom = Number(e.target.value); drawTl(); };
   wrap.addEventListener('wheel', (e) => { if (e.shiftKey) return; zoom = wheelZoom(wrap, e, zoom, (z) => { zoom = z; $('#tlZoom', dlg).value = String(z); drawTl(); }); }, { passive: false });
   $('#markFx', dlg).onchange = (e) => { markEffect = e.target.value; localStorage.setItem('tsl.markEffect', markEffect); };
@@ -2623,7 +2655,7 @@ function editShow(it, isNew = false) {
   $('[data-a=addflash]', dlg).onclick = () => addAt({ action: 'light', effect: 'flashLong', lights: ['all'] });
   $('[data-a=addend]', dlg).onclick = () => { addAt({ action: 'light', effect: 'blackout', lights: ['all'] }); addAt({ action: 'fadeAll', fade: 3 }); };
   const collect = () => ({ ...it, name: f.name.value.trim() || 'Show', color, key, left: f.left.value, right: f.right.value, locked: f.locked.checked, icon: getIcon(),
-    masters: structuredClone(masters), master: masters[0]?.id || '', repeat: Number(f.repeat.value), limit: f.limit.value, maxDur: maxDurV(), loopFade: Math.max(0, Number(f.loopFade.value) || 0), endFade: Math.max(0, Number(f.endFade.value) || 0), events: structuredClone(events).sort((a, b) => a.t - b.t), duration: maxDurV() || Math.max(mEnd(), ...events.map(e => e.t)) });
+    masters: structuredClone(masters), master: masters[0]?.id || '', repeat: Number(f.repeat.value), limit: f.limit.value, maxDur: maxDurV(), loopFade: Math.max(0, Number(f.loopFade.value) || 0), endFade: Math.max(0, Number(f.endFade.value) || 0), events: structuredClone(events).sort((a, b) => a.t - b.t), duration: maxDurV() || natural() });
   // Escucha con los eventos reales, desde la línea blanca (cabezal). Espacio = escuchar / pausar ahí.
   // En pausa la línea se puede mover: al continuar, suena desde donde la dejes.
   let raf = 0, playTok = 0;

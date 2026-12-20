@@ -336,7 +336,7 @@ export class Sequencer {
     const lastSeg = segs[segs.length - 1];
     // El show dura hasta que acaba lo último: maestras, eventos y los sonidos que lanzan los eventos.
     const duration = Math.max(Number(show.duration) || 0, lastSeg ? lastSeg.start + lastSeg.dur : 0, events.length ? events[events.length - 1].t + 0.5 : 0,
-      ...events.map((e, i) => spans[i] && !spans[i].loop ? e.t + spans[i].dur : 0));
+      ...events.map((e, i) => spans[i] ? e.t + spans[i].dur : 0));
     run.duration = maxDur || duration;
     this.onChange();
     const iv = setInterval(() => {

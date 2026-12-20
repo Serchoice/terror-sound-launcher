@@ -115,6 +115,8 @@ class Dmx {
     return ids.map(String).filter(id => this.fixtures.some(f => f.id === id));
   }
   start(o = {}) {
+    // Fundido de entrada del botón (toggle con fundido, fade in): desde como estaba el aparato.
+    if (!(Number(o.fade) > 0) && Number(o.fadeIn) > 0) o = { ...o, fade: Number(o.fadeIn) };
     const def = core.EFFECTS[o.effect]; if (!def) return { error: 'Efecto DMX desconocido: ' + o.effect };
     const fixtures = this.resolve(o.fixtures); if (!fixtures.length) return null;
     const p = core.params(o); const id = this.nextRun++;
@@ -142,7 +144,11 @@ class Dmx {
   release(ids) { const set = new Set((ids || []).map(String)); for (const r of [...this.runs.values()]) if (r.fixtures.some(f => set.has(f))) this.finish(r.id, false); return true; }
   live(id, v) { const r = this.runs.get(Number(id)); if (r) r.live = Number(v) || 0; return !!r; }
   finish(id, _restore) { if (!this.runs.delete(Number(id))) return; this.onEnded(Number(id)); }
-  stop(id) { this.finish(id, true); }
+  stop(id, fade = 0) {
+    const r = this.runs.get(Number(id)); if (!r) return;
+    if (Number(fade) > 0) { if (!r.out) r.out = { t: performance.now() / 1000, dur: Number(fade) }; return; }
+    this.finish(id, true);
+  }
   stopAll() { for (const id of [...this.runs.keys()]) this.finish(id, true); }
   // Estado actual de cada aparato (para el panel de cabezas móviles y para grabar).
   current() { const o = {}; for (const [id, st] of this.states || []) o[id] = { pan: st.pan, tilt: st.tilt, dim: st.dim, rgb: st.rgb, w: st.w, gobo: st.gobo }; return o; }

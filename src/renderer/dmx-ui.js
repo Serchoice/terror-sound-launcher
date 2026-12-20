@@ -157,7 +157,7 @@ export function createDmx(api) {
     if (owner) { if (!D.owners.has(owner)) D.owners.set(owner, new Set()); D.owners.get(owner).add(r); api.onChange?.(); }
     return r;
   };
-  D.stop = (owner) => { const s = D.owners.get(owner); if (!s) return; for (const id of s) T().stop(id); D.owners.delete(owner); api.onChange?.(); };
+  D.stop = (owner, fade = 0) => { const s = D.owners.get(owner); if (!s) return; for (const id of s) T().stop(id, fade); D.owners.delete(owner); api.onChange?.(); };
   D.isRunning = (owner) => (D.owners.get(owner)?.size || 0) > 0;
   D.stopAll = () => { T()?.stopAll(); D.owners.clear(); api.onChange?.(); };
 
