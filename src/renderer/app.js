@@ -1962,7 +1962,7 @@ function lightSyncFields(c = {}) {
     <label class="ls ls-flash">Efecto</label><select class="ls ls-flash" name="lsEffect">${flashEffectOptions(c.effect)}</select>
     <label class="ls ls-follow">Brillo mín · máx</label><div class="inline ls ls-follow"><input type="number" name="lsMin" min="0" max="100" value="${c.min ?? 5}" style="width:70px"> % → <input type="number" name="lsMax" min="1" max="100" value="${c.max ?? 100}" style="width:70px"> %</div>
     <label class="ls ls-on">Luces Hue</label><select class="ls ls-on" name="lsLights">${dmx.hasFixtures() ? `<option value="none" ${c.lights?.[0] === 'none' ? 'selected' : ''}>— ninguna (solo DMX) —</option>` : ''}${lightsSelectOptions(c.lights, { self: true })}</select>
-    ${dmx.hasFixtures() ? `<label class="ls ls-on">Aparatos DMX</label><select class="ls ls-on" name="lsDmx"><option value="" ${!c.dmxFixtures?.length ? 'selected' : ''}>— ninguno (solo Hue) —</option>${dmx.fixtureOptions(c.dmxFixtures?.length ? c.dmxFixtures : ['__none'], { self: true })}</select>` : ''}
+    ${dmx.hasFixtures() ? `<label class="ls ls-on">Aparatos DMX</label><select class="ls ls-on" name="lsDmx"><option value="" ${!c.dmxFixtures?.length ? 'selected' : ''}>— ninguno (solo Hue) —</option>${dmx.fixtureOptions(c.dmxFixtures?.length ? c.dmxFixtures : ['__none'], { self: true })}</select>${dmx.cfg().fixtures.some(dmx.isMover) ? `<label class="ls ls-on"></label><label class="inline ls ls-on"><input type="checkbox" name="lsMovers" ${c.dmxMovers ? 'checked' : ''}> 🎯 Las cabezas móviles saltan a otro sitio en cada golpe (con un fogonazo)</label>` : ''}` : ''}
     <label class="ls ls-on">Color · intensidad</label><div class="inline ls ls-on"><input type="color" name="lsColor" value="${c.color || '#ffffff'}"><input type="range" name="lsInt" min="10" max="100" value="${c.intensity ?? 100}" style="flex:1"><span class="hint">el color solo se usa en «según el volumen»</span></div>
     <label class="ls ls-on"></label><div class="hint ls ls-on">Funciona también cuando el sonido lo lanza un show, una secuencia o un grupo, y con «▶ Probar». No se enciende en Monitorizar.</div>`;
 }
@@ -2013,7 +2013,7 @@ function bindLightSync(dlg, getFile, init) {
     const m = f.lsMode.value; if (!m) return null;
     const v = f.lsLights.value;
     return { mode: m, style: f.lsStyle.value, sens: Number(f.lsSens.value), gap: Number(f.lsGap.value) || 0.35, lead: Number(f.lsLead.value) || 0, effect: f.lsEffect.value, min: Number(f.lsMin.value), max: Number(f.lsMax.value),
-      lights: v === 'all' ? ['all'] : v.split(','), dmxFixtures: f.lsDmx?.value ? (f.lsDmx.value === 'all' ? ['all'] : f.lsDmx.value.split(',')) : (f.lsDmx ? [] : init?.dmxFixtures || []), color: f.lsColor.value, intensity: Number(f.lsInt.value) || 100, times: m === 'marks' ? times : (init?.times || []) };
+      lights: v === 'all' ? ['all'] : v.split(','), dmxFixtures: f.lsDmx?.value ? (f.lsDmx.value === 'all' ? ['all'] : f.lsDmx.value.split(',')) : (f.lsDmx ? [] : init?.dmxFixtures || []), color: f.lsColor.value, intensity: Number(f.lsInt.value) || 100, dmxMovers: f.lsMovers ? f.lsMovers.checked : !!init?.dmxMovers, times: m === 'marks' ? times : (init?.times || []) };
   };
 }
 
@@ -3037,12 +3037,13 @@ async function toggleHuePanel(force) {
   const L = lights.list;
   const linked = new Set(hueLinked());
   p.innerHTML = `<header><b>🎚 Luces en directo</b><button type="button" data-a="close" title="Cerrar">✕</button></header>
-    ${!lights.paired ? '<div class="hint">Philips Hue no está vinculado. Pulsa 💡 Hue arriba.</div>' : `
+    ${!lights.paired ? (dmx.hasFixtures() ? '' : '<div class="hint">Philips Hue no está vinculado y no hay aparatos DMX. Configúralos en 💡 Luces.</div>') : `
     <div class="hp-row all"><span>Todas</span><i></i><input type="checkbox" data-all="on" checked title="Encender / apagar todas"><input type="range" data-all="bri" min="1" max="100" value="80"><input type="color" data-all="color" value="#ff0000"></div>
     ${L.map(l => `<div class="hp-row ${linked.has(l.id) ? 'linked' : ''}" data-id="${l.id}"><span title="${esc(l.name)}">${esc(l.name)}</span><button type="button" class="hp-link" data-k="link" title="Enlazar: lo que hagas en una luz enlazada (encender, intensidad, color o efecto) pasa en todas las enlazadas">${linked.has(l.id) ? '🔗' : '⛓'}</button><input type="checkbox" data-k="on" ${l.state?.on ? 'checked' : ''}><input type="range" data-k="bri" min="1" max="100" value="${Math.round((l.state?.bri || 127) / 2.54)}"><input type="color" data-k="color" value="${hueHex(l.state)}" ${l.color ? '' : 'disabled'}></div>`).join('')}
     <div class="hp-fx"><select id="hpFx">${effectOptions('flashLong')}</select><select id="hpTo" title="En qué luces">${hueTargets()}</select><button type="button" data-a="fx">Lanzar</button></div>
-    <div class="hp-fx"><span class="hint" style="flex:1">🔗 = enlazadas (${linked.size}). Cambiar una cambia todas.</span><button type="button" data-a="unlink" ${linked.size ? '' : 'disabled'}>Desenlazar</button><button type="button" data-a="normal">↩ Normal</button><button type="button" data-a="normalcfg" title="Configurar «Luces normales»">⚙</button></div>`}`;
+    <div class="hp-fx"><span class="hint" style="flex:1">🔗 = enlazadas (${linked.size}). Cambiar una cambia todas.</span><button type="button" data-a="unlink" ${linked.size ? '' : 'disabled'}>Desenlazar</button><button type="button" data-a="normal">↩ Normal</button><button type="button" data-a="normalcfg" title="Configurar «Luces normales»">⚙</button></div>`}${dmx.panelHtml()}`;
   p.querySelector('[data-a=close]').onclick = () => toggleHuePanel(false);
+  dmx.panelBind(p);
   if (!lights.paired) return;
   // Copia en pantalla lo que se manda a las luces enlazadas.
   const mirror = (ids, k, v) => ids.forEach(x => { const r = p.querySelector(`.hp-row[data-id="${x}"]`); if (!r) return; const el = r.querySelector(`[data-k=${k}]`); if (k === 'on') el.checked = v; else if (!el.disabled) el.value = v; if (k !== 'on') r.querySelector('[data-k=on]').checked = true; });

@@ -2,7 +2,8 @@
 // efectos de secuencias, shows y luces que siguen al sonido.
 // © Sergio Moral. Todos los derechos reservados.
 const T = () => window.tsl.dmx;
-const GROUPS = { custom: '🎛 Mis efectos (Hue y DMX)', base: '🎨 Básicos', terror: '🩸 Terror', strobe: '✴ Estrobos', ambient: '🌿 Ambiente', party: '🪩 Fiesta', smoke: '🌫 Humo', move: '🎯 Cabezas móviles' };
+const GROUPS = { custom: '🎛 Mis efectos (Hue y DMX)', mvBase: '🎯 Cabeza: aparecer y quedarse', mvMove: '💃 Cabeza: moverse', mvTerror: '😱 Cabeza: terror', mvUtil: '🔧 Cabeza: utilidades', base: '🎨 Básicos', terror: '🩸 Terror', strobe: '✴ Estrobos', ambient: '🌿 Ambiente', party: '🪩 Fiesta', smoke: '🌫 Humo', move: '🎯 Cabezas móviles: posiciones y grabaciones' };
+const isMvGroup = (g) => /^mv/.test(g || '');
 
 // ---------- Importar aparatos de QLC+ (.qxf) ----------
 const PRESET_ROLE = {
@@ -93,12 +94,15 @@ export function createDmx(api) {
     if (s !== 'all' && s !== '__none' && !s.startsWith('room:') && !cfg().fixtures.some(f => f.id === s)) h += `<option value="${esc(s)}" selected>Varios: ${esc(D.names(sel))}</option>`;
     return h;
   };
-  D.effectOptions = (sel, { kinds = null, withEmpty = '' } = {}) => {
+  // movers: true = solo cabezas móviles (sus efectos propios); false = sin cabezas (los de focos); null = todos.
+  D.effectOptions = (sel, { kinds = null, withEmpty = '', movers = null } = {}) => {
     let h = withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '';
     const own = (api.customList?.() || []);
     if (own.length && (!kinds || kinds.includes('once'))) h += `<optgroup label="${GROUPS.custom}">${own.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`;
     for (const [g, label] of Object.entries(GROUPS)) {
       if (g === 'custom') continue;
+      if (movers === true && !isMvGroup(g) && g !== 'move') continue;
+      if (movers === false && (isMvGroup(g) || g === 'move')) continue;
       const list = D.info.effects.filter(e => e.group === g && (!kinds || kinds.includes(e.kind)) && (e.id !== 'track' || cfg().tracks.length));
       if (list.length) h += `<optgroup label="${label}">${list.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</optgroup>`;
     }
@@ -107,6 +111,12 @@ export function createDmx(api) {
   const isCustom = (eff) => /^(custom|lib):/.test(String(eff || ''));
   const kindOf = (eff) => isCustom(eff) ? 'loop' : D.info.effects.find(e => e.id === eff)?.kind;
   const groupOf = (eff) => isCustom(eff) ? 'custom' : D.info.effects.find(e => e.id === eff)?.group;
+  const fxDef = (eff) => D.info.effects.find(e => e.id === eff) || null;
+  D.isMoverFx = (eff) => isMvGroup(groupOf(eff));
+  // ¿Los aparatos elegidos son todos cabezas móviles? (true / false / null si no hay ninguno)
+  D.allMovers = (sel, item) => { const ids = D.expand(sel, item); if (!ids.length) return null; const fx = ids.map(id => cfg().fixtures.find(f => f.id === id)).filter(Boolean); return fx.length ? fx.every(D.isMover) : null; };
+  // Gobos de la primera cabeza elegida (para elegir el gobo en los efectos de cabeza).
+  D.goboSlots = (sel, item) => { for (const id of D.expand(sel, item)) { const f = cfg().fixtures.find(x => x.id === id); const g = f && chans(D.profile(f.profile)).find(c => c.role === 'gobo' && c.slots?.length); if (g) return { slots: g.slots, shake: !!g.shake }; } return null; };
   D.scene = (id) => cfg().positions.find(p => p.id === id) || null;
   D.sceneByName = (name) => cfg().positions.find(p => p.name.trim().toLowerCase() === String(name || '').trim().toLowerCase()) || null;
   // Los efectos Hue que tienen su equivalente en DMX (para «también en DMX» de los botones de luz).
@@ -136,7 +146,15 @@ export function createDmx(api) {
   // ---------- Lanzar y parar ----------
   D.start = async (owner, c, item) => {
     if (!c?.effect || !T()) return null;
-    const ids = D.expand(c.fixtures, item); if (!ids.length) return null;
+    let ids = D.expand(c.fixtures, item); if (!ids.length) return null;
+    // v0.22: un efecto de focos mandado a «Todos» o a una sala no toca las cabezas móviles (tienen los suyos).
+    const broad = !c.fixtures?.length || c.fixtures.some(x => x === 'all' || String(x).startsWith('room:'));
+    const mover = (id) => { const f = cfg().fixtures.find(x => x.id === id); return f && D.isMover(f); };
+    const moveLike = D.isMoverFx(c.effect) || ['move'].includes(groupOf(c.effect)) || isCustom(c.effect) || c.effect === 'off';
+    if (broad && !moveLike) ids = ids.filter(id => !mover(id));
+    if (D.isMoverFx(c.effect)) ids = ids.filter(mover);
+    if (!ids.length) return null;
+    const gs = D.goboSlots(ids, item);
     const pos = c.posId ? cfg().positions.find(p => p.id === c.posId) : null;
     const extra = {};
     if (isCustom(c.effect)) {
@@ -151,7 +169,7 @@ export function createDmx(api) {
       Object.assign(extra, { trk: ids.map(id => tr.fx?.[id] || null), trackDur: tr.dur, trackRate: tr.rate, loop: !!c.loop });
     }
     if (c.effect === 'position' && Number(c.fade) > 0) extra.fade = Number(c.fade);
-    const o = { ...c, ...extra, fixtures: ids, pos: pos ? ids.map(id => pos.fixtures?.[id] || null) : undefined, pan: c.pan != null ? c.pan / 100 : undefined, tilt: c.tilt != null ? c.tilt / 100 : undefined, size: c.size != null ? c.size / 100 : undefined, smoke: c.smoke != null ? c.smoke / 100 : undefined };
+    const o = { ...c, ...extra, goboCount: gs ? Math.max(1, gs.slots.length - 1) : 7, fixtures: ids, pos: pos ? ids.map(id => pos.fixtures?.[id] || null) : undefined, pan: c.pan != null ? c.pan / 100 : undefined, tilt: c.tilt != null ? c.tilt / 100 : undefined, size: c.size != null ? c.size / 100 : undefined, smoke: c.smoke != null ? c.smoke / 100 : undefined };
     const r = await T().start(o);
     if (typeof r !== 'number') { if (r?.error) api.status(r.error); return null; }
     if (owner) { if (!D.owners.has(owner)) D.owners.set(owner, new Set()); D.owners.get(owner).add(r); api.onChange?.(); }
@@ -162,8 +180,9 @@ export function createDmx(api) {
   D.stopAll = () => { T()?.stopAll(); D.owners.clear(); api.onChange?.(); };
 
   // ---------- Campos de un botón / paso DMX ----------
-  D.fields = (c = {}, { withHold = false, withStop = false } = {}) => `
-    <label>Efecto</label><select name="dxEffect">${D.effectOptions(c.effect || (withStop ? '' : 'color'), { withEmpty: withStop ? '— sin luz DMX —' : '' })}</select>
+  D.fields = (c = {}, { withHold = false, withStop = false, item = null } = {}) => { const am = D.allMovers(c.fixtures, item); const gs = D.goboSlots(c.fixtures, item); return `
+    <label>Efecto</label><select name="dxEffect">${D.effectOptions(c.effect || (withStop ? '' : am ? 'mvFixed' : 'color'), { withEmpty: withStop ? '— sin luz DMX —' : '', movers: am === null ? null : am ? true : (cfg().fixtures.some(D.isMover) ? false : null) })}</select>
+    <label class="dx dx-desc"></label><div class="hint dx dx-desc" data-v="dxDesc"></div>
     <label class="dx dx-on">Aparatos</label><div class="inline dx dx-on"><select name="dxFix" style="flex:1">${D.fixtureOptions(c.fixtures, { self: withStop })}</select><button type="button" data-a="dxmulti">Elegir varios…</button></div>
     <label class="dx dx-color">Color</label><div class="inline dx dx-color"><input type="color" name="dxColor" value="${c.color || '#ff0000'}"><span class="hint">blanco puro = también el LED blanco del foco</span></div>
     <label class="dx dx-int">Intensidad</label><div class="inline dx dx-int"><input type="range" name="dxInt" min="1" max="100" value="${c.intensity ?? 100}" style="flex:1"><span class="hint" data-v="dxInt" style="width:40px;text-align:right">${c.intensity ?? 100}%</span></div>
@@ -173,15 +192,28 @@ export function createDmx(api) {
     <label class="dx dx-smoke">Humo</label><div class="inline dx dx-smoke"><input type="number" name="dxSmoke" min="1" max="100" value="${c.smoke ?? 100}" style="width:70px"> % durante <input type="number" name="dxSmokeS" min="0.2" step="any" value="${c.duration || 3}" style="width:70px"> s</div>
     <label class="dx dx-scene">Escena</label><div class="inline dx dx-scene"><select name="dxScene" style="flex:1">${cfg().positions.length ? '' : '<option value="">(guarda antes una escena en 🎯 Cabezas móviles)</option>'}${cfg().positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>🎬 ${esc(p.name)}</option>`).join('')}</select> fundido <input type="number" name="dxFade" min="0" max="60" step="any" value="${c.fade ?? 1}" style="width:64px"> s</div>
     <label class="dx dx-track">Grabación</label><div class="inline dx dx-track"><select name="dxTrack" style="flex:1">${cfg().tracks.map(t => `<option value="${t.id}" ${t.id === c.trackId ? 'selected' : ''}>⏺ ${esc(t.name)} (${Math.round(t.dur)} s)</option>`).join('') || '<option value="">(graba antes un movimiento en 🎯 Cabezas móviles)</option>'}</select><label class="inline"><input type="checkbox" name="dxLoop" ${c.loop ? 'checked' : ''}> en bucle</label></div>
-    <label class="dx dx-move">Posición</label><div class="inline dx dx-move"><select name="dxPos" style="flex:1"><option value="">Pan y tilt de abajo</option>${cfg().positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>📍 ${esc(p.name)}</option>`).join('')}</select> pan <input type="number" name="dxPan" min="0" max="100" value="${c.pan ?? 50}" style="width:60px">% tilt <input type="number" name="dxTilt" min="0" max="100" value="${c.tilt ?? 50}" style="width:60px">%</div>
-    <label class="dx dx-move">Movimiento</label><div class="inline dx dx-move">tamaño <input type="number" name="dxSize" min="1" max="100" value="${c.size ?? 30}" style="width:60px">% <label class="inline"><input type="checkbox" name="dxLight" ${c.light !== false ? 'checked' : ''}> encender la luz con el color e intensidad</label></div>
+    <label class="dx dx-gobo">Gobo</label><div class="inline dx dx-gobo"><select name="dxGobo" style="flex:1"><option value="">Sin cambiar</option>${(gs?.slots || [{ name: 'Sin gobo' }, ...Array.from({ length: 7 }, (_, k) => ({ name: 'Gobo ' + (k + 1) }))]).map((g, k) => `<option value="${k}" ${String(c.gobo ?? '') === String(k) ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select><label class="inline dx dx-gobo dx-shake"><input type="checkbox" name="dxShake" ${c.shake ? 'checked' : ''}> vibrando</label></div>
+    <label class="dx dx-strobeon">Estrobo</label><div class="inline dx dx-strobeon"><label class="inline"><input type="checkbox" name="dxStrobeOn" ${c.strobeOn ? 'checked' : ''}> con estrobo propio de la cabeza (seco)</label> <input type="number" name="dxRate2" min="0.5" max="25" step="any" value="${c.rate ?? 6}" style="width:64px"> destellos por segundo</div>
+    <label class="dx dx-move dx-pos">Posición</label><div class="inline dx dx-move dx-pos"><select name="dxPos" style="flex:1"><option value="">Pan y tilt de abajo</option>${cfg().positions.map(p => `<option value="${p.id}" ${p.id === c.posId ? 'selected' : ''}>📍 ${esc(p.name)}</option>`).join('')}</select> pan <input type="number" name="dxPan" min="0" max="100" value="${c.pan ?? 50}" style="width:60px">% tilt <input type="number" name="dxTilt" min="0" max="100" value="${c.tilt ?? 50}" style="width:60px">%</div>
+    <label class="dx dx-move dx-size">Movimiento</label><div class="inline dx dx-move dx-size">tamaño <input type="number" name="dxSize" min="1" max="100" value="${c.size ?? 30}" style="width:60px">% <label class="inline dx-light"><input type="checkbox" name="dxLight" ${c.light !== false ? 'checked' : ''}> encender la luz con el color e intensidad</label></div>
     <label class="dx dx-dur">Duración</label><div class="inline dx dx-dur"><input type="number" name="dxDur" min="0" step="any" value="${c.duration || ''}" placeholder="hasta apagar" style="width:110px"> s ${withHold ? `<label class="inline"><input type="checkbox" name="dxHold" ${c.hold ? 'checked' : ''}> solo mientras mantienes pulsado</label>` : ''}</div>
-    ${withStop ? `<label class="dx dx-on"></label><label class="inline dx dx-on"><input type="checkbox" name="dxStopWith" ${c.stopWithSound ? 'checked' : ''}> Apagar el efecto cuando termine o pares el sonido</label>` : ''}`;
+    ${withStop ? `<label class="dx dx-on"></label><label class="inline dx dx-on"><input type="checkbox" name="dxStopWith" ${c.stopWithSound ? 'checked' : ''}> Apagar el efecto cuando termine o pares el sonido</label>` : ''}`; };
   D.bind = (dlg) => {
     const f = dlg.querySelector('form');
     const sync = () => {
       const e = f.dxEffect.value; const g = groupOf(e); const k = kindOf(e);
       if (!e) { dlg.querySelectorAll('.dx').forEach(x => { x.style.display = 'none'; }); return; }
+      const def = fxDef(e); const desc = dlg.querySelector('[data-v=dxDesc]'); if (desc) desc.textContent = def?.desc || '';
+      // Efectos de cabeza móvil: cada uno dice qué opciones usa.
+      if (def?.uses) {
+        const U = new Set(def.uses); const on = { 'dx-on': true, 'dx-desc': !!def.desc, 'dx-pos': U.has('pos'), 'dx-size': U.has('size'), 'dx-speed': U.has('speed'), 'dx-color': U.has('color'), 'dx-int': U.has('int'), 'dx-gobo': U.has('gobo') || U.has('shake'), 'dx-dur': U.has('dur'), 'dx-strobeon': U.has('strobe') };
+        dlg.querySelectorAll('.dx').forEach(x => { x.style.display = [...x.classList].filter(c => c.startsWith('dx-')).some(c => on[c]) && !(x.classList.contains('dx-move') && !x.classList.contains('dx-pos') && !x.classList.contains('dx-size')) ? '' : 'none'; });
+        dlg.querySelectorAll('.dx-light').forEach(x => { x.style.display = 'none'; });
+        const sel = f.dxGobo; if (sel) { sel.style.display = U.has('gobo') ? '' : 'none'; }
+        const sh = dlg.querySelector('.dx-shake'); if (sh) sh.style.display = U.has('shake') || U.has('gobo') ? '' : 'none';
+        return;
+      }
+      dlg.querySelectorAll('.dx-light').forEach(x => { x.style.display = ''; });
       const mv = g === 'move' && !['scene', 'track'].includes(e);
       const SPEED = ['storm', 'flicker', 'pulse', 'breathe', 'fire', 'police', 'chase', 'rainbow', 'circle', 'eight', 'sweep', 'searchlight'];
       const show = { 'dx-int': g !== 'smoke' && !['off', 'track'].includes(e), 'dx-speed': SPEED.includes(e) || g === 'custom',
@@ -189,8 +221,19 @@ export function createDmx(api) {
       dlg.querySelectorAll('.dx').forEach(x => { x.style.display = [...x.classList].filter(c => c.startsWith('dx-')).some(c => show[c]) ? '' : 'none'; });
     };
     f.dxEffect.onchange = sync; sync();
+    // Al cambiar los aparatos: si son todos cabezas móviles, solo salen sus efectos (y al revés).
+    const refreshFx = () => {
+      const v = f.dxFix.value; const sel = v === 'all' ? ['all'] : v.split(','); const am = D.allMovers(sel);
+      const cur = f.dxEffect.value; const empty = f.dxEffect.querySelector('option[value=""]')?.textContent || '';
+      const movers = am === null ? null : am ? true : (cfg().fixtures.some(D.isMover) ? false : null);
+      f.dxEffect.innerHTML = D.effectOptions(cur, { withEmpty: empty, movers });
+      if (![...f.dxEffect.options].some(o => o.value === cur)) f.dxEffect.value = empty && !cur ? '' : (am ? 'mvFixed' : 'color');
+      const gs = D.goboSlots(sel); if (gs && f.dxGobo) { const g = f.dxGobo.value; f.dxGobo.innerHTML = '<option value="">Sin cambiar</option>' + gs.slots.map((x, k) => `<option value="${k}">${esc(x.name)}</option>`).join(''); f.dxGobo.value = g; }
+      sync();
+    };
+    f.dxFix.addEventListener('change', refreshFx);
     f.dxInt.oninput = () => { const v = dlg.querySelector('[data-v=dxInt]'); if (v) v.textContent = f.dxInt.value + '%'; };
-    dlg.querySelector('[data-a=dxmulti]').onclick = () => D.pickFixtures(f.dxFix.value === 'all' ? ['all'] : f.dxFix.value.split(','), (ids) => { f.dxFix.innerHTML = D.fixtureOptions(ids); });
+    dlg.querySelector('[data-a=dxmulti]').onclick = () => D.pickFixtures(f.dxFix.value === 'all' ? ['all'] : f.dxFix.value.split(','), (ids) => { f.dxFix.innerHTML = D.fixtureOptions(ids); refreshFx(); });
     return () => {
       const e = f.dxEffect.value; const g = groupOf(e); const v = f.dxFix.value;
       if (!e) return null;
@@ -198,7 +241,8 @@ export function createDmx(api) {
         rate: Number(f.dxRate.value) || 10, count: Number(f.dxCount.value) || 0, smoke: Number(f.dxSmoke.value) || 100,
         duration: g === 'smoke' ? Number(f.dxSmokeS.value) || 3 : Number(f.dxDur.value) || 0,
         posId: e === 'scene' ? f.dxScene.value : (f.dxPos.value || ''), fade: e === 'scene' ? Math.max(0, Number(f.dxFade.value) || 0) : undefined, trackId: e === 'track' ? f.dxTrack.value : undefined, loop: e === 'track' ? f.dxLoop.checked : undefined, pan: Number(f.dxPan.value), tilt: Number(f.dxTilt.value), size: Number(f.dxSize.value) || 30, light: f.dxLight.checked,
-        hold: f.dxHold ? f.dxHold.checked : undefined, stopWithSound: f.dxStopWith ? f.dxStopWith.checked : undefined };
+        hold: f.dxHold ? f.dxHold.checked : undefined, stopWithSound: f.dxStopWith ? f.dxStopWith.checked : undefined,
+        ...(D.isMoverFx(e) ? { gobo: f.dxGobo?.value !== '' ? Number(f.dxGobo.value) : undefined, shake: !!f.dxShake?.checked, strobeOn: !!f.dxStrobeOn?.checked, rate: e === 'mvFixed' ? Number(f.dxRate2.value) || 6 : Number(f.dxRate.value) || 10, light: true } : {}) };
     };
   };
   D.pickFixtures = (cur, onDone) => {
@@ -328,18 +372,44 @@ export function createDmx(api) {
     dlg.showModal();
   };
 
+
+  // ---------- Panel «🎚 Luces en directo» (v0.22): focos DMX y cabezas móviles ----------
+  D.panelHtml = () => {
+    const C = cfg(); if (!C.fixtures.length) return '';
+    return `<div class="hp-dmx"><div class="hp-title">🎛 DMX</div>${C.fixtures.map(f => { const b = C.base[f.id] || {}; const mv = D.isMover(f); const sm = D.isSmoke(f); const gs = mv && D.goboSlots([f.id]);
+      return `<div class="hp-row" data-dx="${f.id}"><span title="${esc(f.name)}">${mv ? '🎯 ' : ''}${esc(f.name)}</span>${sm ? '<button type="button" data-k="smoke" style="grid-column:span 3">🌫 Humo (mantén)</button>' : `<input type="checkbox" data-k="on" ${b.dim > 0 ? 'checked' : ''} title="Encender / apagar"><input type="range" data-k="dim" min="0" max="100" value="${Math.round((b.dim ?? 0) * 100)}" title="Intensidad"><input type="color" data-k="color" value="${b.color || '#ffffff'}" title="Color">`}
+        ${mv ? `<div class="hp-mv">${gs ? `<select data-k="gobo" title="Gobo">${gs.slots.map((g, k) => `<option value="${k}" ${Number(b.gobo ?? 0) === k ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}<button type="button" data-k="move" title="Abre el panel de cabezas: apuntar con el ratón, escenas y grabar">🎯 Mover…</button></div>` : ''}</div>`; }).join('')}
+      <div class="hp-fx"><button type="button" data-dxa="zero">⚫ DMX a cero</button><button type="button" data-dxa="stop">⏹ Parar efectos DMX</button></div></div>`;
+  };
+  D.panelBind = (root) => {
+    const C = cfg();
+    root.querySelectorAll('[data-dx]').forEach(row => {
+      const id = row.dataset.dx; const b = (C.base[id] ||= {}); const q = (k) => row.querySelector(`[data-k=${k}]`);
+      const put = (st) => { T().set(id, st); api.dirty(); };
+      q('on')?.addEventListener('change', (e) => { b.dim = e.target.checked ? Math.max(0.05, Number(q('dim').value) / 100 || 1) : 0; if (e.target.checked && q('dim').value === '0') q('dim').value = 100; put({ dim: b.dim }); });
+      q('dim')?.addEventListener('input', (e) => { b.dim = Number(e.target.value) / 100; q('on').checked = b.dim > 0; put({ dim: b.dim }); });
+      q('color')?.addEventListener('input', (e) => { b.color = e.target.value; if (!(b.dim > 0)) { b.dim = 1; q('dim').value = 100; q('on').checked = true; put({ dim: 1 }); } put({ color: b.color }); });
+      q('gobo')?.addEventListener('change', (e) => { b.gobo = Number(e.target.value); put({ gobo: b.gobo }); });
+      q('move')?.addEventListener('click', () => D.movers?.open());
+      const sm = q('smoke'); if (sm) { sm.onpointerdown = () => T().set(id, { smoke: 1 }); sm.onpointerup = sm.onpointerleave = () => T().set(id, { smoke: 0 }); }
+    });
+    root.querySelector('[data-dxa=zero]')?.addEventListener('click', () => { for (const f of C.fixtures) { C.base[f.id] = {}; T().set(f.id, { reset: true }); } api.dirty(); root.querySelectorAll('[data-dx] [data-k=on]').forEach(x => { x.checked = false; }); root.querySelectorAll('[data-dx] [data-k=dim]').forEach(x => { x.value = 0; }); });
+    root.querySelector('[data-dxa=stop]')?.addEventListener('click', () => D.stopAll());
+  };
+
   // ---------- Poner en marcha (v0.21): menú del aparato, cable y pruebas de un clic ----------
   const pad3 = (n) => String(n).padStart(3, '0');
   D.setupWizard = (fx, onDone) => {
     const C = cfg(); const dlg = document.createElement('dialog'); dlg.className = 'modal'; dlg.id = 'dmxWizard';
     const ans = {}; let anim = 0; let tip = '';
-    const stopAnim = () => { clearInterval(anim); anim = 0; };
+    const stopAnim = () => { clearInterval(anim); anim = 0; T().release([fx.id]); };
     const send = (st) => T().set(fx.id, st);
     const neutral = () => { stopAnim(); T().set(fx.id, { reset: true }); };
     const draw = () => {
       const prof = D.profile(fx.profile) || { channels: [] }; const ch = chans(prof); const n = ch.length;
       const has = (r) => ch.some(c => c.role === r); const mover = has('pan') || has('tilt');
       const colorful = has('colorWheel') || has('red'); const gobo = ch.find(c => c.role === 'gobo' && c.slots?.length > 1);
+      const strobeCh = mover && ch.find(c => c.role === 'shutter' && c.strobe);
       const setup = (prof.setup || [`En el menú del aparato pon la dirección DMX <b>${fx.addr}</b> (en la pantalla suele salir como <b>A${pad3(fx.addr)}</b> o <b>d${pad3(fx.addr)}</b>).`, `Elige el modo de <b>${n} canales</b> (sale como «${n}CH», «CH${n}» o similar).`, 'Si tiene modo automático o de sonido, quítalo: tiene que estar en modo <b>DMX</b>.'])
         .map(t => t.replaceAll('{addr}', pad3(fx.addr)).replaceAll('{n}', n));
       const tests = [
@@ -348,6 +418,7 @@ export function createDmx(api) {
           { k: 'tilt', t: '↕ Subir y bajar', q: '¿Sube y baja?', run: () => { stopAnim(); let s = 0; send({ dim: 1, color: '#ffffff', pan: 0.5 }); anim = setInterval(() => { s++; send({ tilt: s % 2 ? 0.3 : 0.7 }); if (s > 5) stopAnim(); }, 900); } }] : []),
         ...(colorful ? [{ k: 'color', t: '🔴 Poner en rojo', q: '¿Está en rojo?', run: () => { stopAnim(); send({ dim: 1, color: '#ff0000' }); } }] : []),
         ...(gobo ? [{ k: 'gobo', t: '✳ Poner el gobo 1', q: '¿Sale un dibujo (gobo)?', run: () => { stopAnim(); send({ dim: 1, color: '#ffffff', gobo: 1 }); } }] : []),
+        ...(strobeCh ? [{ k: 'strobe', t: '✴ Estrobo seco (4 por segundo)', q: '¿Hace unos 4 destellos por segundo?', run: () => { stopAnim(); window.tsl.dmx.start({ effect: 'strobe', fixtures: [fx.id], color: '#ffffff', rate: 4, intensity: 100, duration: 6 }); } }] : []),
       ];
       const done = tests.every(x => ans[x.k] === true);
       const altBtn = prof.alt && D.profile(prof.alt) ? `<button type="button" data-a="alt">🔁 Probar la otra versión de la tabla</button>` : '';
@@ -357,6 +428,7 @@ export function createDmx(api) {
         tilt: `Revisa que el modo de canales del menú sea <b>${n}</b>. ${altBtn}`,
         color: `${has('colorWheel') ? 'Si sale otro color, ajusta los valores de la rueda: <button type="button" data-a="wheel">🎨 Ajustar rueda y gobos</button>' : 'Revisa el modo de canales.'} ${altBtn}`,
         gobo: `Ajusta los valores de los gobos: <button type="button" data-a="wheel">🎨 Ajustar rueda y gobos</button> ${altBtn}`,
+        strobe: `Cuenta los destellos durante unos segundos y dime cómo va: <button type="button" data-st="fast">Va más rápido</button> <button type="button" data-st="slow">Va más lento</button> Después vuelve a pulsar «✴ Estrobo seco».`,
       };
       dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>▶ Poner en marcha · ${esc(fx.name)}</header><div class="body">
         <h4>1 · En el aparato</h4><ol class="wz">${setup.map(t => `<li>${t}</li>`).join('')}</ol>
@@ -379,6 +451,16 @@ export function createDmx(api) {
         tip = `🔁 Cambiado a «${esc(D.profileName(fx.profile))}». Vuelve a hacer las pruebas.`; neutral(); draw();
       });
       dlg.querySelectorAll('[data-a=wheel]').forEach(b => b.onclick = () => D.wheelDialog(fx, () => draw()));
+      // Calibrar el estrobo propio: se cambia el tramo de destellos por segundo de su canal (copia propia del modelo).
+      dlg.querySelectorAll('[data-st]').forEach(b => b.onclick = () => {
+        const k = ch.findIndex(c => c.role === 'shutter' && c.strobe); if (k < 0) return;
+        let pid = fx.profile; const copy = structuredClone(prof); copy.channels = chans(copy);
+        if (!C.custom[pid]) { pid = 'own:' + api.uid(); copy.name = prof.name + ' (ajustado)'; }
+        const [lo, hi] = copy.channels[k].strobeHz || [1, 20]; const f2 = b.dataset.st === 'fast' ? 1.35 : 1 / 1.35;
+        copy.channels[k].strobeHz = [lo, Math.max(3, Math.min(80, Math.round(hi * f2 * 10) / 10))];
+        C.custom[pid] = copy; fx.profile = pid; api.dirty(); D.sync(); delete ans.strobe;
+        tip = `✴ Ajustado (${b.dataset.st === 'fast' ? 'más lento' : 'más rápido'}). Vuelve a pulsar «✴ Estrobo seco» y cuenta otra vez.`; draw();
+      });
       q('[data-a=shutter]')?.addEventListener('click', () => {
         const k = ch.findIndex(c => c.role === 'shutter');
         if (k < 0) { tip = 'Este aparato no tiene canal de obturador: revisa la dirección, el modo y el cable.'; draw(); return; }

@@ -48,6 +48,8 @@ export class LightSync {
   flash(c, owner, item) {
     // DMX: los focos responden al instante (sin «dueño»: el relámpago acaba solo).
     if (this.hasDmx(c)) this.dmx.start(null, { effect: c.effect || 'flashShort', fixtures: c.dmxFixtures, color: c.color, intensity: c.intensity || 100, rate: 12, count: 3 }, item);
+    // v0.22: las cabezas móviles no hacen el relámpago de los focos: saltan a otro sitio a oscuras y dan un fogonazo.
+    if (this.hasDmx(c) && c.dmxMovers) this.dmx.start('sync:mv', { effect: 'mvHit', fixtures: c.dmxFixtures, intensity: c.intensity || 100 }, item);
     if (!this.hasHue(c)) return null;
     return this.lights.start(owner, { effect: c.effect || 'flashShort', lights: this.resolve(c.lights?.length ? c.lights : ['all'], item), color: c.color, intensity: c.intensity || 100, speed: 1, restoreAfter: true, restoreFade: 0.3 });
   }

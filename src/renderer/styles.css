@@ -747,3 +747,9 @@ dialog.modal.help-shift { margin-left: 12px; }
 #dmxWizard .wzrow.bad { outline: 2px solid var(--red, #db0000); }
 #dmxWizard .wztip { margin: 0 0 8px 8px; }
 #dmxWizard .wzdone { margin-top: 10px; padding: 10px; border-radius: 8px; background: #12301a; color: #7fe39a; font-weight: 700; }
+/* v0.22: focos DMX y cabezas en el panel de luces en directo */
+.hp-dmx { margin-top: 8px; }
+.hp-dmx .hp-title { color: var(--orange); font-weight: 800; margin: 4px 0; }
+.hp-dmx .hp-row { grid-template-columns: 1fr 22px 1.3fr 36px; }
+.hp-dmx .hp-mv { grid-column: 1 / -1; display: flex; gap: 6px; justify-content: flex-end; }
+.hp-dmx .hp-mv select { flex: 1; }

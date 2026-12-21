@@ -38,12 +38,12 @@ const PROFILES = {
   'moving-basic': { name: 'Cabeza móvil sencilla (pan, tilt, intensidad, RGB)', channels: ['pan', 'tilt', 'dimmer', 'red', 'green', 'blue'] },
   // UKing 50 W (cabeza móvil spot). Tabla de su manual (ZQ02006 / Mini Gobo Moving Head): modo 11 o 9 canales.
   'uking50-11': { name: 'UKing 50 W cabeza móvil · 11 canales', maker: 'UKing', family: 'UKing 50 W cabeza móvil', mode: '11CH', approx: true, alt: 'uking50-11b', setup: UKING_SETUP, channels: [
-    { role: 'pan' }, { role: 'panFine' }, { role: 'tilt' }, { role: 'tiltFine' }, { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO },
-    { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 249] }, { role: 'dimmer' }, { role: 'ptSpeed', def: 0 },
+    { role: 'pan' }, { role: 'panFine' }, { role: 'tilt' }, { role: 'tiltFine' }, { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO, shake: 64 },
+    { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 249], strobeHz: [1, 20] }, { role: 'dimmer' }, { role: 'ptSpeed', def: 0 },
     { role: 'other', def: 0, name: 'Auto y sonido (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
   'uking50-9': { name: 'UKing 50 W cabeza móvil · 9 canales', maker: 'UKing', family: 'UKing 50 W cabeza móvil', mode: '9CH', approx: true, alt: 'uking50-9b', setup: UKING_SETUP, channels: [
-    { role: 'pan' }, { role: 'tilt' }, { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO },
-    { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 249] }, { role: 'dimmer' }, { role: 'ptSpeed', def: 0 },
+    { role: 'pan' }, { role: 'tilt' }, { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO, shake: 64 },
+    { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 249], strobeHz: [1, 20] }, { role: 'dimmer' }, { role: 'ptSpeed', def: 0 },
     { role: 'other', def: 0, name: 'Auto y sonido (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
   'uking50-11b': { name: 'UKing 50 W cabeza móvil · 11 canales (otra versión)', maker: 'UKing', hideLib: true, approx: true, alt: 'uking50-11', setup: UKING_SETUP, channels: [
     { role: 'pan' }, { role: 'panFine' }, { role: 'tilt' }, { role: 'tiltFine' }, { role: 'ptSpeed', def: 0 }, { role: 'dimmer' },
@@ -83,14 +83,19 @@ function channelValues(profile, st = {}) {
       case 'green': return Math.round(g * k);
       case 'blue': return Math.round(b * k);
       case 'white': return Math.round(w * k);
-      case 'shutter': return dim > 0 ? (c.open ?? 255) : (c.closed ?? 0);
+      case 'shutter': {
+        // Estrobo propio del aparato (seco): «strobeHz» destellos por segundo dentro de su tramo de estrobo.
+        if (st.strobeHz > 0 && c.strobe && dim > 0) { const [lo, hi] = c.strobeHz || [1, 20]; const k = clamp((st.strobeHz - lo) / Math.max(0.1, hi - lo)); return Math.round(c.strobe[0] + (c.strobe[1] - c.strobe[0]) * k); }
+        return dim > 0 ? (c.open ?? 255) : (c.closed ?? 0);
+      }
       case 'pan': return p16(st.pan) >> 8;
       case 'panFine': return p16(st.pan) & 255;
       case 'tilt': return p16(st.tilt) >> 8;
       case 'tiltFine': return p16(st.tilt) & 255;
       case 'ptSpeed': return Math.round(clamp(st.ptSpeed ?? 0) * 255);
-      case 'colorWheel': return c.slots?.length ? wheelSlot(c.slots, st.wheelRgb || st.rgb, st.w).v : (c.def ?? 0);
-      case 'gobo': return c.slots?.length && st.gobo != null ? (c.slots[clamp(Math.round(st.gobo), 0, c.slots.length - 1)]?.v ?? c.def ?? 0) : (c.def ?? c.slots?.[0]?.v ?? 0);
+      case 'colorWheel': return st.wheelV != null ? st.wheelV : c.slots?.length ? wheelSlot(c.slots, st.wheelRgb || st.rgb, st.w).v : (c.def ?? 0);
+      case 'gobo': { const v = c.slots?.length && st.gobo != null ? (c.slots[clamp(Math.round(st.gobo), 0, c.slots.length - 1)]?.v ?? c.def ?? 0) : (c.def ?? c.slots?.[0]?.v ?? 0); return st.goboShake && c.shake ? Math.min(255, v + c.shake) : v; }
+      case 'reset': return st.doReset ? 255 : (c.def ?? 0);
       case 'zoom': return st.zoom != null ? Math.round(clamp(st.zoom) * 255) : (c.def ?? 0);
       case 'focus': return st.focus != null ? Math.round(clamp(st.focus) * 255) : (c.def ?? 128);
       case 'smoke': return Math.round(clamp(st.smoke ?? 0) * 255);
@@ -102,7 +107,9 @@ function channelValues(profile, st = {}) {
 
 // Rueda de colores: el hueco más parecido al color pedido (blanco puro = hueco abierto).
 function wheelSlot(slots, rgb = [255, 255, 255], w = 0) {
-  const [r, g, b] = rgb; const white = (w > 0 && r > 200 && g > 200 && b > 200) || (r > 235 && g > 235 && b > 235);
+  const [r, g, b] = rgb; const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  // Blanco o casi blanco (el blanco frío de los relámpagos): hueco abierto, nunca «azul claro».
+  const white = (w > 0 && mn > 150) || (mx > 150 && (mx - mn) / mx < 0.3);
   let best = slots[0], bd = Infinity;
   for (const s of slots) {
     const c = s.color ? hex(s.color) : [255, 255, 255];
@@ -150,7 +157,7 @@ function stepsPlan(c, n, seed, speed = 1) {
     for (const st of steps) {
       const times = Math.max(1, Number(st.times) || 1);
       for (let k = 0; k < times; k++) {
-        const changes = st.on !== undefined || st.color || st.bri != null || st.pt || st.gobo != null;
+        const changes = st.on !== undefined || st.color || st.bri != null || st.pt || st.gobo != null || st.pan != null || st.tilt != null || st.strobe != null || st.shake != null;
         if (changes && n) {
           const who = st.target === 'random' ? [Math.floor(r() * n)] : st.target === 'one' ? [(it + k) % n] : [...Array(n).keys()];
           for (const i of who) {
@@ -162,6 +169,9 @@ function stepsPlan(c, n, seed, speed = 1) {
             }
             if (st.pt?.[i]) { s.pan = st.pt[i].pan; s.tilt = st.pt[i].tilt; }
             if (st.gobo != null) s.gobo = Number(st.gobo);
+            if (st.pan != null) s.pan = Number(st.pan); if (st.tilt != null) s.tilt = Number(st.tilt);
+            if (st.shake != null) s.goboShake = !!st.shake; else if (st.gobo != null) s.goboShake = false;
+            if (st.strobe != null) s.strobeHz = Number(st.strobe) || 0;
             cur[i] = s; const fade = (Number(st.fade) || 0) / speed; maxFade = Math.max(maxFade, fade);
             per[i].push({ t, fade, to: s }); count++;
           }
@@ -223,6 +233,16 @@ function boltPlan(r, long) {
 }
 function boltAt(plan, t) { for (const [a, b, v] of plan.parts) if (t >= a && t < b) return v; return 0; }
 
+// Luz de una cabeza móvil: color, intensidad y gobo (con vibración si se pide).
+const LIT = (p, dim = 1) => ({ dim: p.intensity * dim, rgb: p.rgb, w: p.w, ...(p.gobo != null ? { gobo: p.gobo } : {}), ...(p.shake ? { goboShake: true } : {}) });
+// Destino de cada cabeza: la escena guardada (p.scene) o la posición del botón.
+const DEST = (p, i) => ({ pan: p.scene?.[i]?.pan ?? PAN(p, i), tilt: p.scene?.[i]?.tilt ?? TILT(p, i) });
+// Ruido suave (0–1 aprox. alrededor de 0): suma de senos con fases distintas por aparato.
+const wob = (t, k, i) => 0.6 * Math.sin(t * k * 2 * Math.PI + i * 1.7) + 0.4 * Math.sin(t * k * 1.37 * 2 * Math.PI + i * 4.1 + 1);
+const hash = (x) => ((Math.sin(x * 12.9898) * 43758.5453) % 1 + 1) % 1;
+const MV_COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff8000', '#80c0ff', '#ff40c0', '#ffffff'];
+const DARK_MOVE = 1.1; // lo que tarda una cabeza en llegar a su sitio a oscuras (s)
+
 const EFFECTS = {
   color: { label: '🎨 Color fijo', kind: 'state', group: 'base', at: (t, i, n, p) => ({ dim: p.intensity, rgb: p.rgb, w: p.w }) },
   off: { label: '⚫ Apagar (negro)', kind: 'state', group: 'base', at: () => ({ dim: 0 }) },
@@ -274,22 +294,22 @@ const EFFECTS = {
     return { dim: p.intensity, rgb: [f(0), f(4), f(2)], w: 0 };
   } },
   smoke: { label: '🌫 Humo', kind: 'once', group: 'smoke', at: (t, i, n, p) => t > Math.max(0.2, p.duration || 3) ? null : { smoke: p.smoke ?? 1, fan: p.smoke ?? 1 } },
-  position: { label: '🎯 Posición (cabezas móviles)', kind: 'state', group: 'move', at: (t, i, n, p) => ({ pan: PAN(p, i), tilt: TILT(p, i), ...(p.light ? { dim: p.intensity, rgb: p.rgb, w: p.w } : {}) }) },
+  position: { label: '🎯 Posición (cabezas móviles)', kind: 'state', group: 'move', at: (t, i, n, p) => ({ pan: PAN(p, i), tilt: TILT(p, i), ...(p.light ? LIT(p) : {}) }) },
   circle: { label: '⭕ Círculo (cabezas móviles)', kind: 'loop', group: 'move', at: (t, i, n, p) => {
     const a = t * 2 * Math.PI * 0.25 * (p.speed || 1) + i * Math.PI; const s = (p.size ?? 0.3) / 2;
-    return { pan: clamp(PAN(p, i) + s * Math.cos(a)), tilt: clamp(TILT(p, i) + s * Math.sin(a)), ...(p.light ? { dim: p.intensity, rgb: p.rgb, w: p.w } : {}) };
+    return { pan: clamp(PAN(p, i) + s * Math.cos(a)), tilt: clamp(TILT(p, i) + s * Math.sin(a)), ...(p.light ? LIT(p) : {}) };
   } },
   eight: { label: '∞ Ocho (cabezas móviles)', kind: 'loop', group: 'move', at: (t, i, n, p) => {
     const a = t * 2 * Math.PI * 0.2 * (p.speed || 1) + i * Math.PI; const s = (p.size ?? 0.3) / 2;
-    return { pan: clamp(PAN(p, i) + s * Math.sin(a)), tilt: clamp(TILT(p, i) + s * Math.sin(2 * a) / 2), ...(p.light ? { dim: p.intensity, rgb: p.rgb, w: p.w } : {}) };
+    return { pan: clamp(PAN(p, i) + s * Math.sin(a)), tilt: clamp(TILT(p, i) + s * Math.sin(2 * a) / 2), ...(p.light ? LIT(p) : {}) };
   } },
   sweep: { label: '↔ Barrido (cabezas móviles)', kind: 'loop', group: 'move', at: (t, i, n, p) => {
     const a = t * 2 * Math.PI * 0.15 * (p.speed || 1) + i * Math.PI / 2; const s = (p.size ?? 0.4) / 2;
-    return { pan: clamp(PAN(p, i) + s * Math.sin(a)), tilt: TILT(p, i), ...(p.light ? { dim: p.intensity, rgb: p.rgb, w: p.w } : {}) };
+    return { pan: clamp(PAN(p, i) + s * Math.sin(a)), tilt: TILT(p, i), ...(p.light ? LIT(p) : {}) };
   } },
   searchlight: { label: '🔦 Buscando (movimiento al azar)', kind: 'loop', group: 'move', at: (t, i, n, p) => {
     const s = (p.size ?? 0.5) / 2; const k = 0.13 * (p.speed || 1);
-    return { pan: clamp(PAN(p, i) + s * Math.sin(t * k * 2 * Math.PI + i) * Math.cos(t * k * 1.3 + i * 2)), tilt: clamp(TILT(p, i) + s * 0.6 * Math.sin(t * k * 1.7 * 2 * Math.PI + i * 3)), ...(p.light ? { dim: p.intensity, rgb: p.rgb, w: p.w } : {}) };
+    return { pan: clamp(PAN(p, i) + s * Math.sin(t * k * 2 * Math.PI + i) * Math.cos(t * k * 1.3 + i * 2)), tilt: clamp(TILT(p, i) + s * 0.6 * Math.sin(t * k * 1.7 * 2 * Math.PI + i * 3)), ...(p.light ? LIT(p) : {}) };
   } },
   scene: { label: '🎬 Escena guardada (posición, color e intensidad)', kind: 'state', group: 'move', at: (t, i, n, p) => {
     const sc = p.scene?.[i]; if (!sc) return {};
@@ -302,6 +322,66 @@ const EFFECTS = {
     if (!p.loop && t > dur + 0.05) return null;
     const o = trackAt(p.trk?.[i], tt, p.trackRate) || {}; if (o.dim != null) o.dim *= p.intensity; return o;
   } },
+
+  // ---------- Efectos propios de cabezas móviles (v0.22) ----------
+  // uses: qué opciones del botón usa cada uno (pos, size, speed, color, int, gobo, dur, strobe). «dur» es el tiempo del fundido.
+  mvFadeIn: { label: '🌅 Aparición en fundido', kind: 'state', group: 'mvBase', durFade: true, uses: ['pos', 'color', 'int', 'gobo', 'dur'], desc: 'Se coloca a oscuras en la posición elegida y aparece poco a poco. «Duración» = lo que tarda en aparecer.',
+    at: (t, i, n, p) => { const d = DEST(p, i); const k = t < DARK_MOVE ? 0 : clamp((t - DARK_MOVE) / Math.max(0.1, p.duration || 2)); return { ...d, ...LIT(p, k), wheelNow: true }; } },
+  mvFadeOut: { label: '🌙 Desaparición en fundido', kind: 'state', group: 'mvBase', durFade: true, needFrom: true, uses: ['dur'], desc: 'Baja la luz poco a poco hasta negro y se queda quieta donde está.',
+    at: (t, i, n, p, d) => ({ dim: (d.from?.[i]?.dim ?? p.intensity) * (1 - clamp(t / Math.max(0.1, p.duration || 2))) }) },
+  mvFixed: { label: '🎯 Luz fija a medida', kind: 'state', group: 'mvBase', uses: ['pos', 'color', 'int', 'gobo', 'strobe'], desc: 'Apunta a la posición elegida con el color, el gobo y la intensidad que pongas. Con «estrobo» parpadea con el estrobo propio de la cabeza.',
+    at: (t, i, n, p) => ({ ...DEST(p, i), ...LIT(p), ...(p.strobeOn ? { strobeHz: p.rate || 6 } : {}) }) },
+  mvDarkMove: { label: '🕶 Moverse a oscuras', kind: 'state', group: 'mvBase', durFade: true, needFrom: true, uses: ['pos', 'color', 'int', 'gobo', 'dur'], desc: 'Se apaga, va a la nueva posición sin que se vea y aparece allí. «Duración» = lo que tarda en aparecer.',
+    at: (t, i, n, p, d) => {
+      if (t < 0.25) return { dim: (d.from?.[i]?.dim ?? 0) * (1 - t / 0.25) };
+      const k = t < 0.25 + DARK_MOVE ? 0 : clamp((t - 0.25 - DARK_MOVE) / Math.max(0.05, p.duration || 0.4));
+      return { ...DEST(p, i), ...LIT(p, k), wheelNow: true };
+    } },
+  mvDance: { label: '💃 Baile en todas direcciones', kind: 'loop', group: 'mvMove', uses: ['pos', 'size', 'speed', 'color', 'int', 'gobo'], desc: 'Se mueve sin parar, suave y al azar, alrededor de la posición elegida. «Tamaño» = cuánto se aleja.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const s = (p.size ?? 0.5) / 2; const k = 0.18 * (p.speed || 1); return { pan: clamp(c.pan + s * wob(t, k, i)), tilt: clamp(c.tilt + s * 0.7 * wob(t, k * 0.8, i + 3)), ...LIT(p) }; } },
+  mvDanceGobo: { label: '✳ Baile con gobos', kind: 'loop', group: 'mvMove', uses: ['pos', 'size', 'speed', 'color', 'int', 'shake'], desc: 'Baila en todas direcciones y cambia de gobo cada poco.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const s = (p.size ?? 0.5) / 2; const k = 0.18 * (p.speed || 1); const slot = Math.floor(t * 0.5 * (p.speed || 1));
+      return { pan: clamp(c.pan + s * wob(t, k, i)), tilt: clamp(c.tilt + s * 0.7 * wob(t, k * 0.8, i + 3)), ...LIT(p), gobo: 1 + Math.floor(hash(slot * 7 + i) * Math.max(1, p.goboCount || 7)) }; } },
+  mvDanceColor: { label: '🌈 Baile con colores', kind: 'loop', group: 'mvMove', uses: ['pos', 'size', 'speed', 'int', 'gobo'], desc: 'Baila en todas direcciones y salta de un color de la rueda a otro.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const s = (p.size ?? 0.5) / 2; const k = 0.18 * (p.speed || 1); const col = MV_COLORS[Math.floor(t * 0.6 * (p.speed || 1) + i) % MV_COLORS.length];
+      return { pan: clamp(c.pan + s * wob(t, k, i)), tilt: clamp(c.tilt + s * 0.7 * wob(t, k * 0.8, i + 3)), ...LIT(p), rgb: hex(col), w: col === '#ffffff' ? 255 : 0 }; } },
+  mvFound: { label: '🔦 Te he encontrado', kind: 'state', group: 'mvTerror', durFade: true, uses: ['pos', 'size', 'speed', 'color', 'int', 'gobo', 'dur'], desc: 'Barre despacio como si buscara a alguien y, al acabar la «Duración», se para de golpe en la posición elegida y da tres destellos.',
+    at: (t, i, n, p) => {
+      const c = DEST(p, i); const look = p.duration || 6; const s = (p.size ?? 0.6) / 2;
+      if (t < look) { const k = 0.09 * (p.speed || 1); return { pan: clamp(c.pan + s * Math.sin(t * k * 2 * Math.PI + i)), tilt: clamp(c.tilt + s * 0.35 * Math.sin(t * k * 1.6 * 2 * Math.PI + i * 2)), ...LIT(p, 0.7) }; }
+      const x = t - look; const flash = x < 0.9 ? (Math.floor(x / 0.15) % 2 === 0 ? 1 : 0) : 1;
+      return { ...c, ...LIT(p, flash), ...(x < 0.9 ? { rgb: [255, 255, 255], w: 255 } : {}) };
+    } },
+  mvNervous: { label: '😨 Mirada nerviosa', kind: 'loop', group: 'mvTerror', uses: ['pos', 'size', 'speed', 'color', 'int', 'gobo'], desc: 'Apunta a la posición elegida y tiembla un poco, con la luz algo inestable.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const s = (p.size ?? 0.3) * 0.05; const k = 1.3 * (p.speed || 1); const fl = 0.85 + 0.15 * hash(Math.floor(t * 9) + i);
+      return { pan: clamp(c.pan + s * wob(t, k, i)), tilt: clamp(c.tilt + s * wob(t, k * 1.2, i + 5)), ...LIT(p, fl) }; } },
+  mvPunch: { label: '💥 Golpe al público', kind: 'state', group: 'mvTerror', uses: ['pos', 'int'], desc: 'Se apaga, gira rápido hacia la posición elegida (el público), da un fogonazo blanco y se queda a oscuras.',
+    at: (t, i, n, p) => { const c = DEST(p, i); if (t < 0.6) return { ...c, dim: 0, rgb: [255, 255, 255], w: 255, gobo: 0, wheelNow: true }; return { ...c, dim: t < 0.85 ? p.intensity : 0, rgb: [255, 255, 255], w: 255, gobo: 0 }; } },
+  mvHypno: { label: '🌀 Hipnosis', kind: 'loop', group: 'mvTerror', uses: ['pos', 'size', 'speed', 'color', 'int', 'gobo'], desc: 'Gobo vibrando con un círculo lento: da sensación de mareo. Queda muy bien en rojo.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const s = (p.size ?? 0.2) / 2; const a = t * 2 * Math.PI * 0.08 * (p.speed || 1) + i * Math.PI;
+      return { pan: clamp(c.pan + s * Math.cos(a)), tilt: clamp(c.tilt + s * Math.sin(a)), ...LIT(p), gobo: p.gobo || 1, goboShake: true }; } },
+  mvBolt: { label: '⚡ Relámpago que se mueve', kind: 'loop', group: 'mvTerror', uses: ['pos', 'size', 'speed', 'int'], desc: 'Relámpagos al azar y cada uno sale en un sitio distinto (se mueve a oscuras entre uno y otro).',
+    setup: (p) => { const r = rng(p.seed); const bolts = []; let t = 0.8; for (let k = 0; k < 400; k++) { bolts.push({ t, plan: boltPlan(r, r() < 0.4), x: r(), y: r() }); t += (1.8 + r() * 5) / (p.speed || 1); } return { bolts }; },
+    at: (t, i, n, p, d) => {
+      const c = DEST(p, i); const s = (p.size ?? 0.6); let v = 0; let nb = d.bolts[0];
+      for (const b of d.bolts) { if (b.t > t) { nb = nb && t - nb.t < nb.plan.end ? nb : b; break; } nb = b; if (t - b.t < b.plan.end) v = Math.max(v, boltAt(b.plan, t - b.t)); }
+      return { pan: clamp(c.pan + (nb.x - 0.5) * s), tilt: clamp(c.tilt + (nb.y - 0.5) * s * 0.6), dim: v * p.intensity, rgb: COLD, w: 255, gobo: 0 };
+    } },
+  mvHeart: { label: '❤ Latido', kind: 'loop', group: 'mvTerror', uses: ['pos', 'speed', 'color', 'int', 'gobo'], desc: 'La luz late como un corazón y la cabeza «respira» un poco con cada latido.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const per = 1 / (1.1 * (p.speed || 1)); const x = (t % per) / per;
+      const v = x < 0.12 ? x / 0.12 : x < 0.24 ? 1 - (x - 0.12) / 0.12 * 0.6 : x < 0.34 ? 0.4 + (x - 0.24) / 0.1 * 0.5 : Math.max(0, 0.9 - (x - 0.34) / 0.4);
+      return { pan: c.pan, tilt: clamp(c.tilt + 0.012 * v), ...LIT(p, Math.max(0.03, v)) }; } },
+  mvSiren: { label: '🚨 Sirena', kind: 'loop', group: 'mvTerror', uses: ['pos', 'size', 'speed', 'color', 'int', 'gobo'], desc: 'Barrido de lado a lado rápido y continuo, como una sirena. Queda muy bien en rojo.',
+    at: (t, i, n, p) => { const c = DEST(p, i); const s = (p.size ?? 0.8) / 2; return { pan: clamp(c.pan + s * Math.sin(t * 2 * Math.PI * 0.45 * (p.speed || 1) + i * Math.PI)), tilt: c.tilt, ...LIT(p) }; } },
+  mvPark: { label: '🅿 Aparcar (apagada, mirando al suelo)', kind: 'state', group: 'mvUtil', uses: [], desc: 'Se apaga y se coloca mirando hacia abajo, lista para el siguiente pase.',
+    at: () => ({ dim: 0, pan: 0.5, tilt: 0, gobo: 0, rgb: [255, 255, 255], w: 255, wheelNow: true }) },
+  mvReset: { label: '🔄 Reiniciar la cabeza', kind: 'once', group: 'mvUtil', uses: [], desc: 'Manda la orden de reinicio: la cabeza recoloca sus motores (tarda unos segundos). Úsalo si pierde la posición.',
+    at: (t) => t > 5 ? null : { dim: 0, doReset: true } },
+  // Para «Luces que siguen al sonido»: en cada golpe la cabeza salta a otro sitio a oscuras y da un fogonazo.
+  mvHit: { hidden: true, label: 'Golpe (cabezas)', kind: 'state', group: 'mvTerror', at: (t, i, n, p) => {
+    const c = { pan: 0.5 + (hash(p.seed % 1000 + i) - 0.5) * 0.6, tilt: 0.5 + (hash(p.seed % 997 + i * 3) - 0.5) * 0.4 };
+    return { ...c, dim: t > 0.12 && t < 0.3 ? p.intensity : 0, rgb: COLD, w: 255, gobo: 0 };
+  } },
   steps: { hidden: true, label: '🎛 Efecto propio', kind: 'loop', group: 'custom', at: (t, i, n, p, d) => {
     d.plans ||= {}; const plan = d.plans[n] ||= stepsPlan(p.custom, n, p.seed, p.speed || 1);
     if (plan.end != null && t > plan.end) return null;
@@ -309,7 +389,8 @@ const EFFECTS = {
   } },
   live: { hidden: true, label: 'Sigue al volumen', kind: 'loop', at: (t, i, n, p) => ({ dim: clamp(p.live ? p.live() : 0) * p.intensity, rgb: p.rgb, w: p.w }) },
 };
-const effectList = () => Object.entries(EFFECTS).filter(([, e]) => !e.hidden).map(([id, e]) => ({ id, label: e.label, kind: e.kind, group: e.group }));
+const effectList = () => Object.entries(EFFECTS).filter(([, e]) => !e.hidden).map(([id, e]) => ({ id, label: e.label, kind: e.kind, group: e.group, uses: e.uses, desc: e.desc }));
+const isMoverFx = (id) => /^mv/.test(EFFECTS[id]?.group || '');
 
 // Parámetros normalizados de un efecto.
 function params(o = {}) {
@@ -317,11 +398,12 @@ function params(o = {}) {
   const white = /^#?ffffff$/i.test(o.color || '#ffffff');
   return { ...o, rgb, w: white ? 255 : 0, intensity: clamp((Number(o.intensity) || 100) / 100), speed: Number(o.speed) || 1, rate: Number(o.rate) || 10, count: Number(o.count) || 0,
     duration: Number(o.duration) || 0, pan: o.pan != null ? clamp(Number(o.pan)) : undefined, tilt: o.tilt != null ? clamp(Number(o.tilt)) : undefined,
-    size: o.size != null ? clamp(Number(o.size)) : undefined, fade: Number(o.fade) || 0, smoke: o.smoke != null ? clamp(Number(o.smoke)) : 1, seed: o.seed || Math.floor(Math.random() * 1e9) };
+    size: o.size != null ? clamp(Number(o.size)) : undefined, fade: Number(o.fade) || 0, gobo: o.gobo != null && o.gobo !== '' ? Number(o.gobo) : undefined, shake: !!o.shake, strobeOn: !!o.strobeOn, goboCount: Number(o.goboCount) || 7, smoke: o.smoke != null ? clamp(Number(o.smoke)) : 1, seed: o.seed || Math.floor(Math.random() * 1e9) };
 }
 
 // Universo DMX (512 canales) a partir de los aparatos, su estado base y los efectos activos (el último manda).
 // runs: [{ effect, fixtures: [id], p, t0, data }] ; now en segundos.
+const WHEEL_MEM = new Map();
 function frame(fixtures, custom, base, runs, now, cap = 1) {
   const uni = new Uint8Array(512); const ended = []; const states = new Map();
   for (const fx of fixtures) {
@@ -330,7 +412,9 @@ function frame(fixtures, custom, base, runs, now, cap = 1) {
     for (const r of runs) {
       const k = r.fixtures.indexOf(fx.id); if (k < 0) continue;
       const def = EFFECTS[r.effect]; if (!def) continue;
-      const part = def.at(now - r.t0, k, r.fixtures.length, r.p, r.data);
+      let part = def.at(now - r.t0, k, r.fixtures.length, r.p, r.data);
+      // Estrobo sin fin en un aparato con estrobo propio (cabezas): se usa el suyo, que es seco.
+      if (part && r.effect === 'strobe' && !(r.p.count > 0) && channelsOf(prof).some(c => c.role === 'shutter' && c.strobe)) part = { dim: r.p.intensity, rgb: r.p.rgb, w: r.p.w, strobeHz: Math.max(0.5, r.p.rate || 10) };
       if (part === null) { if (!ended.includes(r)) ended.push(r); continue; }
       // Fundido desde como estaba el aparato al lanzar el efecto (escenas, posiciones, colores).
       const fade = r.p.fade > 0 && r.from?.[k] ? clamp((now - r.t0) / r.p.fade) : 1;
@@ -341,6 +425,14 @@ function frame(fixtures, custom, base, runs, now, cap = 1) {
     }
     states.set(fx.id, st);
     if (cap < 1 && st.dim != null) st = { ...st, dim: st.dim * cap };
+    // Rueda de colores: no se mueve a oscuras (así no «gira» entre destellos); un efecto puede pedir
+    // cambiarla a oscuras (wheelNow) para aparecer ya con el color nuevo.
+    const wheel = channelsOf(prof).find(c => c.role === 'colorWheel' && c.slots?.length);
+    if (wheel) {
+      const lit = (st.dim ?? 0) > 0.02;
+      if (lit || st.wheelNow || !WHEEL_MEM.has(fx.id)) WHEEL_MEM.set(fx.id, wheelSlot(wheel.slots, st.wheelRgb || st.rgb, st.w).v);
+      st = { ...st, wheelV: WHEEL_MEM.get(fx.id) };
+    }
     const vals = channelValues(prof, st);
     const a = Math.max(1, Number(fx.addr) || 1) - 1;
     vals.forEach((v, i) => { if (a + i < 512) uni[a + i] = v; });
@@ -359,4 +451,4 @@ function overlaps(fixtures, custom = {}) {
   return out;
 }
 
-module.exports = { ROLES, PROFILES, EFFECTS, effectList, channelsOf, profileOf, channelValues, frame, params, overlaps, isMover, isSmoke, hasRole, hex, wheelSlot, stageToPT, ptToStage, stepsPlan, trackAt };
+module.exports = { ROLES, PROFILES, EFFECTS, effectList, isMoverFx, channelsOf, profileOf, channelValues, frame, params, overlaps, isMover, isSmoke, hasRole, hex, wheelSlot, stageToPT, ptToStage, stepsPlan, trackAt };
