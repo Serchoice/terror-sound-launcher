@@ -90,18 +90,21 @@ function sharePage(links) {
 <style>body{margin:0;background:#000;color:#eee;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}h1{font-size:20px;margin:0 0 6px}p{color:#999;font-size:14px;margin:0 0 14px}
 .r{border:1px solid #333;border-radius:12px;padding:12px;margin-bottom:10px;display:flex;flex-direction:column;gap:8px}.n{font-weight:800;font-size:17px}.n i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
 .b{display:flex;gap:8px;flex-wrap:wrap}a,button{flex:1;min-width:120px;text-align:center;padding:12px;border-radius:10px;border:0;font-size:16px;font-weight:700;text-decoration:none;color:#fff;background:#333;cursor:pointer}a.wa{background:#1fa855}</style></head><body>
-<h1>📲 Enviar los botones de susto</h1><p>Para cada persona: toca «1 · Saludo», envíalo, vuelve aquí y toca «2 · Enlace» y envíalo también. El enlace llega solo, en azul, y se abre con un toque. Si no tiene número guardado, eliges tú el contacto.</p>
+<h1>📲 Enviar los botones de susto</h1><p>Para cada persona: toca «1 · Saludo», envíalo, vuelve aquí y toca «2 · Enlace» y envíalo también. El enlace llega solo, en azul, y se abre con un toque. «Los dos» manda el saludo y el enlace juntos en un solo mensaje. Si no tiene número guardado, eliges tú el contacto.</p>
 <div id="l"></div>
 <script>
 const rows=${JSON.stringify(rows).replace(/</g, '\\u003c')};
-const greet=l=>'Hola'+(l.person?' '+l.person:'')+'! Este es un enlace para poder usar tu botón de trigger para tu personaje. Pulsa en el enlace que te envío a continuación';
-const txt=(l,u)=>'Hola'+(l.person?' '+l.person:'')+' 👋 Este es tu botón «'+l.label+'» para el pasaje: '+u+'\\nÁbrelo en el móvil y déjalo abierto. Puedes pulsarlo todas las veces que quieras.';
+const tip='Si no puedes pulsar el enlace, mantén el dedo encima, cópialo y pégalo en el navegador del móvil (Chrome o Safari).';
+const greet=l=>'Hola'+(l.person?' '+l.person:'')+'! Este es un enlace para poder usar tu botón de trigger para tu personaje. Pulsa en el enlace que te envío a continuación. '+tip;
+const both=(l,u)=>'Hola'+(l.person?' '+l.person:'')+' 👋 Este es tu botón «'+l.label+'» para el pasaje:\\n\\n'+u+'\\n\\n'+tip+' Déjalo abierto: puedes pulsarlo todas las veces que quieras.';
+const txt=both;
 const box=document.getElementById('l');
 for(const l of rows){const u=location.origin+'/s/'+l.token;const d=document.createElement('div');d.className='r';
   const n=document.createElement('div');n.className='n';const dot=document.createElement('i');dot.style.background=l.color;n.append(dot,(l.person||'(sin nombre)')+' · '+l.label);
   const bb=document.createElement('div');bb.className='b';
   const wa=document.createElement('a');wa.className='wa';wa.textContent='1 · Saludo';wa.href='https://wa.me/'+l.phone+'?text='+encodeURIComponent(greet(l));wa.target='_blank';wa.rel='noopener';bb.append(wa);
   const wa2=document.createElement('a');wa2.className='wa';wa2.textContent='2 · Enlace';wa2.href='https://wa.me/'+l.phone+'?text='+encodeURIComponent(u);wa2.target='_blank';wa2.rel='noopener';bb.append(wa2);
+  const wa3=document.createElement('a');wa3.className='wa';wa3.textContent='Los dos';wa3.href='https://wa.me/'+l.phone+'?text='+encodeURIComponent(both(l,u));wa3.target='_blank';wa3.rel='noopener';bb.append(wa3);
   const sh=document.createElement('button');sh.textContent=navigator.share?'Compartir…':'Copiar enlace';
   sh.onclick=async()=>{try{if(navigator.share)await navigator.share({title:l.label,text:txt(l,u)});else{await navigator.clipboard.writeText(u);sh.textContent='✔ Copiado';}}catch(e){}};bb.append(sh);
   d.append(n,bb);box.append(d);}

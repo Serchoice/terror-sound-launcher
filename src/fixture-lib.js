@@ -103,4 +103,29 @@ function parseChannelTable(text) {
   return out.sort((a, b) => a.n - b.n);
 }
 
-module.exports = { convertOfl, search, parseChannelTable, norm };
+// Búsqueda flexible (v0.21): para textos largos como el título de Amazon. Puntúa cada palabra que coincide
+// (la marca vale doble) y devuelve los que tengan al menos 2 puntos.
+const STOP = new Set(['led', 'light', 'lights', 'luz', 'luces', 'dmx', 'dmx512', '512', 'with', 'and', 'for', 'the', 'con', 'para', 'por', 'de', 'del', 'la', 'el', 'los', 'las', 'y', 'dj', 'stage', 'disco', 'party', 'parties', 'set', 'pack', 'pcs', 'sound', 'activated', 'control', 'wedding', 'club', 'show', 'live', 'church', 'bar', 'ktv']);
+function searchLoose(list, q, max = 60) {
+  const words = [...new Set(norm(q).split(/[\s\/]+/).filter(w => w.length >= 2 && !STOP.has(w)))].slice(0, 12);
+  if (!words.length) return [];
+  const scored = [];
+  for (const f of list) {
+    const maker = norm(f.maker).replace(/\s+/g, ''); const name = norm(`${f.model} ${(f.cats || []).map(c => c + ' ' + (CAT_ES[c] || '')).join(' ')}`);
+    let sc = 0; for (const w of words) { if (maker && (maker === w || maker.includes(w) && w.length >= 4)) sc += 2; else if (name.includes(w)) sc += 1; }
+    if (sc >= 2) scored.push([sc + (f.featured ? 0.5 : 0) - name.length / 1000, f]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, max).map(x => x[1]);
+}
+// Texto de búsqueda a partir de un enlace de tienda (Amazon: el título va en la dirección, antes de /dp/).
+function queryFromUrl(text) {
+  const t = String(text || '').trim(); if (!/^https?:\/\//i.test(t)) return t;
+  try {
+    const u = new URL(t); const parts = u.pathname.split('/').filter(Boolean).map(x => decodeURIComponent(x));
+    const dp = parts.findIndex(x => /^(dp|gp)$/i.test(x));
+    const slug = dp > 0 ? parts[dp - 1] : parts.filter(x => /[a-z].*-.*[a-z]/i.test(x)).sort((a, b) => b.length - a.length)[0];
+    return slug ? slug.replace(/[-_+]+/g, ' ').replace(/`/g, '') : '';
+  } catch { return ''; }
+}
+
+module.exports = { convertOfl, search, searchLoose, queryFromUrl, parseChannelTable, norm };

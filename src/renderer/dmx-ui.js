@@ -239,10 +239,10 @@ export function createDmx(api) {
           <select data-k="profile" style="flex:1">${profOpts(f.profile)}</select>
           <label class="inline" title="Dirección DMX: la que pones en el aparato (d001, d008…)">dir. <input type="number" data-k="addr" min="1" max="512" value="${f.addr}" style="width:64px"></label>
           <span class="hint">${f.addr}–${Number(f.addr) + n - 1}</span>
-          ${chans(D.profile(f.profile)).some(c => c.slots?.length) ? '<button type="button" data-a="wheel" title="Ajustar los valores de la rueda de colores y los gobos">🎨 Rueda y gobos</button>' : ''}<button type="button" data-a="ident" title="El aparato parpadea en blanco 3 segundos">👁 Identificar</button><button type="button" data-a="del" title="Quitar">🗑</button></div>
-          ${D.profile(f.profile)?.approx ? '<div class="hint" style="margin:-4px 0 6px 34px">Plantilla de la UKing según su manual. Si un color o un gobo no coincide, ajústalo en «🎨 Rueda y gobos». Pon la cabeza en modo DMX (A001, d001…) con la dirección indicada.</div>' : ''}`; }).join('') || '<div class="hint">Todavía no hay aparatos.</div>'}</div>
+          ${chans(D.profile(f.profile)).some(c => c.slots?.length) ? '<button type="button" data-a="wheel" title="Ajustar los valores de la rueda de colores y los gobos">🎨 Rueda y gobos</button>' : ''}<button type="button" data-a="setup" class="danger" title="Te guía paso a paso: qué poner en el menú del aparato, el cable y pruebas de un clic">▶ Poner en marcha</button><button type="button" data-a="ident" title="El aparato parpadea en blanco 3 segundos">👁 Identificar</button><button type="button" data-a="del" title="Quitar">🗑</button></div>
+          ${D.profile(f.profile)?.approx && !f.ready ? '<div class="hint" style="margin:-4px 0 6px 34px">Plantilla según su manual. Pulsa «▶ Poner en marcha»: te dice qué poner en el menú de la cabeza y la prueba contigo.</div>' : ''}`; }).join('') || '<div class="hint">Todavía no hay aparatos.</div>'}</div>
         ${bad.size ? '<div class="hint" style="color:var(--red)">⚠ Hay aparatos que se pisan los canales (o pasan del 512): cambia su dirección.</div>' : ''}
-        <div class="inline"><button type="button" data-a="add" class="danger">🔎 Añadir aparato por marca y modelo…</button><button type="button" data-a="howto" title="Paso a paso: menú del foco, cables, interfaz y alta en el programa">📖 Cómo montar los focos LED36PAR</button><button type="button" data-a="customp">📋 Pegar la tabla del manual…</button><button type="button" data-a="qxf">⬇ Importar .qxf de QLC+…</button></div>
+        <div class="inline"><button type="button" data-a="add" class="danger">＋ Luz nueva (buscar y poner en marcha)…</button><button type="button" data-a="howto" title="Paso a paso: menú del foco, cables, interfaz y alta en el programa">📖 Cómo montar los focos LED36PAR</button><button type="button" data-a="customp">📋 Pegar la tabla del manual…</button><button type="button" data-a="qxf">⬇ Importar .qxf de QLC+…</button></div>
         <div class="hint">Busca tu aparato por marca y modelo (biblioteca de ${'Open Fixture Library'} con cientos de modelos, más los de QLC+ si lo tienes instalado). Si no sale, copia la tabla de canales del manual y pégala: el programa reconoce cada canal. Tus focos <b>LED36PAR</b>: en el foco pulsa MENU hasta <b>d001</b> (7 canales) y pon la dirección con UP/DOWN; el segundo en <b>d008</b>.</div>`;
       const live = `
         <div class="hint">Lo que ajustes aquí es el <b>estado de reposo</b>: cómo quedan los aparatos cuando no hay ningún efecto. Se guarda con el proyecto.</div>
@@ -289,6 +289,7 @@ export function createDmx(api) {
         const f = C.fixtures[Number(row.dataset.i)];
         row.querySelectorAll('[data-k]').forEach(x => x.onchange = () => { f[x.dataset.k] = x.dataset.k === 'addr' ? Math.max(1, Math.min(512, Number(x.value) || 1)) : x.value; save(); draw(); });
         row.querySelector('[data-a=ident]').onclick = () => T().identify(f.id);
+        row.querySelector('[data-a=setup]').onclick = () => D.setupWizard(f, () => draw());
         row.querySelector('[data-a=wheel]')?.addEventListener('click', () => D.wheelDialog(f, () => draw()));
         row.querySelector('[data-a=del]').onclick = () => { C.fixtures.splice(C.fixtures.indexOf(f), 1); delete C.base[f.id]; save(); draw(); };
       }
@@ -326,26 +327,116 @@ export function createDmx(api) {
     dlg.onclose = () => { clearInterval(poll); dlg.remove(); api.onChange?.(); };
     dlg.showModal();
   };
+
+  // ---------- Poner en marcha (v0.21): menú del aparato, cable y pruebas de un clic ----------
+  const pad3 = (n) => String(n).padStart(3, '0');
+  D.setupWizard = (fx, onDone) => {
+    const C = cfg(); const dlg = document.createElement('dialog'); dlg.className = 'modal'; dlg.id = 'dmxWizard';
+    const ans = {}; let anim = 0; let tip = '';
+    const stopAnim = () => { clearInterval(anim); anim = 0; };
+    const send = (st) => T().set(fx.id, st);
+    const neutral = () => { stopAnim(); T().set(fx.id, { reset: true }); };
+    const draw = () => {
+      const prof = D.profile(fx.profile) || { channels: [] }; const ch = chans(prof); const n = ch.length;
+      const has = (r) => ch.some(c => c.role === r); const mover = has('pan') || has('tilt');
+      const colorful = has('colorWheel') || has('red'); const gobo = ch.find(c => c.role === 'gobo' && c.slots?.length > 1);
+      const setup = (prof.setup || [`En el menú del aparato pon la dirección DMX <b>${fx.addr}</b> (en la pantalla suele salir como <b>A${pad3(fx.addr)}</b> o <b>d${pad3(fx.addr)}</b>).`, `Elige el modo de <b>${n} canales</b> (sale como «${n}CH», «CH${n}» o similar).`, 'Si tiene modo automático o de sonido, quítalo: tiene que estar en modo <b>DMX</b>.'])
+        .map(t => t.replaceAll('{addr}', pad3(fx.addr)).replaceAll('{n}', n));
+      const tests = [
+        { k: 'light', t: '💡 Encender en blanco', q: '¿Se ha encendido?', run: () => { stopAnim(); send({ dim: 1, color: '#ffffff', ...(gobo ? { gobo: 0 } : {}) }); } },
+        ...(mover ? [{ k: 'move', t: '↔ Mover de lado a lado', q: '¿Se mueve de lado a lado?', run: () => { stopAnim(); let s = 0; send({ dim: 1, color: '#ffffff', tilt: 0.5 }); anim = setInterval(() => { s++; send({ pan: s % 2 ? 0.35 : 0.65 }); if (s > 5) stopAnim(); }, 900); } },
+          { k: 'tilt', t: '↕ Subir y bajar', q: '¿Sube y baja?', run: () => { stopAnim(); let s = 0; send({ dim: 1, color: '#ffffff', pan: 0.5 }); anim = setInterval(() => { s++; send({ tilt: s % 2 ? 0.3 : 0.7 }); if (s > 5) stopAnim(); }, 900); } }] : []),
+        ...(colorful ? [{ k: 'color', t: '🔴 Poner en rojo', q: '¿Está en rojo?', run: () => { stopAnim(); send({ dim: 1, color: '#ff0000' }); } }] : []),
+        ...(gobo ? [{ k: 'gobo', t: '✳ Poner el gobo 1', q: '¿Sale un dibujo (gobo)?', run: () => { stopAnim(); send({ dim: 1, color: '#ffffff', gobo: 1 }); } }] : []),
+      ];
+      const done = tests.every(x => ans[x.k] === true);
+      const altBtn = prof.alt && D.profile(prof.alt) ? `<button type="button" data-a="alt">🔁 Probar la otra versión de la tabla</button>` : '';
+      const tips = {
+        light: `Comprueba: 1) el aparato tiene la dirección <b>${fx.addr}</b> y el modo de <b>${n} canales</b>; 2) el cable va del PC al <b>DMX IN</b>; 3) arriba pone <b>● Conectada</b>. Si todo está bien, prueba esto: <button type="button" data-a="shutter">🔆 Abrir el obturador al máximo</button> ${altBtn}`,
+        move: `Si se ha movido otra cosa (el color, el gobo…), el orden de canales no es el de tu aparato. ${altBtn || 'Revisa el modo de canales en su menú o pega la tabla del manual.'} Si no se mueve nada: mira que el modo sea DMX y no «auto» o «sonido».`,
+        tilt: `Revisa que el modo de canales del menú sea <b>${n}</b>. ${altBtn}`,
+        color: `${has('colorWheel') ? 'Si sale otro color, ajusta los valores de la rueda: <button type="button" data-a="wheel">🎨 Ajustar rueda y gobos</button>' : 'Revisa el modo de canales.'} ${altBtn}`,
+        gobo: `Ajusta los valores de los gobos: <button type="button" data-a="wheel">🎨 Ajustar rueda y gobos</button> ${altBtn}`,
+      };
+      dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>▶ Poner en marcha · ${esc(fx.name)}</header><div class="body">
+        <h4>1 · En el aparato</h4><ol class="wz">${setup.map(t => `<li>${t}</li>`).join('')}</ol>
+        <div class="hint">Aparato: <b>${esc(D.profileName(fx.profile))}</b> · dirección <b>${fx.addr}</b> (canales ${fx.addr}–${Number(fx.addr) + n - 1}).</div>
+        <h4>2 · Cable e interfaz</h4>
+        <div class="inline"><span id="wzState" style="flex:1">${D.statusHtml()}</span>${D.status.connected ? '' : '<button type="button" data-a="conn" class="danger">Conectar</button>'}</div>
+        <div class="hint">PC → interfaz USB-DMX → <b>DMX IN</b> del aparato. Si hay más, su DMX OUT al DMX IN del siguiente y el terminador en el último.</div>
+        <h4>3 · Pruebas de un clic</h4>
+        <div class="wzt">${tests.map(x => `<div class="inline wzrow ${ans[x.k] === true ? 'ok' : ans[x.k] === false ? 'bad' : ''}" data-k="${x.k}"><button type="button" data-run="${x.k}" style="min-width:200px">${x.t}</button><span style="flex:1">${x.q}</span><button type="button" data-yes="${x.k}">✔ Sí</button><button type="button" data-no="${x.k}">✖ No</button></div>${ans[x.k] === false ? `<div class="hint wztip">${tips[x.k]}</div>` : ''}`).join('')}</div>
+        ${tip ? `<div class="hint" style="color:var(--orange)">${tip}</div>` : ''}
+        ${done ? '<div class="wzdone">✔ Lista para usar. Ya puedes usarla en botones «Luz DMX», salas, shows y en el panel de cabezas.</div>' : ''}
+      </div><footer><button value="ok" class="danger">${done ? 'Terminar' : 'Cerrar'}</button></footer></form>`;
+      const q = (s) => dlg.querySelector(s);
+      q('[data-a=conn]')?.addEventListener('click', async () => { D.status = await T().connect(); D.sync(); draw(); });
+      dlg.querySelectorAll('[data-run]').forEach(b => b.onclick = () => tests.find(x => x.k === b.dataset.run).run());
+      dlg.querySelectorAll('[data-yes]').forEach(b => b.onclick = () => { ans[b.dataset.yes] = true; tip = ''; if (tests.every(x => ans[x.k] === true)) { fx.ready = true; api.dirty(); } draw(); });
+      dlg.querySelectorAll('[data-no]').forEach(b => b.onclick = () => { ans[b.dataset.no] = false; fx.ready = false; draw(); });
+      dlg.querySelectorAll('[data-a=alt]').forEach(b => b.onclick = () => {
+        fx.profile = prof.alt; api.dirty(); D.sync(); for (const k in ans) delete ans[k];
+        tip = `🔁 Cambiado a «${esc(D.profileName(fx.profile))}». Vuelve a hacer las pruebas.`; neutral(); draw();
+      });
+      dlg.querySelectorAll('[data-a=wheel]').forEach(b => b.onclick = () => D.wheelDialog(fx, () => draw()));
+      q('[data-a=shutter]')?.addEventListener('click', () => {
+        const k = ch.findIndex(c => c.role === 'shutter');
+        if (k < 0) { tip = 'Este aparato no tiene canal de obturador: revisa la dirección, el modo y el cable.'; draw(); return; }
+        send({ dim: 1, color: '#ffffff', raw: { [k]: 255 } });
+        api.confirm?.('¿Se ha encendido ahora?').then(ok => {
+          send({ raw: { [k]: null } });
+          if (!ok) { tip = 'Sigue sin encenderse: revisa la dirección, el modo, el cable y que arriba ponga «Conectada».'; draw(); return; }
+          let pid = fx.profile; const copy = structuredClone(prof); copy.channels = chans(copy);
+          if (!C.custom[pid]) { pid = 'own:' + api.uid(); copy.name = prof.name + ' (ajustado)'; }
+          Object.assign(copy.channels[k], { open: 255 }); C.custom[pid] = copy; fx.profile = pid; api.dirty(); D.sync();
+          ans.light = true; tip = '✔ Guardado: este aparato necesita el obturador abierto al máximo.'; draw();
+        });
+      });
+    };
+    draw(); document.body.appendChild(dlg);
+    const poll = setInterval(async () => { const el = dlg.querySelector('#wzState'); if (!el) return; D.status = await T().status(); el.innerHTML = D.statusHtml(); }, 1500);
+    dlg.onclose = () => { clearInterval(poll); neutral(); D.sync(); dlg.remove(); onDone?.(); api.onChange?.(); };
+    dlg.showModal();
+  };
   // ---------- Añadir aparatos: biblioteca por marca y modelo ----------
   const addFixtures = (profileId, prof, name, count) => {
     const C = cfg(); if (prof) C.custom[profileId] = prof;
-    for (let k = 0; k < count; k++) { const n = C.fixtures.length; C.fixtures.push({ id: api.uid(), name: count > 1 ? `${name} ${k + 1}` : name, profile: profileId, addr: nextAddr(), color: api.COLORS[(n + 3) % api.COLORS.length] }); }
-    api.dirty(); D.sync();
+    const added = [];
+    for (let k = 0; k < count; k++) { const n = C.fixtures.length; const fx = { id: api.uid(), name: count > 1 ? `${name} ${k + 1}` : name, profile: profileId, addr: nextAddr(), color: api.COLORS[(n + 3) % api.COLORS.length] }; C.fixtures.push(fx); added.push(fx); }
+    api.dirty(); D.sync(); return added;
   };
   D.libraryDialog = (onDone) => {
     const dlg = document.createElement('dialog'); dlg.className = 'modal';
-    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>🔎 Añadir <em>aparato</em> por marca y modelo</header><div class="body">
-      <div class="inline"><input type="search" id="libQ" placeholder="Escribe la marca o el modelo: uking, cabeza movil, par, humo, stairville…" style="flex:1" autofocus><label class="inline">cuántos <input type="number" id="libN" min="1" max="16" value="1" style="width:56px"></label></div>
+    dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>＋ <em>Luz nueva</em> · buscar, configurar y poner en marcha</header><div class="body">
+      <div class="hint">1) Escribe la marca y el modelo (o pega el enlace de Amazon). 2) Elige tu aparato y el modo de canales. 3) El programa le pone una dirección libre y te guía para dejarlo funcionando.</div>
+      <div class="inline"><input type="search" id="libQ" placeholder="Marca y modelo (uking 50w, stairville, par, humo…) o pega el enlace de Amazon" style="flex:1" autofocus><label class="inline">cuántos <input type="number" id="libN" min="1" max="16" value="1" style="width:56px"></label></div>
       <div id="libRes" class="list liblist"></div>
+      <div class="inline"><button type="button" data-a="web" title="Busca en la biblioteca completa de Open Fixture Library (Internet)">🌐 Buscar en Internet</button><button type="button" data-a="manual" title="Abre en el navegador la búsqueda del manual con la tabla de canales">📄 Buscar el manual</button><span id="libWeb" class="hint" style="flex:1"></span></div>
+      <div id="libWebRes" class="list liblist" style="display:none"></div>
       <div id="libPick"></div>
       <div class="hint">Biblioteca: modelos incluidos, <b>Open Fixture Library</b> (gratuita, licencia MIT) y los aparatos de <b>QLC+</b> si está instalado en este PC. Muchas marcas de Amazon venden el mismo aparato con otro nombre: si no encuentras el tuyo, busca por tipo y vatios («spot 60w») o pega la tabla de canales del manual.</div>
     </div><footer><button type="button" class="left" data-a="table">📋 Pegar la tabla del manual…</button><button value="cancel">Cerrar</button></footer></form>`;
     document.body.appendChild(dlg);
     const q = (x) => dlg.querySelector(x); let timer = 0;
+    const row = (f, i, k = 'i') => `<div class="li" data-${k}="${i}">${f.web ? '🌐 ' : ''}<b>${esc(f.maker)}</b> ${esc(f.model)} <span class="hint">${esc((f.cats || []).join(', '))}${f.modes.length ? ' · ' + f.modes.map(m => esc(m.name) + ' (' + m.n + ' can.)').join(' · ') : ''}</span></div>`;
+    let webList = [];
+    const web = async (auto) => {
+      const text = q('#libQ').value.trim(); if (!text) { q('#libWeb').textContent = 'Escribe antes la marca y el modelo.'; return; }
+      q('#libWeb').textContent = '🌐 Buscando en Internet…';
+      const r = await T().libWeb(text);
+      if (!r?.ok) { q('#libWeb').textContent = `No se pudo buscar en Internet${r?.error ? ' (' + r.error + ')' : ''}. Comprueba la conexión o usa «📄 Buscar el manual».`; return; }
+      webList = r.list; const box = q('#libWebRes');
+      box.style.display = webList.length ? '' : 'none';
+      box.innerHTML = webList.map((f, i) => row(f, i, 'w')).join('');
+      box.querySelectorAll('[data-w]').forEach(el => el.onclick = () => pick(webList[Number(el.dataset.w)]));
+      q('#libWeb').textContent = webList.length ? `🌐 ${webList.length} más en Internet (de ${r.total} aparatos).` : (auto ? '' : `🌐 Tampoco está en Internet (${r.total} aparatos). Pulsa «📄 Buscar el manual» y pega su tabla de canales.`);
+    };
     const find = async () => {
       const list = await T().libSearch(q('#libQ').value.trim());
       q('#libRes').innerHTML = list.map((f, i) => `<div class="li" data-i="${i}"><b>${esc(f.maker)}</b> ${esc(f.model)} <span class="hint">${esc((f.cats || []).join(', '))}${f.modes.length ? ' · ' + f.modes.map(m => esc(m.name) + ' (' + m.n + ' can.)').join(' · ') : ''}</span></div>`).join('') || '<div class="hint">No hay resultados. Prueba con menos palabras o pega la tabla de canales del manual.</div>';
       q('#libRes').querySelectorAll('[data-i]').forEach(el => el.onclick = () => pick(list[Number(el.dataset.i)]));
+      q('#libWebRes').style.display = 'none'; q('#libWeb').textContent = '';
+      if (!list.length && q('#libQ').value.trim().length > 3) web(true);
     };
     const pick = async (f) => {
       const full = await T().libGet(f.id); if (!full || full.error) return api.status('No se pudo leer el aparato: ' + (full?.error || ''));
@@ -356,15 +447,18 @@ export function createDmx(api) {
         <div class="hint">${modes.map(m => `<b>${esc(m.name)}</b>: ${m.channels.map((c, k) => (k + 1) + ' ' + esc(D.info.roles[c.role] || c.role)).join(', ')}`).join('<br>')}</div>`;
       q('#libPick').querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
         const m = modes[Number(b.dataset.m)]; const n = Math.max(1, Math.min(16, Number(q('#libN').value) || 1));
-        if (f.id.startsWith('tsl:')) addFixtures(f.id.slice(4), null, (f.maker !== 'Incluido' ? f.maker + ' ' : '') + f.model.split(' · ')[0], n);
-        else addFixtures((f.id + '#' + m.name).replace(/\s+/g, '-').toLowerCase(), { name: `${f.maker} ${f.model} · ${m.name}`, channels: m.channels }, f.model, n);
-        api.status(`✔ Añadido: ${f.maker} ${f.model} (${m.channels.length} canales)${n > 1 ? ' × ' + n : ''}. Pon en cada aparato la dirección que indica la lista.`);
-        dlg.close();
+        const model = full.model || f.model;
+        const added = f.id.startsWith('tsl:') ? addFixtures(m.pid || f.id.slice(4), null, (f.maker !== 'Incluido' ? f.maker + ' ' : '') + model.split(' · ')[0], n)
+          : addFixtures((f.id.replace(/^oflweb:/, 'ofl:') + '#' + m.name).replace(/\s+/g, '-').toLowerCase(), { name: `${f.maker} ${model} · ${m.name}`, channels: m.channels }, model, n);
+        api.status(`✔ Añadido: ${f.maker} ${model} (${m.channels.length} canales)${n > 1 ? ' × ' + n : ''}. Ahora te guío para ponerlo en marcha.`);
+        dlg.close(); if (added[0]) D.setupWizard(added[0]);
       });
       q('#libPick').scrollIntoView({ block: 'nearest' });
     };
     q('#libQ').oninput = () => { clearTimeout(timer); timer = setTimeout(find, 150); };
     q('[data-a=table]').onclick = () => { dlg.close(); D.tableDialog(onDone); };
+    q('[data-a=web]').onclick = () => web(false);
+    q('[data-a=manual]').onclick = () => { const t = q('#libQ').value.trim(); if (!t) return api.status('Escribe antes la marca y el modelo.'); window.open('https://www.google.com/search?q=' + encodeURIComponent(`${/^https?:/.test(t) ? t : t + ' manual'} DMX channel chart pdf`), '_blank'); api.status('📄 Búsqueda del manual abierta en el navegador. Copia la tabla de canales y pégala con «📋 Pegar la tabla del manual».'); };
     dlg.onclose = () => { dlg.remove(); onDone?.(); };
     dlg.showModal(); find();
   };
@@ -390,8 +484,9 @@ export function createDmx(api) {
     dlg.onclose = () => {
       if (dlg.returnValue === 'ok' && list.length) {
         const chans2 = list.map(c => { const o = { role: c.role, name: c.name }; if (c.role === 'colorWheel') o.slots = D.info.profiles.find(p => p.id === 'uking50-11')?.channels.find(x => x.role === 'colorWheel')?.slots; if (c.role === 'gobo') o.slots = D.info.profiles.find(p => p.id === 'uking50-11')?.channels.find(x => x.role === 'gobo')?.slots; if (c.role === 'shutter') { o.open = 0; o.closed = 0; } return o; });
-        addFixtures('own:' + api.uid(), { name, channels: chans2, approx: chans2.some(c => c.slots) }, name, 1);
-        api.status('✔ Aparato añadido. Si tiene rueda de colores o gobos, ajusta sus valores en «🎨 Rueda y gobos».');
+        const added = addFixtures('own:' + api.uid(), { name, channels: chans2, approx: chans2.some(c => c.slots) }, name, 1);
+        api.status('✔ Aparato añadido. Ahora te guío para ponerlo en marcha.');
+        if (added[0]) setTimeout(() => D.setupWizard(added[0]), 0);
       }
       dlg.remove(); onDone?.();
     };

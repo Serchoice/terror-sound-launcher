@@ -5,8 +5,13 @@ const core = require('../src/dmx-core');
 const { Dmx } = require('../src/dmx');
 const lib = require('../src/fixture-lib');
 const run = (effect, o = {}, fixtures = ['u']) => ({ effect, fixtures, p: core.params(o), t0: 0, data: core.EFFECTS[effect].setup ? core.EFFECTS[effect].setup(core.params(o)) : {} });
-const uk = [{ id: 'u', profile: 'uking50-11', addr: 1 }];
-// UKing 11 canales: pan, pan fino, tilt, tilt fino, velocidad, intensidad, estrobo, color, gobo, modo, reinicio.
+// v0.21: la UKing 50 W de Sergio (manual ZQ02006): pan, pan fino, tilt, tilt fino, color, gobo, estrobo, intensidad, velocidad, auto, reinicio.
+const uk2 = [{ id: 'u', profile: 'uking50-11', addr: 1 }];
+assert.deepStrictEqual([...core.frame(uk2, {}, new Map(), [run('color', { color: '#ff0000', intensity: 100 })], 1).uni.slice(0, 11)], [128, 0, 128, 0, 15, 4, 0, 255, 0, 0, 0]);
+assert.strictEqual(core.frame(uk2, {}, new Map(), [run('color', { color: '#ffffff' })], 1).uni[4], 5);
+assert.strictEqual(core.frame([{ id: 'u', profile: 'uking50-9', addr: 1 }], {}, new Map(), [run('color', { color: '#0000ff', intensity: 100 })], 1).uni[2], 35);
+// La otra versión de la tabla (la que traía la v0.18): pan, pan fino, tilt, tilt fino, velocidad, intensidad, estrobo, color, gobo, modo, reinicio.
+const uk = [{ id: 'u', profile: 'uking50-11b', addr: 1 }];
 let u = core.frame(uk, {}, new Map(), [run('color', { color: '#ff0000', intensity: 100 })], 1).uni;
 assert.deepStrictEqual([...u.slice(0, 11)], [128, 0, 128, 0, 0, 255, 0, 24, 4, 0, 0]);
 // Azul oscuro sigue siendo el hueco azul; blanco = hueco abierto.
