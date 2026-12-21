@@ -123,21 +123,24 @@ class Dmx {
     const run = { id, effect: o.effect, fixtures, p, t0: performance.now() / 1000 - Math.max(0, Number(o.offset) || 0), kind: def.kind, restore: o.restoreAfter !== false };
     run.data = def.setup ? def.setup(p) : {};
     // Cómo estaba cada aparato justo ahora: desde ahí sale el fundido (p.fade).
-    if (p.fade > 0) { const now = performance.now() / 1000; const cur = core.frame(this.fixtures, this.custom, this.base, [...this.runs.values()], now, 1).states; run.from = fixtures.map(f => cur.get(f) || null); }
+    if (p.fade > 0 || def.needFrom) { const now = performance.now() / 1000; const cur = core.frame(this.fixtures, this.custom, this.base, [...this.runs.values()], now, 1).states; run.from = fixtures.map(f => cur.get(f) || null); run.data.from = run.from; }
+    if (def.needFrom && !(p.fade > 0)) run.from = undefined; // solo para el efecto (no hace fundido de entrada)
     if (o.effect === 'live') p.live = () => run.live ?? 0;
     // Un efecto nuevo sustituye a los anteriores del mismo tipo de propiedad en esos aparatos
     // (salvo los «fijos», que se quedan debajo como en Hue).
-    const moves = def.group === 'move'; const smoke = def.group === 'smoke';
+    const moves = def.group === 'move'; const smoke = def.group === 'smoke'; const mv = core.isMoverFx(o.effect);
     for (const r of [...this.runs.values()]) {
       if (!r.fixtures.some(f => fixtures.includes(f))) continue;
       const rd = core.EFFECTS[r.effect];
       if (rd.group === 'smoke' || smoke) continue;
+      // Un efecto de cabeza móvil manda en todo (luz y movimiento): sustituye a lo que hubiera en esas cabezas.
+      if (mv || core.isMoverFx(r.effect)) { this.finish(r.id, false); continue; }
       if ((rd.group === 'move') !== moves) continue;
       if (rd.kind === 'state' && def.kind !== 'state') continue;
       this.finish(r.id, false);
     }
     this.runs.set(id, run);
-    if (Number(o.duration) > 0 && def.kind !== 'once' && o.effect !== 'fadeIn') setTimeout(() => this.finish(id, true), Number(o.duration) * 1000);
+    if (Number(o.duration) > 0 && def.kind !== 'once' && o.effect !== 'fadeIn' && !def.durFade) setTimeout(() => this.finish(id, true), Number(o.duration) * 1000);
     return id;
   }
   // El panel de cabezas móviles toma el control: se paran los efectos que usan esos aparatos.

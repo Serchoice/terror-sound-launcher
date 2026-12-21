@@ -65,7 +65,7 @@ app.on('browser-window-created', (_e, win) => {
       results.altProfile = await js(`${T}.dmx.cfg().fixtures[1].profile`);
       await click(`${D}.querySelector('[data-no=move]')`); await click(btn('Probar la otra versión'));
       results.backProfile = await js(`${T}.dmx.cfg().fixtures[1].profile`);
-      for (const k of ['light', 'move', 'tilt', 'color', 'gobo']) await click(`${D}.querySelector('[data-yes=${k}]')`);
+      for (const k of ['light', 'move', 'tilt', 'color', 'gobo', 'strobe']) await click(`${D}.querySelector('[data-yes=${k}]')`);
       results.done = await js(`!!${D}.querySelector('.wzdone')`);
       results.ready = await js(`${T}.dmx.cfg().fixtures[1].ready`);
       await shot('v21-poner-en-marcha.png');

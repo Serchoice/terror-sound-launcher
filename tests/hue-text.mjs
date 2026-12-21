@@ -32,3 +32,13 @@ assert.deepStrictEqual(r18.steps[1], { on: true, color: '#ffffff', bri: 100, gob
 assert.strictEqual(r18.steps[3].pos, 'puerta');
 assert.strictEqual(parseEffectText(stepsToText(r18)).steps.length, 4);
 console.log('hue-text v0.18 ok');
+// v0.22: órdenes propias de las cabezas móviles.
+const r22 = parseEffectText('pan 30% tilt 70% en 2 s\ngobo 3 vibrando\nestrobo 6\nposición Puerta a oscuras\nbaile 4 s tamaño 50% rápido\nsin estrobo');
+assert.deepStrictEqual(r22.errors, [], JSON.stringify(r22.errors));
+assert.deepStrictEqual(r22.steps[0], { pan: 0.3, tilt: 0.7, fade: 2 });
+assert.deepStrictEqual(r22.steps[1], { shake: true, gobo: 3 });
+assert.deepStrictEqual(r22.steps[2], { strobe: 6 });
+assert.deepStrictEqual(r22.steps.slice(3, 6).map(s => s.on ?? s.pos), [false, 'puerta', true]);
+assert.ok(r22.steps.length > 15 && r22.steps.slice(6, -1).every(s => s.pan != null && s.fade > 0));
+assert.deepStrictEqual(r22.steps.at(-1), { strobe: 0 });
+console.log('hue-text v0.22 ok');

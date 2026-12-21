@@ -62,3 +62,25 @@ d.set('u', { pan: 0, tilt: 0.5, dim: 1 }); d.tick();
 const id = d.start({ effect: 'scene', fixtures: ['u'], scene: [{ pan: 1 }], fade: 2 });
 assert.strictEqual(d.runs.get(id).from[0].pan, 0);
 console.log('OK: DMX v0.18 (rueda de colores, gobos, fundidos, efectos propios, escenas, grabaciones, calibración, biblioteca)');
+// v0.22: la rueda no gira en los relámpagos (blanco frío = hueco abierto y quieta a oscuras), estrobo propio de la
+// cabeza, efectos propios de cabezas y órdenes de cabeza en «Mis efectos».
+{
+  const fxu = [{ id: 'u', profile: 'uking50-11', addr: 1 }];
+  const pb = core.params({}); const db = core.EFFECTS.flashLong.setup(pb); const wheel = new Set();
+  for (let t = 0; t < 2; t += 0.02) wheel.add(core.frame(fxu, {}, new Map(), [{ effect: 'flashLong', fixtures: ['u'], p: pb, t0: 0, data: db }], t).uni[4]);
+  assert.deepStrictEqual([...wheel], [5]);
+  const ps = core.params({ rate: 5 }); const us = core.frame(fxu, {}, new Map(), [{ effect: 'strobe', fixtures: ['u'], p: ps, t0: 0, data: core.EFFECTS.strobe.setup(ps) }], 1).uni;
+  assert.strictEqual(us[7], 255); assert.ok(us[6] > 10 && us[6] < 100, 'estrobo propio ' + us[6]);
+  // Aparición en fundido: primero a oscuras (ya en su sitio y con el color), luego sube.
+  const pf = core.params({ color: '#ff0000', pan: 0.25, tilt: 0.75, gobo: 2, duration: 2 }); const run = (t) => core.frame(fxu, {}, new Map(), [{ effect: 'mvFadeIn', fixtures: ['u'], p: pf, t0: 0, data: {} }], t).uni;
+  assert.deepStrictEqual([run(0.5)[0], run(0.5)[2], run(0.5)[4], run(0.5)[5], run(0.5)[7]], [64, 191, 15, 20, 0]);
+  assert.ok(run(2.1)[7] > 100 && run(2.1)[7] < 160); assert.strictEqual(run(4)[7], 255);
+  // Gobo vibrando (+64 en la UKing) y reinicio.
+  const ph = core.params({ gobo: 1 }); assert.strictEqual(core.frame(fxu, {}, new Map(), [{ effect: 'mvHypno', fixtures: ['u'], p: ph, t0: 0, data: {} }], 1).uni[5], 76);
+  assert.strictEqual(core.frame(fxu, {}, new Map(), [{ effect: 'mvReset', fixtures: ['u'], p: core.params({}), t0: 0, data: {} }], 1).uni[10], 255);
+  // «Mis efectos»: pan/tilt, estrobo y gobo vibrando en los pasos.
+  const cp = run2 => core.frame(fxu, {}, new Map(), [{ effect: 'steps', fixtures: ['u'], p: core.params({ custom: { steps: [{ on: true, bri: 100, pan: 1, tilt: 0, gobo: 3, shake: true, strobe: 6 }] } }), t0: 0, data: {} }], run2).uni;
+  const c1 = cp(0.1); assert.deepStrictEqual([c1[0], c1[2], c1[5], c1[7]], [255, 0, 92, 255]); assert.ok(c1[6] > 10);
+  assert.ok(core.effectList().filter(e => /^mv/.test(e.group)).length >= 15);
+}
+console.log('OK: DMX v0.22 (rueda quieta en relámpagos, estrobo propio, efectos de cabeza, órdenes de cabeza)');
