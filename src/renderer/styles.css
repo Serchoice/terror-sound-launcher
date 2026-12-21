@@ -740,3 +740,10 @@ dialog.modal.help-shift { margin-left: 12px; }
 .sl-qr .qr-off { width: 120px; height: 120px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--grey); border: 1px dashed #333; border-radius: 4px; }
 .sl-form { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sl-wa { background: #1fa855 !important; color: #fff !important; border-color: #1fa855 !important; }
+/* v0.21: asistente «Poner en marcha» */
+#dmxWizard ol.wz { margin: 4px 0 8px 18px; padding: 0; line-height: 1.6; }
+#dmxWizard .wzrow { padding: 5px 6px; border-radius: 6px; background: #141414; margin-bottom: 4px; }
+#dmxWizard .wzrow.ok { outline: 2px solid #3fbf5f; }
+#dmxWizard .wzrow.bad { outline: 2px solid var(--red, #db0000); }
+#dmxWizard .wztip { margin: 0 0 8px 8px; }
+#dmxWizard .wzdone { margin-top: 10px; padding: 10px; border-radius: 8px; background: #12301a; color: #7fe39a; font-weight: 700; }

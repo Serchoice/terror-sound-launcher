@@ -33,13 +33,26 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
     return out;
   };
   // Mensaje para cada persona y enlace de WhatsApp (wa.me abre WhatsApp Web, la app del PC o la del móvil).
-  P.text = (l, url) => `Hola${l.person ? ' ' + l.person : ''} 👋 Este es tu botón «${l.label}» para el pasaje: ${url}\nÁbrelo en el móvil y déjalo abierto. Puedes pulsarlo todas las veces que quieras.`;
+  const COPY_TIP = 'Si no puedes pulsar el enlace, mantén el dedo encima, cópialo y pégalo en el navegador del móvil (Chrome o Safari).';
+  P.copyTip = COPY_TIP;
+  P.text = (l, url) => `Hola${l.person ? ' ' + l.person : ''} 👋 Este es tu botón «${l.label}» para el pasaje:\n\n${url}\n\n${COPY_TIP} Déjalo abierto: puedes pulsarlo todas las veces que quieras.`;
   // WhatsApp en dos mensajes: primero el saludo y después el enlace solo (así WhatsApp lo pone en azul y se abre con un toque).
-  P.greet = (l) => `Hola${l.person ? ' ' + l.person : ''}! Este es un enlace para poder usar tu botón de trigger para tu personaje. Pulsa en el enlace que te envío a continuación`;
-  const wa = (l, text) => `https://wa.me/${String(l.phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(text)}`;
+  P.greet = (l) => `Hola${l.person ? ' ' + l.person : ''}! Este es un enlace para poder usar tu botón de trigger para tu personaje. Pulsa en el enlace que te envío a continuación. ${COPY_TIP}`;
+  const digits = (l) => String(l.phone || '').replace(/[^0-9]/g, '');
+  const wa = (l, text) => `https://wa.me/${digits(l)}?text=${encodeURIComponent(text)}`;
   P.waGreetUrl = (l) => wa(l, P.greet(l));
   P.waLinkUrl = (l, url) => wa(l, url);
   P.waUrl = (l, url) => wa(l, P.text(l, url));
+  // «Los dos»: con su móvil guardado, la app de WhatsApp del PC envía el saludo y el enlace seguidos.
+  // Sin móvil (o sin la app), un solo mensaje con el saludo y el enlace en su propia línea.
+  P.sendBoth = async (l, url) => {
+    if (digits(l) && window.tsl.waSendBoth) {
+      const r = await window.tsl.waSendBoth(digits(l), [P.greet(l), url]);
+      if (r?.ok) return { auto: true };
+      if (r?.sent) return { auto: true, partial: true, error: r.error };
+    }
+    window.open(P.waUrl(l, url), '_blank'); return { auto: false };
+  };
   P.dialog = async (preItemId) => {
     const dlg = $('#dlgOutputs');
     if (preItemId && !list().some(l => l.itemId === preItemId)) await P.add(preItemId);
@@ -53,7 +66,7 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
       const adminQr = base && state.project.phoneLinksAdmin && L.some(l => l.on !== false) ? await window.tsl.qr(`${base}/r/${state.project.phoneLinksAdmin}`) : null;
       const qrs = await Promise.all(L.map(l => base && l.on !== false && findItem(l.itemId) ? window.tsl.qr(`${base}/s/${l.token}`) : null));
       dlg.innerHTML = `<form method="dialog" class="dlg wide"><header>Botones de susto <em>por persona</em></header><div class="body">
-        <div class="hint">Cada persona abre <b>su enlace</b> (o escanea su QR) en el navegador del móvil y ve <b>un solo botón grande</b>. Al pulsarlo se lanza el botón elegido, todas las veces que quiera. No hay que instalar nada. Cada enlace solo sirve para su botón; «🔑 Nuevo enlace» anula el anterior.<br><b>Por WhatsApp:</b> pulsa «🟢 1 · Saludo», envíalo, y después «🟢 2 · Enlace» y envíalo. El enlace llega solo y se abre con un toque. Con la dirección de internet (…ts.net) WhatsApp siempre lo pone en azul. Con la de la wifi (http://192.168…) algunos móviles no lo marcan: si pasa, usa la de internet.</div>
+        <div class="hint">Cada persona abre <b>su enlace</b> (o escanea su QR) en el navegador del móvil y ve <b>un solo botón grande</b>. Al pulsarlo se lanza el botón elegido, todas las veces que quiera. No hay que instalar nada. Cada enlace solo sirve para su botón; «🔑 Nuevo enlace» anula el anterior.<br><b>Por WhatsApp:</b> pulsa «🟢 1 · Saludo», envíalo, y después «🟢 2 · Enlace» y envíalo, o pulsa <b>«🟢 Los dos»</b> para mandarlo todo del tirón (con su móvil guardado y WhatsApp instalado en este PC se envían solos). El enlace llega solo y se abre con un toque. Con la dirección de internet (…ts.net) WhatsApp siempre lo pone en azul. Con la de la wifi (http://192.168…) algunos móviles no lo marcan: si pasa, usa la de internet.</div>
         <div class="inline"><label>Dirección de los enlaces</label><select id="slWhere" style="flex:1">${bs.map(b => `<option value="${esc(b.id)}" ${b.id === where ? 'selected' : ''}>${esc(b.label)}</option>`).join('') || '<option value="">(sin red)</option>'}</select></div>
         ${st?.error ? `<div class="hint" style="color:var(--orange)">⚠ ${esc(st.error)}</div>` : ''}
         <div class="sl-list">${L.map((l, i) => { const it = findItem(l.itemId); const url = base ? `${base}/s/${l.token}` : ''; return `<div class="sl-row" data-i="${i}">
@@ -61,7 +74,7 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
           <div class="sl-form">
             <div class="inline"><input type="text" data-k="person" value="${esc(l.person)}" placeholder="Persona (p. ej. Ana)" style="width:130px"><input type="tel" data-k="phone" value="${esc(l.phone || '')}" placeholder="Móvil (opcional)" title="Su número con prefijo (p. ej. 34 600 000 000) para mandárselo por WhatsApp directamente" style="width:140px"><input type="text" data-k="label" value="${esc(l.label)}" placeholder="Texto del botón" style="flex:1" maxlength="30"><input type="color" data-k="color" value="${esc(l.color || '#bf190d')}" title="Color del botón en el móvil"></div>
             <div class="inline"><span class="hint">Lanza</span><select data-k="itemId" style="flex:1">${itemOptions(l.itemId, { empty: '— elige el botón que lanza —' })}</select><select data-k="mode" title="Qué pasa cada vez que la persona pulsa"><option value="" ${!l.mode ? 'selected' : ''}>Cada pulsación lo lanza otra vez</option><option value="button" ${l.mode === 'button' ? 'selected' : ''}>Como un clic en el botón</option></select><label class="inline" title="Desactivado: el enlace sigue existiendo pero el botón no hace nada"><input type="checkbox" data-k="on" ${l.on !== false ? 'checked' : ''}> activo</label></div>
-            <div class="inline sl-url"><input type="text" readonly value="${esc(url)}" style="flex:1"><button type="button" data-a="wa" class="sl-wa" ${url ? '' : 'disabled'} title="Abre WhatsApp (Web o la app) con el saludo escrito. Envíalo y después pulsa «2 · Enlace»">🟢 1 · Saludo</button><button type="button" data-a="wa2" class="sl-wa" ${url ? '' : 'disabled'} title="Abre WhatsApp con el enlace solo: al llegar sale en azul y se abre con un toque">🟢 2 · Enlace</button><button type="button" data-a="copy" ${url ? '' : 'disabled'}>📋 Copiar</button><button type="button" data-a="token" title="Crea un enlace nuevo: el anterior deja de funcionar">🔑 Nuevo enlace</button><button type="button" data-a="test" ${it ? '' : 'disabled'} title="Hace lo mismo que si la persona pulsara su botón">▶ Probar</button><button type="button" data-a="rm" class="danger" title="Borrar este enlace">✕</button></div>
+            <div class="inline sl-url"><input type="text" readonly value="${esc(url)}" style="flex:1"><button type="button" data-a="wa" class="sl-wa" ${url ? '' : 'disabled'} title="Abre WhatsApp (Web o la app) con el saludo escrito. Envíalo y después pulsa «2 · Enlace»">🟢 1 · Saludo</button><button type="button" data-a="wa2" class="sl-wa" ${url ? '' : 'disabled'} title="Abre WhatsApp con el enlace solo: al llegar sale en azul y se abre con un toque">🟢 2 · Enlace</button><button type="button" data-a="wa12" class="sl-wa" ${url ? '' : 'disabled'} title="Envía el saludo y el enlace del tirón. Con su móvil guardado y la app WhatsApp en este PC, se envían los dos solos; si no, se abre un único mensaje con los dos">🟢 Los dos</button><button type="button" data-a="copy" ${url ? '' : 'disabled'}>📋 Copiar</button><button type="button" data-a="token" title="Crea un enlace nuevo: el anterior deja de funcionar">🔑 Nuevo enlace</button><button type="button" data-a="test" ${it ? '' : 'disabled'} title="Hace lo mismo que si la persona pulsara su botón">▶ Probar</button><button type="button" data-a="rm" class="danger" title="Borrar este enlace">✕</button></div>
           </div></div>`; }).join('') || '<div class="hint">Aún no hay enlaces. Pulsa «＋ Añadir persona».</div>'}</div>
         <div class="inline"><button type="button" data-a="add">＋ Añadir persona</button><span class="hint">${info.running ? `✔ Servidor de botones activo (puerto ${info.port}).` : 'El servidor se enciende solo cuando hay algún enlace activo.'}${info.presses?.length ? ` Última pulsación: ${esc(findItem(L.find(l => l.id === info.presses[0].id)?.itemId)?.name || '')} a las ${new Date(info.presses[0].t).toLocaleTimeString()}.` : ''}</span></div>
         ${adminQr ? `<div class="sl-row sl-admin"><div class="sl-qr"><img src="${adminQr}" alt="QR"></div><div class="sl-form"><b>📲 Enviar desde mi móvil</b><div class="hint">Escanea este QR con <b>tu</b> móvil: se abre una lista con todas las personas y un botón <b>WhatsApp</b> (o «Compartir») para mandarle a cada una su enlace desde tu teléfono. No hace falta que nadie fotografíe la pantalla. Este QR es solo para ti: no lo compartas.</div></div></div>` : ''}
@@ -83,6 +96,8 @@ export function createPhoneLinks({ state, findItem, itemOptions, dirty, status, 
         }));
         row.querySelector('[data-a=wa]').onclick = () => { window.open(P.waGreetUrl(l), '_blank'); status(`🟢 WhatsApp abierto con el saludo para ${l.person || l.label}${l.phone ? '' : ': elige el contacto'}. Envíalo y pulsa «2 · Enlace».`); };
         row.querySelector('[data-a=wa2]').onclick = () => { const u = row.querySelector('.sl-url input').value; window.open(P.waLinkUrl(l, u), '_blank'); status(`🟢 WhatsApp abierto con el enlace de ${l.person || l.label}${l.phone ? '' : ': elige el mismo contacto'}`); };
+        row.querySelector('[data-a=wa12]').onclick = async (e) => { const b = e.currentTarget; const u = row.querySelector('.sl-url input').value; b.disabled = true; status(`🟢 Enviando los dos mensajes a ${l.person || l.label}… no toques el ratón ni el teclado unos segundos.`);
+          try { const r = await P.sendBoth(l, u); status(r.auto ? (r.partial ? `⚠ Solo se envió el saludo a ${l.person || l.label}: pulsa «2 · Enlace».` : `✔ Saludo y enlace enviados a ${l.person || l.label} por WhatsApp. Compruébalo en el chat.`) : `🟢 WhatsApp abierto con el saludo y el enlace en un solo mensaje${l.phone ? '' : ': elige el contacto'}. Pulsa Enviar.`); } finally { b.disabled = false; } };
         row.querySelector('[data-a=copy]').onclick = () => { const u = row.querySelector('.sl-url input').value; navigator.clipboard?.writeText(P.text(l, u)); status('📋 Mensaje con el enlace copiado: pégalo en WhatsApp, Telegram, un correo…'); };
         row.querySelector('[data-a=token]').onclick = async () => { l.token = await window.tsl.sustoToken(); dirty(); status('🔑 Enlace nuevo: el anterior ya no funciona.'); draw(); };
         row.querySelector('[data-a=test]').onclick = () => P.onPress?.(l);

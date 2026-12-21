@@ -423,11 +423,71 @@ function libAll() {
       }
     }
   }
-  const own = Object.entries(DMX_PROFILES).map(([id, p]) => ({ id: 'tsl:' + id, maker: p.maker || 'Incluido', model: p.maker && p.name.startsWith(p.maker + ' ') ? p.name.slice(p.maker.length + 1) : p.name, cats: [], featured: !!p.maker, modes: [{ name: p.channels.length + 'ch', channels: p.channels.map(c => typeof c === 'string' ? { role: c } : c) }] }));
+  // Modelos incluidos. Los de una misma familia (UKing 50 W en 9 y 11 canales) salen como un aparato con varios modos.
+  const own = []; const fam = new Map();
+  for (const [id, p] of Object.entries(DMX_PROFILES)) {
+    if (p.hideLib) continue;
+    const mode = { name: p.mode || p.channels.length + 'ch', pid: id, channels: p.channels.map(c => typeof c === 'string' ? { role: c } : c) };
+    if (p.family && fam.has(p.family)) { fam.get(p.family).modes.push(mode); continue; }
+    const model = p.family ? (p.family.startsWith(p.maker + ' ') ? p.family.slice(p.maker.length + 1) : p.family) : (p.maker && p.name.startsWith(p.maker + ' ') ? p.name.slice(p.maker.length + 1) : p.name);
+    const f = { id: 'tsl:' + id, maker: p.maker || 'Incluido', model, cats: p.family ? ['Moving Head'] : [], featured: !!p.maker, modes: [mode] };
+    if (p.family) fam.set(p.family, f); own.push(f);
+  }
+  for (const f of fam.values()) f.modes.sort((a, b) => a.channels.length - b.channels.length);
   return [...own, ...oflCache, ...qlcCache];
 }
-ipcMain.handle('dmx-lib-search', (_e, q) => fixtureLib.search(libAll(), q || '', 80).map(f => ({ id: f.id, maker: f.maker, model: f.model, cats: f.cats, qlc: !!f.file, modes: (f.modes || []).map(m => ({ name: m.name, n: m.channels.length })) })));
-ipcMain.handle('dmx-lib-get', (_e, id) => {
+const libRow = (f) => ({ id: f.id, maker: f.maker, model: f.model, cats: f.cats, qlc: !!f.file, web: f.id.startsWith('oflweb:'), modes: (f.modes || []).map(m => ({ name: m.name, n: m.channels.length })) });
+// Búsqueda: primero exacta (todas las palabras); si no sale nada, flexible (títulos de Amazon, enlaces…).
+ipcMain.handle('dmx-lib-search', (_e, q) => {
+  q = fixtureLib.queryFromUrl(q || '');
+  let list = fixtureLib.search(libAll(), q, 80);
+  if (!list.length && q.trim()) list = fixtureLib.searchLoose(libAll(), q, 40);
+  return list.map(libRow);
+});
+// v0.21: biblioteca COMPLETA de Open Fixture Library en Internet (más de mil aparatos). La lista se guarda 7 días.
+const OFL_API = 'https://api.github.com/repos/OpenLightingProject/open-fixture-library/git/trees/master?recursive=1';
+const OFL_RAW = 'https://raw.githubusercontent.com/OpenLightingProject/open-fixture-library/master/';
+let oflWeb = null; const oflWebFx = new Map();
+const oflGet = async (rel, json = true) => {
+  if (process.env.TSL_OFL_DIR) { const t = fs.readFileSync(path.join(process.env.TSL_OFL_DIR, rel), 'utf8'); return json ? JSON.parse(t) : t; }
+  const r = await net.fetch(rel.startsWith('https:') ? rel : OFL_RAW + rel, { headers: { 'User-Agent': 'TerrorSoundLauncher', Accept: 'application/json' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status); return json ? r.json() : r.text();
+};
+async function oflWebIndex() {
+  if (oflWeb) return oflWeb;
+  const file = path.join(app.getPath('userData'), 'ofl-web.json');
+  try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); if (!process.env.TSL_OFL_DIR && Date.now() - j.t < 7 * 864e5 && j.list?.length) return (oflWeb = j.list); } catch {}
+  const tree = process.env.TSL_OFL_DIR ? await oflGet('tree.json') : await oflGet(OFL_API);
+  let makers = {}; try { makers = await oflGet('fixtures/manufacturers.json'); } catch {}
+  const list = [];
+  for (const x of tree.tree || []) {
+    const m = /^fixtures\/([^/]+)\/([^/]+)\.json$/.exec(x.path || ''); if (!m) continue;
+    list.push({ id: 'oflweb:' + m[1] + '/' + m[2], maker: makers[m[1]]?.name || m[1].replace(/-/g, ' '), model: m[2].replace(/-/g, ' '), cats: [] });
+  }
+  if (!list.length) throw new Error('La biblioteca de Internet no ha devuelto aparatos');
+  try { fs.writeFileSync(file, JSON.stringify({ t: Date.now(), list })); } catch {}
+  return (oflWeb = list);
+}
+ipcMain.handle('dmx-lib-web', async (_e, q) => {
+  try {
+    q = fixtureLib.queryFromUrl(q || ''); const idx = await oflWebIndex();
+    const have = new Set(libAll().map(f => f.id.replace(/^ofl:/, 'oflweb:')));
+    const pool = idx.filter(f => !have.has(f.id));
+    let list = fixtureLib.search(pool, q, 40); if (!list.length) list = fixtureLib.searchLoose(pool, q, 30);
+    return { ok: true, total: idx.length, list: list.map(libRow) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+async function oflWebGet(id) {
+  if (oflWebFx.has(id)) return oflWebFx.get(id);
+  let key = id.slice(7); let fx = await oflGet(`fixtures/${key}.json`);
+  for (let i = 0; i < 3 && fx?.redirectTo; i++) { key = fx.redirectTo; fx = await oflGet(`fixtures/${key}.json`); }
+  const idx = await oflWebIndex().catch(() => []);
+  const maker = idx.find(f => f.id === 'oflweb:' + key)?.maker || key.split('/')[0].replace(/-/g, ' ');
+  const c = fixtureLib.convertOfl(fx, maker); if (!c) throw new Error('Ese aparato no se puede usar (ficha incompleta)');
+  const out = { id, ...c }; oflWebFx.set(id, out); return out;
+}
+ipcMain.handle('dmx-lib-get', async (_e, id) => {
+  if (String(id).startsWith('oflweb:')) { try { return await oflWebGet(id); } catch (e) { return { error: e.message }; } }
   const f = libAll().find(x => x.id === id); if (!f) return null;
   if (f.file) { try { return { ...f, qxf: fs.readFileSync(f.file, 'utf8') }; } catch (e) { return { error: e.message }; } }
   return f;
@@ -791,6 +851,7 @@ async function depsStatus() {
       { id: 'sdplugin', name: 'Plugin de Stream Deck', why: 'Lanzar botones, volumen y luces desde un Stream Deck.', installed: !!plugVer && (!bundled || bundled === '?' || plugVer === bundled), update: !!plugVer && bundled && bundled !== '?' && plugVer !== bundled, needs: sdApp ? '' : 'sdapp', available: !!sdPluginFile(), recommended: !!sdApp },
       { id: 'ftdi', name: 'Controlador de la interfaz DMX USB (FTDI)', why: 'Solo si usas focos DMX con un cable USB-DMX (DSD TECH, Enttec Open DMX…). Windows suele instalarlo solo al enchufar el cable.', installed: (await dmx.listPorts()).some(p => p.ftdi), recommended: false },
       { id: 'tailscale', name: 'Tailscale', why: 'Opcional: usar el mando del móvil sin la wifi del local (con datos) y abrir los botones de susto por persona a Internet.', installed: !!tailscaleExe(), recommended: false },
+      { id: 'whatsapp', name: 'WhatsApp (aplicación del PC)', why: 'Opcional: con ella, «🟢 Los dos» de los botones de susto envía el saludo y el enlace solos a cada persona.', installed: await waDesktopInstalled(), recommended: false },
       { id: 'vbcable', name: 'Cable virtual (VB-Cable)', why: 'Opcional: una salida de audio virtual para mandar el sonido de la app a otro programa (OBS, grabación, videollamada).', installed: vbCableInstalled(), recommended: false, admin: true },
     ],
   };
@@ -823,6 +884,7 @@ ipcMain.handle('deps-install', async (_e, id) => {
   if (id === 'vbcable') return installVbCable();
   if (id === 'tailscale') { const ok = await winget('Tailscale.Tailscale'); if (!ok) shell.openExternal('https://tailscale.com/download/windows'); return { ok, web: !ok }; }
   if (id === 'ftdi') { shell.openExternal('https://ftdichip.com/drivers/vcp-drivers/'); return { ok: false, web: true }; }
+  if (id === 'whatsapp') { const ok = await new Promise((resolve) => execFile('winget', ['install', '--id', '9NKSQGP7F2NH', '-s', 'msstore', '--silent', '--accept-source-agreements', '--accept-package-agreements'], { windowsHide: true, timeout: 15 * 60 * 1000 }, (err, out) => resolve(!err || /already installed|ya está instalado/i.test(String(out || ''))))); if (!ok) shell.openExternal('https://www.whatsapp.com/download'); return { ok, web: !ok }; }
   return { ok: false, error: 'desconocido' };
 });
 // Recordar si el asistente ya se mostró (y con qué versión de la lista).
@@ -908,6 +970,34 @@ ipcMain.handle('susto-set', async (_e, list, admin) => {
   if (want) await susto.start(SUSTO_PORT); else await susto.stop();
   return { running: susto.running, port: susto.port, error: susto.error };
 });
+// WhatsApp «Los dos» (v0.21): abre la app de WhatsApp del PC en el chat de esa persona con cada mensaje escrito
+// y pulsa Intro por ti (primero el saludo y después el enlace). Si la app no está, el renderer abre un solo mensaje.
+const waLog = [];
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const psRun = (script) => new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 15000 }, (err, out) => resolve(err ? '' : String(out || '').trim())));
+async function waDesktopInstalled() {
+  if (process.env.TSL_FAKE_WA) return process.env.TSL_FAKE_WA === '1';
+  if (process.platform !== 'win32') return false;
+  return /whatsapp/i.test(await new Promise((resolve) => execFile('reg', ['query', 'HKCR\\whatsapp', '/ve'], { windowsHide: true, timeout: 5000 }, (err, out) => resolve(err ? '' : String(out || '')))));
+}
+// Pone delante la ventana de WhatsApp (por su proceso, no por el título) y pulsa Intro.
+const WA_ENTER = "$w=New-Object -ComObject WScript.Shell; $p=Get-Process | Where-Object { $_.ProcessName -like 'WhatsApp*' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if($p -and $w.AppActivate($p.Id)){ Start-Sleep -Milliseconds 400; $w.SendKeys('~'); 'ok' } else { 'no' }";
+ipcMain.handle('wa-send-both', async (_e, phone, msgs) => {
+  phone = String(phone || '').replace(/[^0-9]/g, ''); msgs = (Array.isArray(msgs) ? msgs : []).map(String).filter(Boolean).slice(0, 4);
+  if (!phone || !msgs.length || !(await waDesktopInstalled())) return { ok: false, reason: 'noapp' };
+  let sent = 0;
+  for (const [i, text] of msgs.entries()) {
+    const url = `whatsapp://send?phone=${phone}&text=${encodeURIComponent(text)}`;
+    if (process.env.TSL_FAKE_WA) { waLog.push(url); sent++; continue; }
+    try { await shell.openExternal(url); } catch (e) { return { ok: false, sent, error: e.message }; }
+    await sleep(i === 0 ? 3500 : 2000); // la primera vez WhatsApp puede tardar en abrirse
+    if ((await psRun(WA_ENTER)) !== 'ok') return { ok: false, sent, error: 'No se encontró la ventana de WhatsApp' };
+    sent++; await sleep(1200);
+  }
+  if (win && !win.isDestroyed() && !process.env.TSL_FAKE_WA) win.focus();
+  return { ok: true, sent };
+});
+if (process.env.TSL_TEST) global.__tslWaLog = waLog;
 ipcMain.handle('susto-info', async () => ({ running: susto.running, port: susto.port, error: susto.error,
   networks: lanAddresses().map(a => ({ address: a.address, name: a.name })), presses: susto.presses.slice(0, 10) }));
 ipcMain.handle('qr', async (_e, text) => QRCode.toDataURL(String(text || ''), { margin: 1, width: 300, color: { dark: '#000000', light: '#ffffff' } }));

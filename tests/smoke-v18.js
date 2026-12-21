@@ -63,7 +63,7 @@ app.on('browser-window-created', (_e, win) => {
       results.aim = { u1: [last[0], last[2]], u2: [last[11], last[13]] };
       await js(`(() => { const r = document.querySelector('#mvDim'); r.value = 80; r.dispatchEvent(new Event('input')); document.querySelector('.mv-sw [data-col="#ff0000"]').click(); })()`); await wait(300);
       await js(`document.querySelector('.mv-gobo [data-gobo="3"]').click()`); await wait(300);
-      results.look = { dim: last[5], color: last[7], gobo: last[8] };
+      results.look = { dim: last[7], color: last[4], gobo: last[5] }; // v0.21: tabla buena de la UKing
       await shot('v18-cabezas.png');
       // 4) Calibración (4 esquinas) de la cabeza izquierda y luego apuntar al centro del escenario
       await js(`document.querySelector('.movers [data-h=u2]').click()`); await wait(200);

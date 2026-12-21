@@ -887,7 +887,7 @@ function padMenu(e, it) {
 // ---------------- Asistente de primera vez: programas complementarios ----------------
 // Se abre solo la primera vez en un PC (o cuando la lista de programas cambia) si falta algo recomendado.
 // Si la app empieza a usar otro programa externo, se añade en main.js (depsStatus) y se sube ASSISTANT_REV.
-const ASSISTANT_REV = 3; // 3 = Tailscale (v0.19)
+const ASSISTANT_REV = 4; // 3 = Tailscale (v0.19), 4 = WhatsApp del PC (v0.21)
 async function depsAssistant(auto = false) {
   const st = await window.tsl.depsStatus();
   if (auto) {
@@ -1478,7 +1478,7 @@ async function askText(message, def = '') {
   return new Promise(res => { d.onclose = () => { const v = d.returnValue === 'ok' ? d.querySelector('#askV').value.trim() : ''; d.remove(); res(v); }; });
 }
 const dmx = createDmx({ state, esc, status: (m) => status(m), dirty: () => dirty(), uid, COLORS, rooms: () => rooms(), roomOf: (id) => roomOf(id),
-  prompt: askText, choose: async (msg, opts) => { const r = await window.tsl.confirm({ message: msg, buttons: [...opts, 'Cancelar'] }); return r >= 0 && r < opts.length ? r : null; },
+  prompt: askText, confirm: async (message, detail) => (await window.tsl.confirm({ message, detail, buttons: ['Sí', 'No'] })) === 0, choose: async (msg, opts) => { const r = await window.tsl.confirm({ message: msg, buttons: [...opts, 'Cancelar'] }); return r >= 0 && r < opts.length ? r : null; },
   onChange: () => { for (const pad of document.querySelectorAll('.pad[data-id]')) { const it = findItem(pad.dataset.id); if (it) pad.classList.toggle('playing', isActive(it)); } },
   // «Mis efectos de luz» son los mismos para Hue y DMX (v0.18).
   customOf: (ref) => lights.customOf(ref), effectsDialog: () => effectsDialog(), openManual: (go) => openManual('', go),

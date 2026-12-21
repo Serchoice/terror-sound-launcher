@@ -11,11 +11,19 @@ const ROLES = {
   prism: 'Prisma', reset: 'Reinicio / funciones (no tocar)', other: 'Otro (fijo)',
 };
 
-// Rueda de colores típica de las cabezas spot genéricas: tramos de 16 valores (abierto/blanco primero).
-const UKING_WHEEL = [['Blanco', null], ['Rojo', '#ff0000'], ['Verde', '#00ff00'], ['Azul', '#0000ff'], ['Amarillo', '#ffff00'], ['Naranja', '#ff8000'], ['Azul claro', '#80c0ff'], ['Rosa', '#ff40c0'], ['Morado', '#8000ff']]
+// UKing 50 W (Mini Gobo Moving Head, 7 colores + blanco y 7 gobos). Valores de su manual: color en tramos de 10
+// (0–9 blanco, 10–19 rojo…), gobos en tramos de 8 (0–7 sin gobo, 8–15 gobo 1…).
+const UKING_WHEEL = [['Blanco', null], ['Rojo', '#ff0000'], ['Verde', '#00ff00'], ['Azul', '#0000ff'], ['Amarillo', '#ffff00'], ['Naranja', '#ff8000'], ['Azul claro', '#80c0ff'], ['Rosa', '#ff40c0']]
+  .map(([name, color], i) => ({ v: i * 10 + 5, name, color }));
+const UKING_GOBO = ['Sin gobo', 'Gobo 1', 'Gobo 2', 'Gobo 3', 'Gobo 4', 'Gobo 5', 'Gobo 6', 'Gobo 7'].map((name, i) => ({ v: i * 8 + 4, name }));
+// Otra versión de la UKing (tabla con la velocidad y la intensidad delante del color): rueda en tramos de 16.
+const UKING_WHEEL_B = [['Blanco', null], ['Rojo', '#ff0000'], ['Verde', '#00ff00'], ['Azul', '#0000ff'], ['Amarillo', '#ffff00'], ['Naranja', '#ff8000'], ['Azul claro', '#80c0ff'], ['Rosa', '#ff40c0'], ['Morado', '#8000ff']]
   .map(([name, color], i) => ({ v: i * 16 + 8, name, color }));
-const UKING_GOBO = ['Sin gobo', 'Gobo 1', 'Gobo 2', 'Gobo 3', 'Gobo 4', 'Gobo 5', 'Gobo 6', 'Gobo 7', 'Gobo 8'].map((name, i) => ({ v: i * 8 + 4, name }));
-
+const UKING_GOBO_B = ['Sin gobo', 'Gobo 1', 'Gobo 2', 'Gobo 3', 'Gobo 4', 'Gobo 5', 'Gobo 6', 'Gobo 7', 'Gobo 8'].map((name, i) => ({ v: i * 8 + 4, name }));
+// Ajustes en el menú del aparato (los muestra el asistente «Poner en marcha»). {addr} = dirección, {n} = canales.
+const UKING_SETUP = ['Pulsa <b>MENU</b> hasta que salga <b>A001</b> y pon con UP/DOWN la dirección <b>A{addr}</b>; confirma con <b>ENTER</b>.',
+  'Pulsa MENU hasta <b>CHnd</b> y elige <b>CH{n}</b> con UP/DOWN y ENTER.',
+  'Si en <b>SoUd</b> pone ON, cámbialo a <b>OFF</b> (si no, se mueve con la música y no te hace caso).'];
 // Modelos incluidos. «def» = valor fijo del canal cuando el programa no lo usa.
 const PROFILES = {
   'led36par-7': { name: 'LED36PAR · 7 canales (modo d001)', channels: ['dimmer', 'red', 'green', 'blue', 'white', 'fxmode', 'fxspeed'] },
@@ -28,16 +36,23 @@ const PROFILES = {
   'smoke1': { name: 'Máquina de humo (1 canal)', channels: ['smoke'] },
   'smoke2': { name: 'Máquina de humo (2 canales: humo + ventilador)', channels: ['smoke', 'fan'] },
   'moving-basic': { name: 'Cabeza móvil sencilla (pan, tilt, intensidad, RGB)', channels: ['pan', 'tilt', 'dimmer', 'red', 'green', 'blue'] },
-  // UKing 50 W (cabeza móvil spot con rueda de 8 colores + blanco y 8 gobos). Tabla de su manual (modo 11 canales).
-  // Los valores exactos de la rueda y los gobos cambian entre lotes: se ajustan en «Configurar › Rueda y gobos».
-  'uking50-11': { name: 'UKing 50 W cabeza móvil · 11 canales', maker: 'UKing', approx: true, channels: [
+  // UKing 50 W (cabeza móvil spot). Tabla de su manual (ZQ02006 / Mini Gobo Moving Head): modo 11 o 9 canales.
+  'uking50-11': { name: 'UKing 50 W cabeza móvil · 11 canales', maker: 'UKing', family: 'UKing 50 W cabeza móvil', mode: '11CH', approx: true, alt: 'uking50-11b', setup: UKING_SETUP, channels: [
+    { role: 'pan' }, { role: 'panFine' }, { role: 'tilt' }, { role: 'tiltFine' }, { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO },
+    { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 249] }, { role: 'dimmer' }, { role: 'ptSpeed', def: 0 },
+    { role: 'other', def: 0, name: 'Auto y sonido (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
+  'uking50-9': { name: 'UKing 50 W cabeza móvil · 9 canales', maker: 'UKing', family: 'UKing 50 W cabeza móvil', mode: '9CH', approx: true, alt: 'uking50-9b', setup: UKING_SETUP, channels: [
+    { role: 'pan' }, { role: 'tilt' }, { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO },
+    { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 249] }, { role: 'dimmer' }, { role: 'ptSpeed', def: 0 },
+    { role: 'other', def: 0, name: 'Auto y sonido (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
+  'uking50-11b': { name: 'UKing 50 W cabeza móvil · 11 canales (otra versión)', maker: 'UKing', hideLib: true, approx: true, alt: 'uking50-11', setup: UKING_SETUP, channels: [
     { role: 'pan' }, { role: 'panFine' }, { role: 'tilt' }, { role: 'tiltFine' }, { role: 'ptSpeed', def: 0 }, { role: 'dimmer' },
     { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 255] },
-    { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO }, { role: 'other', def: 0, name: 'Modo (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
-  'uking50-9': { name: 'UKing 50 W cabeza móvil · 9 canales', maker: 'UKing', approx: true, channels: [
+    { role: 'colorWheel', slots: UKING_WHEEL_B }, { role: 'gobo', slots: UKING_GOBO_B }, { role: 'other', def: 0, name: 'Modo (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
+  'uking50-9b': { name: 'UKing 50 W cabeza móvil · 9 canales (otra versión)', maker: 'UKing', hideLib: true, approx: true, alt: 'uking50-9', setup: UKING_SETUP, channels: [
     { role: 'pan' }, { role: 'tilt' }, { role: 'ptSpeed', def: 0 }, { role: 'dimmer' },
     { role: 'shutter', open: 0, closed: 0, name: 'Estrobo (0 = sin estrobo)', strobe: [10, 255] },
-    { role: 'colorWheel', slots: UKING_WHEEL }, { role: 'gobo', slots: UKING_GOBO }, { role: 'other', def: 0, name: 'Modo (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
+    { role: 'colorWheel', slots: UKING_WHEEL_B }, { role: 'gobo', slots: UKING_GOBO_B }, { role: 'other', def: 0, name: 'Modo (0 = DMX)' }, { role: 'reset', def: 0, name: 'Reinicio' }] },
   'moving-16': { name: 'Cabeza móvil 16 bits (pan, pan fino, tilt, tilt fino, velocidad, intensidad, RGBW)', channels: ['pan', 'panFine', 'tilt', 'tiltFine', 'ptSpeed', 'dimmer', 'red', 'green', 'blue', 'white'] },
 };
 
